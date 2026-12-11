@@ -1,7 +1,4 @@
-import {
-  createQrPassPayload,
-  validateQrCode,
-} from '../src/utils/qrValidator';
+import { createQrPassPayload, validateQrCode } from '../src/utils/qrValidator';
 
 describe('qrValidator', () => {
   const now = 1_700_000_000_000;
@@ -9,7 +6,11 @@ describe('qrValidator', () => {
 
   test('accepts a valid QR payload within the 30-second window', () => {
     const payload = createQrPassPayload('W001', siteId, now, 30_000);
-    const result = validateQrCode(JSON.stringify(payload), siteId, now + 10_000);
+    const result = validateQrCode(
+      JSON.stringify(payload),
+      siteId,
+      now + 10_000,
+    );
 
     expect(result.valid).toBe(true);
     if (result.valid) {
@@ -19,7 +20,11 @@ describe('qrValidator', () => {
 
   test('denies an expired QR code', () => {
     const payload = createQrPassPayload('W001', siteId, now, 30_000);
-    const result = validateQrCode(JSON.stringify(payload), siteId, now + 30_001);
+    const result = validateQrCode(
+      JSON.stringify(payload),
+      siteId,
+      now + 30_001,
+    );
 
     expect(result.valid).toBe(false);
     if (!result.valid) {

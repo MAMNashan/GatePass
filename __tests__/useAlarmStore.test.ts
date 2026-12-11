@@ -20,7 +20,10 @@ describe('useAlarmStore & MQTT emergency logic', () => {
   test('activates valid incoming alarm', () => {
     const outcome = useAlarmStore
       .getState()
-      .receiveAlarm({ alarmId: 'ALARM001', message: 'Emergency evacuation' }, 1000);
+      .receiveAlarm(
+        { alarmId: 'ALARM001', message: 'Emergency evacuation' },
+        1000,
+      );
 
     expect(outcome).toBe('activated');
     expect(useAlarmStore.getState().activeAlarm).toEqual({
@@ -33,10 +36,16 @@ describe('useAlarmStore & MQTT emergency logic', () => {
   test('ignores duplicate alarmId messages', () => {
     const first = useAlarmStore
       .getState()
-      .receiveAlarm({ alarmId: 'ALARM001', message: 'Emergency evacuation' }, 1000);
+      .receiveAlarm(
+        { alarmId: 'ALARM001', message: 'Emergency evacuation' },
+        1000,
+      );
     const duplicate = useAlarmStore
       .getState()
-      .receiveAlarm({ alarmId: 'ALARM001', message: 'Emergency evacuation' }, 2000);
+      .receiveAlarm(
+        { alarmId: 'ALARM001', message: 'Emergency evacuation' },
+        2000,
+      );
 
     expect(first).toBe('activated');
     expect(duplicate).toBe('duplicate');
@@ -83,9 +92,7 @@ describe('useAlarmStore & MQTT emergency logic', () => {
     useAlarmStore.getState().setMqttStatus('connected');
     expect(useAlarmStore.getState().mqttStatus).toBe('connected');
 
-    useAlarmStore
-      .getState()
-      .setMqttStatus('reconnecting', 'Network dropped');
+    useAlarmStore.getState().setMqttStatus('reconnecting', 'Network dropped');
     expect(useAlarmStore.getState().mqttStatus).toBe('reconnecting');
     expect(useAlarmStore.getState().mqttError).toBe('Network dropped');
 
@@ -110,9 +117,9 @@ describe('useAlarmStore & MQTT emergency logic', () => {
   });
 
   test('rejects alarms without an alarmId', () => {
-    expect(
-      useAlarmStore.getState().receiveAlarm({ message: 'No id' }),
-    ).toBe('invalid');
+    expect(useAlarmStore.getState().receiveAlarm({ message: 'No id' })).toBe(
+      'invalid',
+    );
     expect(useAlarmStore.getState().activeAlarm).toBeNull();
   });
 });
