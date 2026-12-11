@@ -32,16 +32,46 @@ export function GateScannerScreen({
   const [isScanLocked, setIsScanLocked] = useState(false);
   const [scanFeedback, setScanFeedback] = useState<ScanFeedback | null>(null);
   const scanLockRef = useRef(false);
+  const unlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The last code we processed. While a worker keeps their phone in front of
+  // the camera, the same code is read many times per second: ignore repeats.
+  const lastScanRef = useRef<{ value: string; at: number } | null>(null);
 
   const recordAccessScan = useGateStore(state => state.recordAccessScan);
+  const isPassAlreadyUsed = useGateStore(state => state.isPassAlreadyUsed);
   const activityLog = useGateStore(state => state.activityLog);
+
+  // iOS only shows the permission prompt once. After "Don't Allow" the user
+  // must go to Settings, so detect that state up front.
+  const systemPermissionStatus = hasPermission
+    ? 'granted'
+    : Camera.getCameraPermissionStatus();
+  const isPermissionBlocked =
+    !hasPermission &&
+    (permissionDeniedOnce ||
+      systemPermissionStatus === 'denied' ||
+      systemPermissionStatus === 'restricted');
+
+  const clearUnlockTimer = useCallback(() => {
+    if (unlockTimerRef.current) {
+      clearTimeout(unlockTimerRef.current);
+      unlockTimerRef.current = null;
+    }
+  }, []);
+
+  const unlockScanner = useCallback(() => {
+    clearUnlockTimer();
+    scanLockRef.current = false;
+    setIsScanLocked(false);
+  }, [clearUnlockTimer]);
 
   useEffect(() => {
     if (!isActiveTab) {
-      scanLockRef.current = false;
-      setIsScanLocked(false);
+      unlockScanner();
     }
-  }, [isActiveTab]);
+  }, [isActiveTab, unlockScanner]);
+
+  useEffect(() => clearUnlockTimer, [clearUnlockTimer]);
 
   const handleRequestPermission = useCallback(async () => {
     const granted = await requestPermission();
@@ -56,17 +86,36 @@ export function GateScannerScreen({
         return;
       }
 
+      const now = Date.now();
+      const lastScan = lastScanRef.current;
+      if (
+        lastScan &&
+        lastScan.value === rawValue &&
+        now - lastScan.at < APP_CONFIG.QR_VALIDITY_MS
+      ) {
+        return;
+      }
+
+      lastScanRef.current = { value: rawValue, at: now };
       scanLockRef.current = true;
       setIsScanLocked(true);
 
-      const now = Date.now();
       const validation = validateQrCode(
         rawValue,
         APP_CONFIG.CURRENT_SITE_ID,
         now,
       );
 
-      if (validation.valid) {
+      if (validation.valid && isPassAlreadyUsed(validation.payload)) {
+        setScanFeedback({
+          id: `denied-${now}`,
+          status: 'DENIED',
+          workerId: validation.payload.workerId,
+          siteId: validation.payload.siteId,
+          reason: 'Pass already used. Wait for the QR to refresh.',
+          scannedAt: now,
+        });
+      } else if (validation.valid) {
         const entry = recordAccessScan(validation.payload, now);
         setScanFeedback({
           id: entry.id,
@@ -89,14 +138,23 @@ export function GateScannerScreen({
           scannedAt: now,
         });
       }
+
+      // Resume scanning automatically; the result card stays visible.
+      clearUnlockTimer();
+      unlockTimerRef.current = setTimeout(() => {
+        unlockTimerRef.current = null;
+        scanLockRef.current = false;
+        setIsScanLocked(false);
+      }, APP_CONFIG.SCAN_LOCK_DURATION_MS);
     },
-    [recordAccessScan],
+    [clearUnlockTimer, isPassAlreadyUsed, recordAccessScan],
   );
 
+  /** Manual "scan next": also allows re-reading the same code on purpose. */
   const handleResetScanner = useCallback(() => {
-    scanLockRef.current = false;
-    setIsScanLocked(false);
-  }, []);
+    lastScanRef.current = null;
+    unlockScanner();
+  }, [unlockScanner]);
 
   const codeScanner = useCodeScanner({
     codeTypes: ['qr'],
@@ -146,14 +204,14 @@ export function GateScannerScreen({
 
             <CustomButton
               title={
-                permissionDeniedOnce
+                isPermissionBlocked
                   ? 'Request Permission Again'
                   : 'Enable Camera Access'
               }
               onPress={handleRequestPermission}
             />
 
-            {permissionDeniedOnce ? (
+            {isPermissionBlocked ? (
               <CustomButton
                 title="Open iPhone Settings"
                 variant="outline"
@@ -175,7 +233,7 @@ export function GateScannerScreen({
             <Camera
               style={styles.camera}
               device={device}
-              isActive={isActiveTab && hasPermission && !isScanLocked}
+              isActive={isActiveTab && hasPermission}
               codeScanner={codeScanner}
             />
             <View pointerEvents="none" style={styles.reticleOverlay}>

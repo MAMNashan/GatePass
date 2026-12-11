@@ -1,5 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useGateStore } from '../src/stores/useGateStore';
+import {
+  MAX_ACTIVITY_LOG_ENTRIES,
+  useGateStore,
+} from '../src/stores/useGateStore';
 import { createQrPassPayload, validateQrCode } from '../src/utils/qrValidator';
 
 jest.mock('@react-native-async-storage/async-storage', () => {
@@ -86,5 +89,43 @@ describe('useGateStore attendance and persistence', () => {
     expect(useGateStore.getState().getWorkerStatus('W002')).toBe('CHECKED_IN');
     expect(useGateStore.getState().activityLog).toHaveLength(1);
     expect(useGateStore.getState().activityLog[0].workerId).toBe('W002');
+  });
+
+  test('remembers accepted passes and forgets them once expired', () => {
+    const now = 1_700_000_000_000;
+    const pass = createQrPassPayload('W001', 'SITE-1', now, 30_000);
+    const store = useGateStore.getState();
+
+    expect(store.isPassAlreadyUsed(pass)).toBe(false);
+    store.recordAccessScan(pass, now + 1_000);
+    expect(useGateStore.getState().isPassAlreadyUsed(pass)).toBe(true);
+
+    // A later scan (after pass expiry) prunes the old entry
+    const later = createQrPassPayload('W002', 'SITE-1', now + 60_000, 30_000);
+    useGateStore.getState().recordAccessScan(later, now + 60_000);
+    expect(useGateStore.getState().isPassAlreadyUsed(pass)).toBe(false);
+  });
+
+  test('caps the saved activity log size', () => {
+    const now = 1_700_000_000_000;
+    for (let i = 0; i < MAX_ACTIVITY_LOG_ENTRIES + 5; i++) {
+      const pass = createQrPassPayload('W001', 'SITE-1', now + i, 30_000);
+      useGateStore.getState().recordAccessScan(pass, now + i);
+    }
+    expect(useGateStore.getState().activityLog).toHaveLength(
+      MAX_ACTIVITY_LOG_ENTRIES,
+    );
+  });
+
+  test('stops the loading state even when saved data cannot be read', async () => {
+    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(
+      new Error('Disk read failed'),
+    );
+    useGateStore.setState({ hasHydrated: false, storageError: null });
+
+    await useGateStore.persist.rehydrate();
+
+    expect(useGateStore.getState().hasHydrated).toBe(true);
+    expect(useGateStore.getState().storageError).toBe('Disk read failed');
   });
 });

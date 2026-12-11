@@ -55,7 +55,10 @@ export function connectMQTT(callbacks: MqttCallbacks): MqttClient {
 
   const client = mqtt.connect(APP_CONFIG.MQTT_BROKER_URL, {
     clientId,
-    clean: true,
+    // Persistent session: while we are briefly offline, the broker keeps
+    // QoS 1 evacuation messages for this clientId and delivers them when we
+    // reconnect. Any redelivered copy is dropped by the alarmId check.
+    clean: false,
     reconnectPeriod: APP_CONFIG.MQTT_RECONNECT_PERIOD_MS,
     connectTimeout: APP_CONFIG.MQTT_CONNECT_TIMEOUT_MS,
     keepalive: 30,

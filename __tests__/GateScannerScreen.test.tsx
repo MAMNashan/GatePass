@@ -9,6 +9,7 @@ let mockHasPermission = true;
 let capturedOnCodeScanned: ((codes: Array<{ value?: string }>) => void) | null =
   null;
 let lastCameraProps: Record<string, unknown> = {};
+let mockSystemPermissionStatus = 'not-determined';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -23,11 +24,14 @@ jest.mock('react-native-vision-camera', () => {
   const ReactLib = require('react');
   const { View } = require('react-native');
 
+  const MockCamera = (props: Record<string, unknown>) => {
+    lastCameraProps = props;
+    return ReactLib.createElement(View, { testID: 'vision-camera' });
+  };
+  MockCamera.getCameraPermissionStatus = () => mockSystemPermissionStatus;
+
   return {
-    Camera: (props: Record<string, unknown>) => {
-      lastCameraProps = props;
-      return ReactLib.createElement(View, { testID: 'vision-camera' });
-    },
+    Camera: MockCamera,
     useCameraDevice: () => ({ id: 'back-camera' }),
     useCameraPermission: () => ({
       hasPermission: mockHasPermission,
@@ -44,7 +48,9 @@ jest.mock('react-native-vision-camera', () => {
 
 describe('GateScannerScreen camera states & scan lock', () => {
   beforeEach(() => {
+    jest.useRealTimers();
     mockHasPermission = true;
+    mockSystemPermissionStatus = 'not-determined';
     capturedOnCodeScanned = null;
     lastCameraProps = {};
     mockRequestPermission.mockReset();
@@ -96,8 +102,8 @@ describe('GateScannerScreen camera states & scan lock', () => {
       capturedOnCodeScanned?.([{ value: validQr }]);
     });
 
-    const cameraNode = tree.root.findByProps({ testID: 'vision-camera' });
-    expect(cameraNode.parent?.props.isActive).toBe(false);
+    // Camera stays on (no restart delay); the lock ignores the repeat read.
+    expect(lastCameraProps.isActive).toBe(true);
     expect(useGateStore.getState().activityLog).toHaveLength(1);
 
     const texts = tree.root
@@ -112,4 +118,75 @@ describe('GateScannerScreen camera states & scan lock', () => {
       tree.unmount();
     });
   });
+
+  test('shows Open Settings straight away when iOS permission was denied before', async () => {
+    mockHasPermission = false;
+    mockSystemPermissionStatus = 'denied';
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(
+        <GateScannerScreen isActiveTab={true} onOpenActivityLog={jest.fn()} />,
+      );
+    });
+
+    expect(getAllText(tree)).toContain('Open iPhone Settings');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('resumes automatically, ignores a phone still held up, and denies a reused pass', async () => {
+    jest.useFakeTimers();
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(
+        <GateScannerScreen isActiveTab={true} onOpenActivityLog={jest.fn()} />,
+      );
+    });
+
+    const passA = JSON.stringify(createQrPassPayload('W001', 'SITE-1'));
+    const passB = JSON.stringify(createQrPassPayload('W002', 'SITE-1'));
+
+    await ReactTestRenderer.act(async () => {
+      capturedOnCodeScanned?.([{ value: passA }]);
+    });
+    expect(useGateStore.getState().activityLog).toHaveLength(1);
+
+    // After the lock period, the same code (phone still in view) is ignored.
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(3_000);
+      capturedOnCodeScanned?.([{ value: passA }]);
+    });
+    expect(useGateStore.getState().activityLog).toHaveLength(1);
+    expect(getAllText(tree)).toContain('ALLOWED');
+
+    // A different worker scans normally.
+    await ReactTestRenderer.act(async () => {
+      capturedOnCodeScanned?.([{ value: passB }]);
+    });
+    expect(useGateStore.getState().activityLog).toHaveLength(2);
+
+    // Pass A shown again (e.g. a screenshot) is denied, not toggled.
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(3_000);
+      capturedOnCodeScanned?.([{ value: passA }]);
+    });
+    expect(useGateStore.getState().activityLog).toHaveLength(2);
+    expect(getAllText(tree)).toContain('Pass already used');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
 });
+
+function getAllText(tree: ReactTestRenderer.ReactTestRenderer): string {
+  return tree.root
+    .findAllByType(require('react-native').Text)
+    .map(node => node.props.children)
+    .flat(Infinity)
+    .join(' ');
+}

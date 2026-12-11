@@ -13,12 +13,28 @@ import {
   QrPassPayload,
 } from '../types/gatepass';
 
+/** Keep the saved log small enough for fast AsyncStorage reads. */
+export const MAX_ACTIVITY_LOG_ENTRIES = 500;
+
+/** A pass is identified by who it belongs to and when it was issued. */
+export function getPassKey(payload: QrPassPayload): string {
+  return `${payload.workerId}:${payload.issuedAt}`;
+}
+
 export interface GateState {
   currentWorker: EmployeeProfile;
   attendanceByWorker: Record<string, AttendanceStatus>;
   activityLog: ActivityLogEntry[];
+  /**
+   * Passes that were already accepted, mapped to their expiry time.
+   * In memory only: every pass expires after 30 s, so there is nothing
+   * worth saving across restarts.
+   */
+  usedPasses: Record<string, number>;
   hasHydrated: boolean;
   storageError: string | null;
+
+  isPassAlreadyUsed: (payload: QrPassPayload) => boolean;
 
   recordAccessScan: (
     payload: QrPassPayload,
@@ -36,8 +52,13 @@ export const useGateStore = create<GateState>()(
       currentWorker: SAMPLE_CURRENT_WORKER,
       attendanceByWorker: {},
       activityLog: [],
+      usedPasses: {},
       hasHydrated: false,
       storageError: null,
+
+      isPassAlreadyUsed: (payload: QrPassPayload) => {
+        return getPassKey(payload) in get().usedPasses;
+      },
 
       getWorkerStatus: (workerId: string) => {
         return get().attendanceByWorker[workerId] ?? 'CHECKED_OUT';
@@ -66,15 +87,31 @@ export const useGateStore = create<GateState>()(
           result: 'ALLOWED',
         };
 
-        set(state => ({
-          attendanceByWorker: {
-            ...state.attendanceByWorker,
-            [payload.workerId]: nextStatus,
-          },
-          // Keep newest activity first
-          activityLog: [entry, ...state.activityLog],
-          storageError: null,
-        }));
+        set(state => {
+          // Remember this pass so the same QR cannot be scanned twice,
+          // and forget passes that have already expired.
+          const usedPasses: Record<string, number> = {};
+          for (const [key, expiresAt] of Object.entries(state.usedPasses)) {
+            if (expiresAt >= now) {
+              usedPasses[key] = expiresAt;
+            }
+          }
+          usedPasses[getPassKey(payload)] = payload.expiresAt;
+
+          return {
+            attendanceByWorker: {
+              ...state.attendanceByWorker,
+              [payload.workerId]: nextStatus,
+            },
+            // Keep newest activity first
+            activityLog: [entry, ...state.activityLog].slice(
+              0,
+              MAX_ACTIVITY_LOG_ENTRIES,
+            ),
+            usedPasses,
+            storageError: null,
+          };
+        });
 
         return entry;
       },
@@ -83,6 +120,7 @@ export const useGateStore = create<GateState>()(
         set({
           attendanceByWorker: {},
           activityLog: [],
+          usedPasses: {},
           storageError: null,
         });
       },
@@ -103,15 +141,17 @@ export const useGateStore = create<GateState>()(
         attendanceByWorker: state.attendanceByWorker,
         activityLog: state.activityLog,
       }),
-      onRehydrateStorage: () => (state, error) => {
-        if (error) {
-          state?.setStorageError(
-            error instanceof Error
+      onRehydrateStorage: () => (_state, error) => {
+        // When loading fails, `_state` is undefined, so update the store
+        // directly. Otherwise the Activity Log would show a spinner forever.
+        useGateStore.setState({
+          hasHydrated: true,
+          storageError: error
+            ? error instanceof Error
               ? error.message
-              : 'Failed to load saved attendance history.',
-          );
-        }
-        state?.setHasHydrated(true);
+              : 'Failed to load saved attendance history.'
+            : null,
+        });
       },
     },
   ),

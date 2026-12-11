@@ -1,5 +1,8 @@
 import { createMarkSafePayload } from '../src/services/mqttService';
-import { useAlarmStore } from '../src/stores/useAlarmStore';
+import {
+  DEFAULT_ALARM_MESSAGE,
+  useAlarmStore,
+} from '../src/stores/useAlarmStore';
 
 jest.mock('mqtt', () => ({
   __esModule: true,
@@ -89,5 +92,27 @@ describe('useAlarmStore & MQTT emergency logic', () => {
     useAlarmStore.getState().setMqttStatus('connected', null);
     expect(useAlarmStore.getState().mqttStatus).toBe('connected');
     expect(useAlarmStore.getState().mqttError).toBeNull();
+  });
+
+  test('accepts numeric alarmId and missing message instead of dropping the alarm', () => {
+    const outcome = useAlarmStore.getState().receiveAlarm({ alarmId: 7 }, 1000);
+
+    expect(outcome).toBe('activated');
+    expect(useAlarmStore.getState().activeAlarm).toEqual({
+      alarmId: '7',
+      message: DEFAULT_ALARM_MESSAGE,
+      receivedAt: 1000,
+    });
+    // "7" and 7 are the same alarm
+    expect(useAlarmStore.getState().receiveAlarm({ alarmId: '7' })).toBe(
+      'duplicate',
+    );
+  });
+
+  test('rejects alarms without an alarmId', () => {
+    expect(
+      useAlarmStore.getState().receiveAlarm({ message: 'No id' }),
+    ).toBe('invalid');
+    expect(useAlarmStore.getState().activeAlarm).toBeNull();
   });
 });
