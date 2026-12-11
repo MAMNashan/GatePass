@@ -36,10 +36,7 @@ export interface GateState {
 
   isPassAlreadyUsed: (payload: QrPassPayload) => boolean;
 
-  recordAccessScan: (
-    payload: QrPassPayload,
-    now?: number,
-  ) => ActivityLogEntry;
+  recordAccessScan: (payload: QrPassPayload, now?: number) => ActivityLogEntry;
   getWorkerStatus: (workerId: string) => AttendanceStatus;
   clearHistory: () => void;
   setHasHydrated: (hydrated: boolean) => void;
@@ -78,7 +75,9 @@ export const useGateStore = create<GateState>()(
 
         const knownWorker = SAMPLE_EMPLOYEE_DIRECTORY[payload.workerId];
         const entry: ActivityLogEntry = {
-          id: `${payload.workerId}-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          id: `${payload.workerId}-${now}-${Math.random()
+            .toString(36)
+            .slice(2, 7)}`,
           workerId: payload.workerId,
           workerName: knownWorker?.name,
           siteId: payload.siteId,

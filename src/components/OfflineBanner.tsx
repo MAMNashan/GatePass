@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING } from '../constants/theme';
 import { MqttConnectionStatus } from '../types/gatepass';
+import { Icon, IconName } from './Icon';
 
 interface OfflineBannerProps {
   isNetworkConnected: boolean;
@@ -18,55 +19,59 @@ export function OfflineBanner({
     return null;
   }
 
-  let title = 'Reconnecting to safety service...';
-  let subtitle = 'Attempting automatic MQTT reconnection.';
+  let title = 'Reconnecting to safety alerts…';
+  let subtitle = 'Trying again automatically.';
+  let icon: IconName = 'refresh';
   let isOffline = false;
 
   if (!isNetworkConnected) {
     isOffline = true;
-    title = 'Offline — No Internet Connection';
-    subtitle =
-      'Local QR pass & attendance still work. Emergency updates will resume when online.';
+    icon = 'wifiOff';
+    title = 'You are offline';
+    subtitle = 'Pass and scanner still work. Alerts resume when back online.';
+  } else if (mqttStatus === 'connecting') {
+    icon = 'broadcast';
+    title = 'Connecting to safety alerts…';
+    subtitle = 'Emergency alarms will appear here automatically.';
   } else if (mqttStatus === 'error') {
     isOffline = true;
-    title = 'Safety Broker Disconnected';
-    subtitle = 'Unable to reach emergency broker. Tap Retry or wait.';
+    icon = 'wifiOff';
+    title = 'Safety alerts unavailable';
+    subtitle = 'Cannot reach the alarm server. Retrying…';
   } else if (mqttStatus === 'disconnected') {
-    title = 'Safety Broker Disconnected';
-    subtitle = 'Waiting to connect to emergency notifications.';
+    icon = 'broadcast';
+    title = 'Safety alerts disconnected';
+    subtitle = 'Waiting to connect to the alarm server.';
   }
+
+  const tint = isOffline ? COLORS.dangerDark : COLORS.warning;
+  const showRetry =
+    isNetworkConnected && onRetry && mqttStatus !== 'connecting';
 
   return (
     <View
       accessibilityRole="alert"
-      style={[
-        styles.banner,
-        isOffline ? styles.offlineBanner : styles.reconnectingBanner,
-      ]}>
+      style={[styles.banner, isOffline ? styles.offline : styles.reconnecting]}
+    >
+      <Icon name={icon} size={18} color={tint} />
       <View style={styles.textColumn}>
-        <Text
-          style={[
-            styles.title,
-            isOffline ? styles.offlineText : styles.reconnectingText,
-          ]}>
-          {title}
-        </Text>
-        <Text
-          style={[
-            styles.subtitle,
-            isOffline ? styles.offlineText : styles.reconnectingText,
-          ]}>
-          {subtitle}
-        </Text>
+        <Text style={[styles.title, { color: tint }]}>{title}</Text>
+        <Text style={[styles.subtitle, { color: tint }]}>{subtitle}</Text>
       </View>
 
-      {isNetworkConnected && onRetry && mqttStatus !== 'connecting' ? (
+      {showRetry ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Retry MQTT connection"
+          accessibilityLabel="Retry connection"
+          hitSlop={8}
           onPress={onRetry}
-          style={styles.retryButton}>
-          <Text style={styles.retryText}>Retry</Text>
+          style={({ pressed }) => [
+            styles.retryButton,
+            { borderColor: tint },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={[styles.retryText, { color: tint }]}>Retry</Text>
         </Pressable>
       ) : null}
     </View>
@@ -77,23 +82,25 @@ const styles = StyleSheet.create({
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: SPACING.lg,
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.sm,
+    paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.sm + 2,
-    borderBottomWidth: 1,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
     gap: SPACING.md,
   },
-  offlineBanner: {
+  offline: {
     backgroundColor: COLORS.dangerLight,
-    borderBottomColor: COLORS.dangerBorder,
+    borderColor: COLORS.dangerBorder,
   },
-  reconnectingBanner: {
+  reconnecting: {
     backgroundColor: COLORS.warningLight,
-    borderBottomColor: COLORS.warningBorder,
+    borderColor: COLORS.warningBorder,
   },
   textColumn: {
     flex: 1,
-    gap: 2,
+    gap: 1,
   },
   title: {
     fontSize: 13,
@@ -101,24 +108,20 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 12,
-  },
-  offlineText: {
-    color: COLORS.dangerDark,
-  },
-  reconnectingText: {
-    color: COLORS.warning,
+    fontWeight: '500',
+    opacity: 0.9,
   },
   retryButton: {
-    backgroundColor: COLORS.white,
     paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs + 2,
-    borderRadius: RADIUS.sm,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   retryText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
+    fontWeight: '800',
+  },
+  pressed: {
+    opacity: 0.6,
   },
 });

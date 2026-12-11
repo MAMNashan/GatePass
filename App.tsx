@@ -1,15 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { EmergencyOverlay } from './src/components/EmergencyOverlay';
 import { OfflineBanner } from './src/components/OfflineBanner';
+import { SplashScreen } from './src/components/SplashScreen';
 import { COLORS } from './src/constants/theme';
 import { useNetworkStatus } from './src/hooks/useNetworkStatus';
 import { BottomTabNavigator } from './src/navigation/BottomTabNavigator';
-import {
-  EmergencyScreen,
-  EmergencySubView,
-} from './src/screens/EmergencyScreen';
+import { ActivityLogScreen } from './src/screens/ActivityLogScreen';
+import { EmergencyScreen } from './src/screens/EmergencyScreen';
 import { GateScannerScreen } from './src/screens/GateScannerScreen';
 import { WorkerPassScreen } from './src/screens/WorkerPassScreen';
 import {
@@ -18,20 +17,22 @@ import {
   reconnectMQTT,
 } from './src/services/mqttService';
 import { useAlarmStore } from './src/stores/useAlarmStore';
+import { useGateStore } from './src/stores/useGateStore';
 import { RootTab } from './src/types/gatepass';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<RootTab>('WorkerPass');
-  const [emergencySubView, setEmergencySubView] =
-    useState<EmergencySubView>('emergency');
+  const [showSplash, setShowSplash] = useState(true);
 
   const { isConnected } = useNetworkStatus();
+  const hasHydrated = useGateStore(state => state.hasHydrated);
   const mqttStatus = useAlarmStore(state => state.mqttStatus);
   const activeAlarm = useAlarmStore(state => state.activeAlarm);
   const alarmQueue = useAlarmStore(state => state.alarmQueue);
   const setMqttStatus = useAlarmStore(state => state.setMqttStatus);
   const receiveAlarm = useAlarmStore(state => state.receiveAlarm);
 
+  // Connect to the alarm broker straight away, even while the splash shows.
   useEffect(() => {
     connectMQTT({
       onStatusChange: (status, error) => {
@@ -47,55 +48,57 @@ export function App() {
     };
   }, [receiveAlarm, setMqttStatus]);
 
+  // When the phone comes back online, reconnect immediately.
   useEffect(() => {
-    if (isConnected && (mqttStatus === 'disconnected' || mqttStatus === 'error')) {
+    if (
+      isConnected &&
+      (mqttStatus === 'disconnected' || mqttStatus === 'error')
+    ) {
       reconnectMQTT();
     }
   }, [isConnected, mqttStatus]);
 
-  const emergencyBadgeCount =
-    (activeAlarm ? 1 : 0) + alarmQueue.length;
+  const hideSplash = useCallback(() => setShowSplash(false), []);
+
+  const emergencyBadgeCount = (activeAlarm ? 1 : 0) + alarmQueue.length;
 
   return (
     <SafeAreaProvider>
-      <SafeAreaView edges={['top']} style={styles.root}>
-        <StatusBar barStyle="dark-content" />
+      <View style={styles.root}>
+        <StatusBar barStyle={showSplash ? 'light-content' : 'dark-content'} />
+        <SafeAreaView edges={['top']} style={styles.root}>
+          <OfflineBanner
+            isNetworkConnected={isConnected}
+            mqttStatus={mqttStatus}
+            onRetry={reconnectMQTT}
+          />
 
-        <OfflineBanner
-          isNetworkConnected={isConnected}
-          mqttStatus={mqttStatus}
-          onRetry={reconnectMQTT}
-        />
+          <View style={styles.screenContainer}>
+            {activeTab === 'WorkerPass' ? <WorkerPassScreen /> : null}
+            {activeTab === 'GateScanner' ? (
+              <GateScannerScreen
+                isActiveTab
+                onOpenActivityLog={() => setActiveTab('Activity')}
+              />
+            ) : null}
+            {activeTab === 'Activity' ? <ActivityLogScreen /> : null}
+            {activeTab === 'Emergency' ? <EmergencyScreen /> : null}
+          </View>
 
-        <View style={styles.screenContainer}>
-          {activeTab === 'WorkerPass' ? <WorkerPassScreen /> : null}
+          <BottomTabNavigator
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            emergencyBadgeCount={emergencyBadgeCount}
+          />
+        </SafeAreaView>
 
-          {activeTab === 'GateScanner' ? (
-            <GateScannerScreen
-              isActiveTab={activeTab === 'GateScanner'}
-              onOpenActivityLog={() => {
-                setEmergencySubView('activity');
-                setActiveTab('Emergency');
-              }}
-            />
-          ) : null}
+        {showSplash ? (
+          <SplashScreen isReady={hasHydrated} onFinish={hideSplash} />
+        ) : null}
 
-          {activeTab === 'Emergency' ? (
-            <EmergencyScreen
-              subView={emergencySubView}
-              onChangeSubView={setEmergencySubView}
-            />
-          ) : null}
-        </View>
-
-        <BottomTabNavigator
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          emergencyBadgeCount={emergencyBadgeCount}
-        />
-
+        {/* Alarms always win, even over the splash screen. */}
         <EmergencyOverlay />
-      </SafeAreaView>
+      </View>
     </SafeAreaProvider>
   );
 }

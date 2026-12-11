@@ -1,35 +1,62 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
+import Svg, { Circle } from 'react-native-svg';
 import { CustomButton } from '../components/CustomButton';
 import { CustomCard } from '../components/CustomCard';
+import { GatePassWordmark } from '../components/GatePassLogo';
+import { Icon } from '../components/Icon';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import { APP_CONFIG } from '../constants/config';
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import {
+  CARD_SHADOW,
+  COLORS,
+  RADIUS,
+  SPACING,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useAlarmStore } from '../stores/useAlarmStore';
 import { useGateStore } from '../stores/useGateStore';
-import { QrPassPayload } from '../types/gatepass';
+import { MqttConnectionStatus, QrPassPayload } from '../types/gatepass';
 import { formatTime, getRemainingSeconds } from '../utils/dateFormatter';
 import { createQrPassPayload } from '../utils/qrValidator';
 
+const VALIDITY_SECONDS = Math.ceil(APP_CONFIG.QR_VALIDITY_MS / 1000);
+const RING_SIZE = 56;
+const RING_STROKE = 5;
+const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+function getSafetyBadge(status: MqttConnectionStatus) {
+  if (status === 'connected') {
+    return { label: 'Alerts live', tone: 'success' as const };
+  }
+  if (status === 'connecting' || status === 'reconnecting') {
+    return { label: 'Connecting', tone: 'warning' as const };
+  }
+  return { label: 'Alerts offline', tone: 'neutral' as const };
+}
+
 export function WorkerPassScreen() {
+  const { width } = useWindowDimensions();
   const currentWorker = useGateStore(state => state.currentWorker);
   const attendanceStatus = useGateStore(
-    state => state.attendanceByWorker[state.currentWorker.workerId] ?? 'CHECKED_OUT',
+    state =>
+      state.attendanceByWorker[state.currentWorker.workerId] ?? 'CHECKED_OUT',
   );
   const mqttStatus = useAlarmStore(state => state.mqttStatus);
 
   const [payload, setPayload] = useState<QrPassPayload>(() =>
-    createQrPassPayload(
-      currentWorker.workerId,
-      currentWorker.siteId,
-      Date.now(),
-      APP_CONFIG.QR_VALIDITY_MS,
-    ),
+    createQrPassPayload(currentWorker.workerId, currentWorker.siteId),
   );
-  const [secondsLeft, setSecondsLeft] = useState<number>(() =>
-    Math.ceil(APP_CONFIG.QR_VALIDITY_MS / 1000),
-  );
+  const [secondsLeft, setSecondsLeft] = useState<number>(VALIDITY_SECONDS);
 
   const regeneratePass = useCallback(() => {
     const now = Date.now();
@@ -47,32 +74,28 @@ export function WorkerPassScreen() {
     regeneratePass();
   }, [regeneratePass]);
 
+  // Tick a few times per second: update the countdown, and issue a new pass
+  // as soon as the current one expires.
   useEffect(() => {
     const interval = setInterval(() => {
       const now = Date.now();
       if (now >= payload.expiresAt) {
-        const fresh = createQrPassPayload(
-          currentWorker.workerId,
-          currentWorker.siteId,
-          now,
-          APP_CONFIG.QR_VALIDITY_MS,
-        );
-        setPayload(fresh);
-        setSecondsLeft(getRemainingSeconds(fresh.expiresAt, now));
+        regeneratePass();
       } else {
         setSecondsLeft(getRemainingSeconds(payload.expiresAt, now));
       }
     }, APP_CONFIG.QR_REFRESH_TICK_MS);
 
     return () => clearInterval(interval);
-  }, [currentWorker.siteId, currentWorker.workerId, payload.expiresAt]);
+  }, [payload.expiresAt, regeneratePass]);
 
   const serializedQr = useMemo(() => JSON.stringify(payload), [payload]);
-  const progressRatio = Math.max(
-    0,
-    Math.min(1, secondsLeft / (APP_CONFIG.QR_VALIDITY_MS / 1000)),
-  );
+  const progress = Math.max(0, Math.min(1, secondsLeft / VALIDITY_SECONDS));
   const isExpiringSoon = secondsLeft <= 7;
+  const ringColor = isExpiringSoon ? COLORS.warning : COLORS.primary;
+
+  // QR fills the card on small and large iPhones alike.
+  const qrSize = Math.min(Math.max(width - 140, 180), 250);
 
   const initials = currentWorker.name
     .replace('(Sample)', '')
@@ -82,125 +105,161 @@ export function WorkerPassScreen() {
     .map(part => part[0]?.toUpperCase() ?? '')
     .join('');
 
+  const isCheckedIn = attendanceStatus === 'CHECKED_IN';
+  const safety = getSafetyBadge(mqttStatus);
+
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}>
-      {/* Corporate Header */}
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.brandText}>GatePass</Text>
-          <Text style={styles.subtitleText}>Digital Employee Access Pass</Text>
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
+      <ScreenHeader
+        title="My Pass"
+        subtitle="Show this at the site gate"
+        right={<StatusBadge label={safety.label} tone={safety.tone} />}
+      />
+
+      <View style={styles.passCard}>
+        {/* Navy identity section */}
+        <View style={styles.identity}>
+          <View style={styles.identityTop}>
+            <GatePassWordmark size={22} tone="light" />
+            <View style={styles.siteChip}>
+              <Icon name="mapPin" size={13} color={COLORS.brandCyan} />
+              <Text style={styles.siteChipText}>{currentWorker.siteId}</Text>
+            </View>
+          </View>
+
+          <View style={styles.profileRow}>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{initials || 'GP'}</Text>
+            </View>
+            <View style={styles.profileMeta}>
+              <Text style={styles.employeeName} numberOfLines={1}>
+                {currentWorker.name}
+              </Text>
+              <Text style={styles.employeeRole} numberOfLines={1}>
+                {currentWorker.role} · {currentWorker.department}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.idRow}>
+            <View>
+              <Text style={styles.idLabel}>WORKER ID</Text>
+              <Text style={styles.idValue}>{currentWorker.workerId}</Text>
+            </View>
+            <View
+              style={[
+                styles.statusPill,
+                isCheckedIn ? styles.statusPillIn : styles.statusPillOut,
+              ]}
+            >
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor: isCheckedIn
+                      ? COLORS.brandGreen
+                      : COLORS.textOnDarkMuted,
+                  },
+                ]}
+              />
+              <Text style={styles.statusPillText}>
+                {isCheckedIn ? 'On site' : 'Off site'}
+              </Text>
+            </View>
+          </View>
         </View>
-        <StatusBadge
-          label={
-            mqttStatus === 'connected'
-              ? 'Safety Live'
-              : mqttStatus === 'reconnecting'
-                ? 'Reconnecting'
-                : 'Safety Offline'
-          }
-          tone={
-            mqttStatus === 'connected'
-              ? 'success'
-              : mqttStatus === 'reconnecting'
-                ? 'warning'
-                : 'neutral'
-          }
-        />
-      </View>
 
-      {/* Employee Profile Card */}
-      <CustomCard style={styles.profileCard}>
-        <View style={styles.profileTop}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initials || 'GP'}</Text>
-          </View>
-          <View style={styles.profileMeta}>
-            <Text style={styles.employeeName}>{currentWorker.name}</Text>
-            <Text style={styles.employeeRole}>
-              {currentWorker.role} · {currentWorker.department}
-            </Text>
-          </View>
+        {/* Perforation between the two halves, like a printed pass */}
+        <View style={styles.perforation}>
+          <View style={[styles.notch, styles.notchLeft]} />
+          <View style={styles.dashes} />
+          <View style={[styles.notch, styles.notchRight]} />
         </View>
 
-        <View style={styles.divider} />
+        {/* QR section */}
+        <View style={styles.qrSection}>
+          <View
+            style={styles.qrFrame}
+            accessibilityLabel="Worker access QR code"
+          >
+            <QRCode
+              value={serializedQr}
+              size={qrSize}
+              backgroundColor={COLORS.white}
+              color={COLORS.brandNavy}
+              ecl="M"
+            />
+          </View>
 
-        <View style={styles.detailGrid}>
-          <View style={styles.detailItem}>
-            <Text style={styles.detailLabel}>WORKER ID</Text>
-            <Text style={styles.detailValue}>{currentWorker.workerId}</Text>
-          </View>
-          <View style={styles.detailItem}>
-            <Text style={styles.detailLabel}>ASSIGNED SITE</Text>
-            <Text style={styles.detailValue}>{currentWorker.siteId}</Text>
-          </View>
-          <View style={styles.detailItem}>
-            <Text style={styles.detailLabel}>ATTENDANCE</Text>
-            <StatusBadge
-              label={
-                attendanceStatus === 'CHECKED_IN' ? 'CHECKED IN' : 'CHECKED OUT'
-              }
-              tone={attendanceStatus === 'CHECKED_IN' ? 'success' : 'neutral'}
+          <View style={styles.countdownRow}>
+            <View style={styles.ring}>
+              <Svg width={RING_SIZE} height={RING_SIZE}>
+                <Circle
+                  cx={RING_SIZE / 2}
+                  cy={RING_SIZE / 2}
+                  r={RING_RADIUS}
+                  stroke={COLORS.border}
+                  strokeWidth={RING_STROKE}
+                  fill="none"
+                />
+                <Circle
+                  cx={RING_SIZE / 2}
+                  cy={RING_SIZE / 2}
+                  r={RING_RADIUS}
+                  stroke={ringColor}
+                  strokeWidth={RING_STROKE}
+                  strokeLinecap="round"
+                  fill="none"
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  strokeDashoffset={RING_CIRCUMFERENCE * (1 - progress)}
+                  transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
+                />
+              </Svg>
+              <Text
+                style={[styles.ringText, { color: ringColor }]}
+                accessibilityLabel={`${secondsLeft} seconds left`}
+              >
+                {secondsLeft}
+              </Text>
+            </View>
+
+            <View style={styles.countdownText}>
+              <Text style={styles.countdownTitle}>
+                {isExpiringSoon ? 'Refreshing soon' : 'Pass is valid'}
+              </Text>
+              <Text style={styles.countdownSub}>
+                Issued {formatTime(payload.issuedAt)} · Expires{' '}
+                {formatTime(payload.expiresAt)}
+              </Text>
+            </View>
+
+            <CustomButton
+              title="Refresh"
+              icon="refresh"
+              variant="ghost"
+              size="sm"
+              onPress={regeneratePass}
+              accessibilityLabel="Refresh QR code now"
             />
           </View>
         </View>
-      </CustomCard>
+      </View>
 
-      {/* Dynamic QR Code Pass Card */}
-      <CustomCard style={styles.qrCard}>
-        <View style={styles.qrHeader}>
-          <Text style={styles.qrTitle}>Dynamic Gate QR</Text>
-          <StatusBadge
-            label={isExpiringSoon ? `Refreshing in ${secondsLeft}s` : `Valid · ${secondsLeft}s`}
-            tone={isExpiringSoon ? 'warning' : 'info'}
-          />
+      <CustomCard style={styles.tipCard}>
+        <View style={styles.tipIcon}>
+          <Icon name="shield" size={20} color={COLORS.primary} />
         </View>
-
-        <View style={styles.qrFrame}>
-          <QRCode
-            value={serializedQr}
-            size={210}
-            backgroundColor={COLORS.white}
-            color={COLORS.navy}
-          />
+        <View style={styles.tipTextBlock}>
+          <Text style={styles.tipTitle}>A new code every 30 seconds</Text>
+          <Text style={styles.tipText}>
+            Each code works once and only for a short time, so screenshots
+            cannot be reused. Practice mode uses sample worker data.
+          </Text>
         </View>
-
-        <View style={styles.progressTrack}>
-          <View
-            style={[
-              styles.progressFill,
-              {
-                width: `${Math.round(progressRatio * 100)}%`,
-                backgroundColor: isExpiringSoon
-                  ? COLORS.warning
-                  : COLORS.primary,
-              },
-            ]}
-          />
-        </View>
-
-        <View style={styles.timestampsRow}>
-          <View style={styles.timeBlock}>
-            <Text style={styles.timeLabel}>ISSUED AT</Text>
-            <Text style={styles.timeValue}>{formatTime(payload.issuedAt)}</Text>
-          </View>
-          <View style={styles.timeBlockRight}>
-            <Text style={styles.timeLabel}>EXPIRES AT</Text>
-            <Text style={styles.timeValue}>{formatTime(payload.expiresAt)}</Text>
-          </View>
-        </View>
-
-        <CustomButton
-          title="Regenerate QR Now"
-          variant="outline"
-          onPress={regeneratePass}
-        />
-
-        <Text style={styles.securityNote}>
-          Auto-regenerates every 30 seconds. Practice mode uses sample
-          employee data and client-generated JSON payloads.
-        </Text>
       </CustomCard>
     </ScrollView>
   );
@@ -214,139 +273,205 @@ const styles = StyleSheet.create({
   content: {
     padding: SPACING.lg,
     gap: SPACING.lg,
-    paddingBottom: SPACING.xl,
+    paddingBottom: SPACING.xxl,
   },
-  header: {
+  passCard: {
+    borderRadius: RADIUS.xl,
+    backgroundColor: COLORS.surface,
+    ...CARD_SHADOW,
+  },
+  identity: {
+    backgroundColor: COLORS.brandNavy,
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
+    padding: SPACING.lg,
+    paddingBottom: SPACING.xl,
+    gap: SPACING.lg,
+  },
+  identityTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: SPACING.sm,
   },
-  brandText: {
-    ...TYPOGRAPHY.title,
+  siteChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: SPACING.sm + 2,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
   },
-  subtitleText: {
-    ...TYPOGRAPHY.caption,
-    marginTop: 2,
+  siteChipText: {
+    ...TYPOGRAPHY.mono,
+    fontSize: 12,
+    color: COLORS.brandCyan,
   },
-  profileCard: {
-    gap: SPACING.md,
-  },
-  profileTop: {
+  profileRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.md,
   },
   avatar: {
-    width: 48,
-    height: 48,
+    width: 52,
+    height: 52,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
+    backgroundColor: COLORS.brandNavySoft,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
   },
   avatarText: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '800',
-    color: COLORS.primary,
+    color: COLORS.white,
   },
   profileMeta: {
     flex: 1,
     gap: 2,
   },
   employeeName: {
-    ...TYPOGRAPHY.heading,
+    fontSize: 19,
+    fontWeight: '700',
+    color: COLORS.white,
   },
   employeeRole: {
-    ...TYPOGRAPHY.body,
     fontSize: 13,
+    color: COLORS.textOnDarkMuted,
   },
-  divider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-  },
-  detailGrid: {
+  idRow: {
     flexDirection: 'row',
+    alignItems: 'flex-end',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: SPACING.md,
   },
-  detailItem: {
-    gap: 4,
+  idLabel: {
+    ...TYPOGRAPHY.overline,
+    color: COLORS.textOnDarkMuted,
   },
-  detailLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textMuted,
-    letterSpacing: 0.5,
-  },
-  detailValue: {
+  idValue: {
     ...TYPOGRAPHY.mono,
-    fontSize: 15,
-    color: COLORS.textPrimary,
+    fontSize: 18,
+    color: COLORS.white,
+    marginTop: 2,
   },
-  qrCard: {
-    gap: SPACING.md,
-  },
-  qrHeader: {
+  statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
+    gap: 6,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
   },
-  qrTitle: {
-    ...TYPOGRAPHY.heading,
+  statusPillIn: {
+    backgroundColor: 'rgba(52, 211, 153, 0.16)',
+  },
+  statusPillOut: {
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  statusPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.white,
+  },
+  perforation: {
+    height: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+  },
+  notch: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: COLORS.background,
+  },
+  notchLeft: {
+    marginLeft: -10,
+  },
+  notchRight: {
+    marginRight: -10,
+  },
+  dashes: {
+    flex: 1,
+    marginHorizontal: SPACING.sm,
+    borderTopWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: COLORS.border,
+  },
+  qrSection: {
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: SPACING.lg,
+    gap: SPACING.lg,
+    alignItems: 'center',
   },
   qrFrame: {
-    alignSelf: 'center',
-    padding: SPACING.lg,
+    padding: SPACING.md,
     backgroundColor: COLORS.white,
     borderRadius: RADIUS.lg,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  progressTrack: {
-    height: 6,
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.border,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: RADIUS.full,
-  },
-  timestampsRow: {
+  countdownRow: {
+    alignSelf: 'stretch',
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: RADIUS.md,
+    alignItems: 'center',
+    gap: SPACING.md,
     padding: SPACING.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    borderRadius: RADIUS.lg,
+    backgroundColor: COLORS.surfaceAlt,
   },
-  timeBlock: {
+  ring: {
+    width: RING_SIZE,
+    height: RING_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ringText: {
+    position: 'absolute',
+    fontSize: 18,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  countdownText: {
+    flex: 1,
     gap: 2,
   },
-  timeBlockRight: {
-    alignItems: 'flex-end',
-    gap: 2,
+  countdownTitle: {
+    ...TYPOGRAPHY.subheading,
   },
-  timeLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.textMuted,
-    letterSpacing: 0.5,
-  },
-  timeValue: {
-    ...TYPOGRAPHY.mono,
-    color: COLORS.textPrimary,
-  },
-  securityNote: {
+  countdownSub: {
     ...TYPOGRAPHY.caption,
-    textAlign: 'center',
-    lineHeight: 17,
+    fontVariant: ['tabular-nums'],
+  },
+  tipCard: {
+    flexDirection: 'row',
+    gap: SPACING.md,
+    alignItems: 'flex-start',
+  },
+  tipIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tipTextBlock: {
+    flex: 1,
+    gap: 2,
+  },
+  tipTitle: {
+    ...TYPOGRAPHY.subheading,
+  },
+  tipText: {
+    ...TYPOGRAPHY.body,
+    fontSize: 13,
+    lineHeight: 18,
   },
 });
