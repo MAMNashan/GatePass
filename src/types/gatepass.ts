@@ -23,7 +23,8 @@ export type QrDenialReason =
   | 'WRONG_SITE'
   | 'INVALID_FORMAT'
   | 'MISSING_INFO'
-  | 'INVALID_TIMESTAMP';
+  | 'INVALID_TIMESTAMP'
+  | 'ALREADY_USED';
 
 export type QrValidationResult =
   | {

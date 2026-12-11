@@ -5,6 +5,9 @@ import {
   MqttConnectionStatus,
 } from '../types/gatepass';
 
+export const DEFAULT_ALARM_MESSAGE =
+  'Evacuate the site immediately and go to your assembly point.';
+
 export interface SafeConfirmationRecord {
   alarmId: string;
   workerId: string;
@@ -46,17 +49,22 @@ export const useAlarmStore = create<AlarmState>((set, get) => ({
   lastSafeConfirmedAt: null,
 
   receiveAlarm: (raw, receivedAt = Date.now()) => {
-    if (
-      typeof raw.alarmId !== 'string' ||
-      raw.alarmId.trim().length === 0 ||
-      typeof raw.message !== 'string' ||
-      raw.message.trim().length === 0
-    ) {
+    // Accept "ALARM001" or 1 (MQTTX users often type numbers).
+    const rawId =
+      typeof raw.alarmId === 'number' && Number.isFinite(raw.alarmId)
+        ? String(raw.alarmId)
+        : raw.alarmId;
+    if (typeof rawId !== 'string' || rawId.trim().length === 0) {
       return 'invalid';
     }
 
-    const alarmId = raw.alarmId.trim();
-    const message = raw.message.trim();
+    const alarmId = rawId.trim();
+    // An evacuation alarm must never be dropped just because the text is
+    // missing, so fall back to a safe default instruction.
+    const message =
+      typeof raw.message === 'string' && raw.message.trim().length > 0
+        ? raw.message.trim()
+        : DEFAULT_ALARM_MESSAGE;
     const { seenAlarmIds, activeAlarm, alarmQueue } = get();
 
     // Edge Case 2: Ignore duplicate alarm IDs
