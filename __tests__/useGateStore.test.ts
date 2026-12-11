@@ -34,15 +34,21 @@ describe('useGateStore attendance and persistence', () => {
     const now = 1_700_000_000_000;
     const payload = createQrPassPayload('W001', 'SITE-1', now, 30_000);
 
-    const first = useGateStore.getState().recordAccessScan(payload, now + 1_000);
+    const first = useGateStore
+      .getState()
+      .recordAccessScan(payload, now + 1_000);
     expect(first.action).toBe('CHECK_IN');
     expect(useGateStore.getState().getWorkerStatus('W001')).toBe('CHECKED_IN');
 
-    const second = useGateStore.getState().recordAccessScan(payload, now + 2_000);
+    const second = useGateStore
+      .getState()
+      .recordAccessScan(payload, now + 2_000);
     expect(second.action).toBe('CHECK_OUT');
     expect(useGateStore.getState().getWorkerStatus('W001')).toBe('CHECKED_OUT');
 
-    const third = useGateStore.getState().recordAccessScan(payload, now + 3_000);
+    const third = useGateStore
+      .getState()
+      .recordAccessScan(payload, now + 3_000);
     expect(third.action).toBe('CHECK_IN');
     expect(useGateStore.getState().getWorkerStatus('W001')).toBe('CHECKED_IN');
 
@@ -56,8 +62,17 @@ describe('useGateStore attendance and persistence', () => {
 
   test('denied QR validation never updates attendance or activity log', () => {
     const now = 1_700_000_000_000;
-    const expiredPayload = createQrPassPayload('W001', 'SITE-1', now - 60_000, 30_000);
-    const result = validateQrCode(JSON.stringify(expiredPayload), 'SITE-1', now);
+    const expiredPayload = createQrPassPayload(
+      'W001',
+      'SITE-1',
+      now - 60_000,
+      30_000,
+    );
+    const result = validateQrCode(
+      JSON.stringify(expiredPayload),
+      'SITE-1',
+      now,
+    );
 
     expect(result.valid).toBe(false);
     if (result.valid) {
@@ -83,7 +98,10 @@ describe('useGateStore attendance and persistence', () => {
     useGateStore.getState().clearHistory();
     expect(useGateStore.getState().activityLog).toHaveLength(0);
 
-    await AsyncStorage.setItem('gatepass-gate-storage', savedSnapshot as string);
+    await AsyncStorage.setItem(
+      'gatepass-gate-storage',
+      savedSnapshot as string,
+    );
     await useGateStore.persist.rehydrate();
 
     expect(useGateStore.getState().getWorkerStatus('W002')).toBe('CHECKED_IN');

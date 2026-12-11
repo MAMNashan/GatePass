@@ -48,6 +48,12 @@ jest.mock('react-native-vision-camera', () => {
   };
 });
 
+// Real SafeAreaProvider waits for native inset measurement; use the library's mock.
+jest.mock(
+  'react-native-safe-area-context',
+  () => require('react-native-safe-area-context/jest/mock').default,
+);
+
 jest.mock('mqtt', () => ({
   __esModule: true,
   default: {
@@ -76,5 +82,42 @@ test('renders GatePass root app without crashing', async () => {
     tree.unmount();
   });
 
+  jest.useRealTimers();
+});
+
+function getAllText(tree: ReactTestRenderer.ReactTestRenderer): string {
+  return tree.root
+    .findAllByType(require('react-native').Text)
+    .map(node => node.props.children)
+    .flat(Infinity)
+    .join(' ');
+}
+
+test('shows the splash first, then hides it and shows the 4 tabs', async () => {
+  jest.useFakeTimers();
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+
+  await ReactTestRenderer.act(async () => {
+    tree = ReactTestRenderer.create(<App />);
+  });
+  expect(getAllText(tree)).toContain('Secure site access');
+
+  // Let saved data load and the splash animation finish.
+  await ReactTestRenderer.act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+  await ReactTestRenderer.act(async () => {
+    jest.advanceTimersByTime(1_000);
+  });
+
+  const text = getAllText(tree);
+  expect(text).not.toContain('Secure site access');
+  for (const label of ['My Pass', 'Scanner', 'Activity', 'Alerts']) {
+    expect(text).toContain(label);
+  }
+
+  await ReactTestRenderer.act(async () => {
+    tree.unmount();
+  });
   jest.useRealTimers();
 });
