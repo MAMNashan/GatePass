@@ -1,13 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Animated,
+  Linking,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import {
   Camera,
   useCameraDevice,
   useCameraPermission,
   useCodeScanner,
 } from 'react-native-vision-camera';
+import { ActivityRow } from '../components/ActivityRow';
 import { CustomButton } from '../components/CustomButton';
 import { CustomCard } from '../components/CustomCard';
+import { Icon } from '../components/Icon';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import { APP_CONFIG, SAMPLE_EMPLOYEE_DIRECTORY } from '../constants/config';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
@@ -122,8 +133,7 @@ export function GateScannerScreen({
           status: 'ALLOWED',
           workerId: entry.workerId,
           workerName:
-            entry.workerName ??
-            SAMPLE_EMPLOYEE_DIRECTORY[entry.workerId]?.name,
+            entry.workerName ?? SAMPLE_EMPLOYEE_DIRECTORY[entry.workerId]?.name,
           siteId: entry.siteId,
           action: entry.action,
           scannedAt: now,
@@ -156,6 +166,20 @@ export function GateScannerScreen({
     unlockScanner();
   }, [unlockScanner]);
 
+  const handleScanAgain = useCallback(() => {
+    handleResetScanner();
+    setScanFeedback(null);
+  }, [handleResetScanner]);
+
+  /** Dev-only helper: feed a fake QR value through the real scan logic. */
+  const simulateScan = useCallback(
+    (rawValue: string) => {
+      handleResetScanner();
+      processScannedValue(rawValue);
+    },
+    [handleResetScanner, processScannedValue],
+  );
+
   const codeScanner = useCodeScanner({
     codeTypes: ['qr'],
     onCodeScanned: codes => {
@@ -169,249 +193,316 @@ export function GateScannerScreen({
     },
   });
 
+  const { width } = useWindowDimensions();
+  const viewfinderHeight = Math.min(Math.max(width - 32, 280), 380);
   const latestEntries = activityLog.slice(0, 3);
+  const cameraReady = hasPermission && Boolean(device);
 
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Gate Scanner</Text>
-          <Text style={styles.subtitle}>
-            Active Gate: {APP_CONFIG.CURRENT_SITE_ID}
-          </Text>
-        </View>
-        <StatusBadge
-          label={hasPermission ? 'Camera Ready' : 'Permission Needed'}
-          tone={hasPermission ? 'success' : 'warning'}
-        />
-      </View>
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
+      <ScreenHeader
+        title="Gate Scanner"
+        subtitle={`Checkpoint · ${APP_CONFIG.CURRENT_SITE_ID}`}
+        right={
+          <StatusBadge
+            label={cameraReady ? 'Camera ready' : 'Camera off'}
+            tone={cameraReady ? 'success' : 'warning'}
+          />
+        }
+      />
 
-      {/* Camera / Permission Card */}
-      <CustomCard style={styles.cameraCard}>
+      {/* Viewfinder / permission panel */}
+      <View style={[styles.viewfinder, { height: viewfinderHeight }]}>
         {!hasPermission ? (
-          <View style={styles.permissionBox}>
-            <StatusBadge label="Camera Permission Required" tone="warning" />
-            <Text style={styles.permissionTitle}>
+          <View style={styles.panel}>
+            <View style={styles.panelIcon}>
+              <Icon name="camera" size={30} color={COLORS.brandCyan} />
+            </View>
+            <Text style={styles.panelTitle}>
               Allow Camera Access to Scan Passes
             </Text>
-            <Text style={styles.permissionText}>
-              GatePass uses your iPhone camera solely to read employee QR codes
-              at the gate. No photos or videos are saved.
+            <Text style={styles.panelText}>
+              {isPermissionBlocked
+                ? 'Camera access is turned off for GatePass. Open Settings and switch on Camera to scan passes.'
+                : 'GatePass uses the camera only to read worker QR passes. No photos or videos are saved.'}
             </Text>
-
-            <CustomButton
-              title={
-                isPermissionBlocked
-                  ? 'Request Permission Again'
-                  : 'Enable Camera Access'
-              }
-              onPress={handleRequestPermission}
-            />
-
             {isPermissionBlocked ? (
               <CustomButton
                 title="Open iPhone Settings"
-                variant="outline"
+                icon="external"
                 onPress={() => Linking.openSettings()}
+                style={styles.panelButton}
+              />
+            ) : (
+              <CustomButton
+                title="Enable Camera Access"
+                icon="camera"
+                onPress={handleRequestPermission}
+                style={styles.panelButton}
+              />
+            )}
+            {isPermissionBlocked ? (
+              <CustomButton
+                title="Request Permission Again"
+                variant="ghost"
+                size="sm"
+                onPress={handleRequestPermission}
               />
             ) : null}
           </View>
         ) : !device ? (
-          <View style={styles.permissionBox}>
-            <StatusBadge label="Camera Unavailable" tone="danger" />
-            <Text style={styles.permissionTitle}>No Back Camera Found</Text>
-            <Text style={styles.permissionText}>
-              Live QR scanning requires a physical iPhone camera. Simulators do
-              not provide a hardware camera feed.
+          <View style={styles.panel}>
+            <View style={styles.panelIcon}>
+              <Icon name="camera" size={30} color={COLORS.brandCyan} />
+            </View>
+            <Text style={styles.panelTitle}>No Back Camera Found</Text>
+            <Text style={styles.panelText}>
+              Live scanning needs a physical iPhone. The Simulator has no
+              camera, so use the practice triggers below.
             </Text>
           </View>
         ) : (
-          <View style={styles.cameraWrapper}>
+          <>
             <Camera
-              style={styles.camera}
+              style={StyleSheet.absoluteFill}
               device={device}
               isActive={isActiveTab && hasPermission}
               codeScanner={codeScanner}
             />
             <View pointerEvents="none" style={styles.reticleOverlay}>
-              <View style={styles.reticleBox} />
-              <Text style={styles.reticleHint}>
-                {isScanLocked
-                  ? 'Scanner paused — review result below'
-                  : 'Align employee QR pass inside the frame'}
-              </Text>
-            </View>
-          </View>
-        )}
-      </CustomCard>
-
-      {/* Access Result Banner */}
-      {scanFeedback ? (
-        <CustomCard
-          style={[
-            styles.resultCard,
-            scanFeedback.status === 'ALLOWED'
-              ? styles.allowedCard
-              : styles.deniedCard,
-          ]}>
-          <View style={styles.resultHeader}>
-            <StatusBadge
-              label={
-                scanFeedback.status === 'ALLOWED'
-                  ? '✓ ALLOWED'
-                  : '✕ DENIED'
-              }
-              tone={scanFeedback.status === 'ALLOWED' ? 'success' : 'danger'}
-            />
-            <Text style={styles.resultTime}>
-              {formatTime(scanFeedback.scannedAt)}
-            </Text>
-          </View>
-
-          {scanFeedback.status === 'ALLOWED' ? (
-            <View style={styles.resultBody}>
-              <Text style={styles.allowedHeadline}>
-                {scanFeedback.action === 'CHECK_IN'
-                  ? 'Employee Checked In'
-                  : 'Employee Checked Out'}
-              </Text>
-              <Text style={styles.resultDetail}>
-                Worker: {scanFeedback.workerId}
-                {scanFeedback.workerName ? ` · ${scanFeedback.workerName}` : ''}
-              </Text>
-              <Text style={styles.resultDetail}>
-                Site: {scanFeedback.siteId}
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.resultBody}>
-              <Text style={styles.deniedHeadline}>Access Denied</Text>
-              <Text style={styles.deniedReason}>{scanFeedback.reason}</Text>
-              {scanFeedback.workerId ? (
-                <Text style={styles.resultDetail}>
-                  Worker: {scanFeedback.workerId}
+              <View style={styles.liveChip}>
+                <View
+                  style={[
+                    styles.liveDot,
+                    {
+                      backgroundColor: isScanLocked
+                        ? COLORS.warningBorder
+                        : COLORS.brandGreen,
+                    },
+                  ]}
+                />
+                <Text style={styles.liveChipText}>
+                  {isScanLocked ? 'Checking pass…' : 'Scanning'}
                 </Text>
-              ) : null}
+              </View>
+              <View style={styles.reticle}>
+                <View style={[styles.corner, styles.cornerTL]} />
+                <View style={[styles.corner, styles.cornerTR]} />
+                <View style={[styles.corner, styles.cornerBL]} />
+                <View style={[styles.corner, styles.cornerBR]} />
+              </View>
+              <Text style={styles.reticleHint}>
+                Point at the worker's QR pass
+              </Text>
             </View>
-          )}
+          </>
+        )}
+      </View>
 
-          {isScanLocked ? (
-            <CustomButton
-              title="Scan Next Pass"
-              variant="secondary"
-              onPress={handleResetScanner}
-            />
-          ) : null}
-        </CustomCard>
+      {scanFeedback ? (
+        <ScanResultCard
+          key={scanFeedback.id}
+          feedback={scanFeedback}
+          onScanAgain={handleScanAgain}
+        />
       ) : null}
 
-      {/* Dev-only Validation Simulator for rapid testing */}
       {__DEV__ ? (
         <CustomCard style={styles.devCard}>
-          <Text style={styles.devTitle}>Dev Practice Triggers</Text>
+          <View style={styles.sectionHeader}>
+            <Icon name="flask" size={18} color={COLORS.textMuted} />
+            <Text style={styles.sectionTitle}>Practice triggers</Text>
+            <Text style={styles.devTag}>DEV ONLY</Text>
+          </View>
           <Text style={styles.devSubtitle}>
-            Simulate scanning edge cases without printing separate QR codes:
+            Test every result without printing QR codes.
           </Text>
           <View style={styles.devGrid}>
             <CustomButton
               title="Valid W001"
               variant="outline"
-              onPress={() => {
-                handleResetScanner();
-                processScannedValue(
+              size="sm"
+              onPress={() =>
+                simulateScan(
                   JSON.stringify(
                     createQrPassPayload('W001', APP_CONFIG.CURRENT_SITE_ID),
                   ),
-                );
-              }}
+                )
+              }
               style={styles.devBtn}
             />
             <CustomButton
               title="Expired QR"
               variant="outline"
-              onPress={() => {
-                handleResetScanner();
-                const past = Date.now() - 60_000;
-                processScannedValue(
+              size="sm"
+              onPress={() =>
+                simulateScan(
                   JSON.stringify(
                     createQrPassPayload(
                       'W001',
                       APP_CONFIG.CURRENT_SITE_ID,
-                      past,
+                      Date.now() - 60_000,
                       30_000,
                     ),
                   ),
-                );
-              }}
+                )
+              }
               style={styles.devBtn}
             />
             <CustomButton
               title="Wrong Site"
               variant="outline"
-              onPress={() => {
-                handleResetScanner();
-                processScannedValue(
+              size="sm"
+              onPress={() =>
+                simulateScan(
                   JSON.stringify(createQrPassPayload('W003', 'SITE-2')),
-                );
-              }}
+                )
+              }
               style={styles.devBtn}
             />
             <CustomButton
               title="Bad Format"
               variant="outline"
-              onPress={() => {
-                handleResetScanner();
-                processScannedValue('INVALID-QR-STRING');
-              }}
+              size="sm"
+              onPress={() => simulateScan('INVALID-QR-STRING')}
               style={styles.devBtn}
             />
           </View>
         </CustomCard>
       ) : null}
 
-      {/* Recent Scans Preview */}
-      <CustomCard style={styles.historyCard}>
-        <View style={styles.historyHeader}>
-          <Text style={styles.historyTitle}>Recent Gate Activity</Text>
+      <CustomCard>
+        <View style={styles.sectionHeader}>
+          <Text style={[styles.sectionTitle, styles.flex]}>
+            Recent activity
+          </Text>
           <CustomButton
-            title="View Full Log"
-            variant="outline"
+            title="See all"
+            variant="ghost"
+            size="sm"
             onPress={onOpenActivityLog}
-            style={styles.smallBtn}
           />
         </View>
-
         {latestEntries.length === 0 ? (
           <Text style={styles.emptyText}>
-            No scans recorded yet. Successful scans will alternate CHECK IN and
-            CHECK OUT.
+            No scans yet. Valid passes switch the worker between checked in and
+            checked out.
           </Text>
         ) : (
-          latestEntries.map(entry => (
-            <View key={entry.id} style={styles.logRow}>
-              <View>
-                <Text style={styles.logWorker}>
-                  {entry.workerId}
-                  {entry.workerName ? ` · ${entry.workerName}` : ''}
-                </Text>
-                <Text style={styles.logMeta}>
-                  {entry.siteId} · {formatTime(entry.timestamp)}
-                </Text>
-              </View>
-              <StatusBadge
-                label={entry.action === 'CHECK_IN' ? 'CHECK IN' : 'CHECK OUT'}
-                tone={entry.action === 'CHECK_IN' ? 'success' : 'info'}
-              />
-            </View>
+          latestEntries.map((entry, index) => (
+            <ActivityRow key={entry.id} entry={entry} isFirst={index === 0} />
           ))
         )}
       </CustomCard>
     </ScrollView>
   );
 }
+
+interface ScanResultCardProps {
+  feedback: ScanFeedback;
+  onScanAgain: () => void;
+}
+
+/** Big ALLOWED / DENIED result. Pops in each time a new scan is processed. */
+function ScanResultCard({ feedback, onScanAgain }: ScanResultCardProps) {
+  const appear = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.spring(appear, {
+      toValue: 1,
+      friction: 7,
+      tension: 80,
+      useNativeDriver: true,
+    }).start();
+  }, [appear]);
+
+  const allowed = feedback.status === 'ALLOWED';
+  const tint = allowed ? COLORS.success : COLORS.danger;
+  const name = feedback.workerName?.replace(' (Sample)', '');
+
+  return (
+    <Animated.View
+      accessibilityLiveRegion="polite"
+      style={[
+        styles.resultCard,
+        allowed ? styles.allowedCard : styles.deniedCard,
+        {
+          opacity: appear,
+          transform: [
+            {
+              scale: appear.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0.94, 1],
+              }),
+            },
+          ],
+        },
+      ]}
+    >
+      <View style={styles.resultTop}>
+        <View style={[styles.resultIcon, { backgroundColor: tint }]}>
+          <Icon
+            name={allowed ? 'check' : 'x'}
+            size={30}
+            color={COLORS.white}
+            strokeWidth={3}
+          />
+        </View>
+        <View style={styles.flex}>
+          <Text style={[styles.resultStatus, { color: tint }]}>
+            {allowed ? 'ALLOWED' : 'DENIED'}
+          </Text>
+          <Text style={styles.resultHeadline}>
+            {allowed
+              ? feedback.action === 'CHECK_IN'
+                ? 'Employee Checked In'
+                : 'Employee Checked Out'
+              : feedback.reason}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.resultDetails}>
+        <ResultDetail
+          label="WORKER"
+          value={
+            feedback.workerId
+              ? `${feedback.workerId}${name ? ` · ${name}` : ''}`
+              : '—'
+          }
+        />
+        <ResultDetail label="SITE" value={feedback.siteId ?? '—'} />
+        <ResultDetail label="TIME" value={formatTime(feedback.scannedAt)} />
+      </View>
+
+      <CustomButton
+        title="Scan next pass"
+        icon="scan"
+        variant={allowed ? 'secondary' : 'danger'}
+        size="sm"
+        onPress={onScanAgain}
+      />
+    </Animated.View>
+  );
+}
+
+function ResultDetail({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.detailRow}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={styles.detailValue} numberOfLines={1}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+const CORNER = 34;
+const CORNER_WIDTH = 4;
 
 const styles = StyleSheet.create({
   container: {
@@ -421,75 +512,122 @@ const styles = StyleSheet.create({
   content: {
     padding: SPACING.lg,
     gap: SPACING.lg,
-    paddingBottom: SPACING.xl,
+    paddingBottom: SPACING.xxl,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-  },
-  title: {
-    ...TYPOGRAPHY.title,
-  },
-  subtitle: {
-    ...TYPOGRAPHY.caption,
-    marginTop: 2,
-  },
-  cameraCard: {
-    padding: SPACING.sm,
-    overflow: 'hidden',
-  },
-  cameraWrapper: {
-    height: 300,
-    borderRadius: RADIUS.md,
-    overflow: 'hidden',
-    backgroundColor: COLORS.navy,
-  },
-  camera: {
+  flex: {
     flex: 1,
   },
-  reticleOverlay: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
+  viewfinder: {
+    borderRadius: RADIUS.xl,
+    overflow: 'hidden',
+    backgroundColor: COLORS.brandNavy,
+  },
+  panel: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    padding: SPACING.xl,
     gap: SPACING.md,
-    backgroundColor: 'rgba(15, 23, 42, 0.2)',
   },
-  reticleBox: {
-    width: 190,
-    height: 190,
-    borderRadius: RADIUS.lg,
-    borderWidth: 3,
-    borderColor: COLORS.white,
-    backgroundColor: 'transparent',
+  panelIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  reticleHint: {
+  panelTitle: {
+    ...TYPOGRAPHY.heading,
+    color: COLORS.white,
+    textAlign: 'center',
+  },
+  panelText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textOnDarkMuted,
+    textAlign: 'center',
+  },
+  panelButton: {
+    alignSelf: 'stretch',
+    marginTop: SPACING.xs,
+  },
+  reticleOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: SPACING.lg,
+    backgroundColor: 'rgba(11, 27, 58, 0.18)',
+  },
+  liveChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(11, 27, 58, 0.72)',
+  },
+  liveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  liveChipText: {
     color: COLORS.white,
     fontSize: 12,
     fontWeight: '700',
-    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+  },
+  reticle: {
+    width: 210,
+    height: 210,
+  },
+  corner: {
+    position: 'absolute',
+    width: CORNER,
+    height: CORNER,
+    borderColor: COLORS.white,
+  },
+  cornerTL: {
+    top: 0,
+    left: 0,
+    borderTopWidth: CORNER_WIDTH,
+    borderLeftWidth: CORNER_WIDTH,
+    borderTopLeftRadius: RADIUS.lg,
+  },
+  cornerTR: {
+    top: 0,
+    right: 0,
+    borderTopWidth: CORNER_WIDTH,
+    borderRightWidth: CORNER_WIDTH,
+    borderTopRightRadius: RADIUS.lg,
+  },
+  cornerBL: {
+    bottom: 0,
+    left: 0,
+    borderBottomWidth: CORNER_WIDTH,
+    borderLeftWidth: CORNER_WIDTH,
+    borderBottomLeftRadius: RADIUS.lg,
+  },
+  cornerBR: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: CORNER_WIDTH,
+    borderRightWidth: CORNER_WIDTH,
+    borderBottomRightRadius: RADIUS.lg,
+  },
+  reticleHint: {
+    color: COLORS.white,
+    fontSize: 13,
+    fontWeight: '600',
+    backgroundColor: 'rgba(11, 27, 58, 0.72)',
     paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs + 2,
+    paddingVertical: 6,
     borderRadius: RADIUS.full,
     overflow: 'hidden',
   },
-  permissionBox: {
-    padding: SPACING.lg,
-    gap: SPACING.md,
-  },
-  permissionTitle: {
-    ...TYPOGRAPHY.heading,
-  },
-  permissionText: {
-    ...TYPOGRAPHY.body,
-    lineHeight: 20,
-  },
   resultCard: {
+    borderRadius: RADIUS.xl,
+    padding: SPACING.lg,
     gap: SPACING.md,
     borderWidth: 1.5,
   },
@@ -501,42 +639,73 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.dangerLight,
     borderColor: COLORS.dangerBorder,
   },
-  resultHeader: {
+  resultTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+  },
+  resultIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resultStatus: {
+    fontSize: 26,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  resultHeadline: {
+    ...TYPOGRAPHY.subheading,
+    marginTop: 2,
+  },
+  resultDetails: {
+    backgroundColor: 'rgba(255,255,255,0.7)',
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    gap: 6,
+  },
+  detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    gap: SPACING.md,
   },
-  resultTime: {
-    ...TYPOGRAPHY.mono,
-    fontSize: 12,
-    color: COLORS.textSecondary,
+  detailLabel: {
+    ...TYPOGRAPHY.overline,
   },
-  resultBody: {
-    gap: 4,
-  },
-  allowedHeadline: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.success,
-  },
-  deniedHeadline: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.dangerDark,
-  },
-  deniedReason: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: COLORS.dangerDark,
-  },
-  resultDetail: {
+  detailValue: {
+    flex: 1,
+    textAlign: 'right',
     fontSize: 13,
     fontWeight: '600',
     color: COLORS.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
   devCard: {
     gap: SPACING.sm,
   },
-  devTitle: {
-    ...TYPOGRAPHY.subheading,
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  sectionTitle: {
+    ...TYPOGRAPHY.heading,
+    fontSize: 16,
+  },
+  devTag: {
+    marginLeft: 'auto',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    color: COLORS.warning,
+    backgroundColor: COLORS.warningLight,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 3,
+    borderRadius: RADIUS.sm,
+    overflow: 'hidden',
   },
   devSubtitle: {
     ...TYPOGRAPHY.caption,
@@ -551,42 +720,8 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     minWidth: '45%',
   },
-  historyCard: {
-    gap: SPACING.md,
-  },
-  historyHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  historyTitle: {
-    ...TYPOGRAPHY.subheading,
-  },
-  smallBtn: {
-    minHeight: 36,
-    paddingVertical: SPACING.xs,
-    paddingHorizontal: SPACING.md,
-  },
   emptyText: {
     ...TYPOGRAPHY.body,
-    lineHeight: 20,
-  },
-  logRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: SPACING.sm,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    gap: SPACING.sm,
-  },
-  logWorker: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  logMeta: {
-    ...TYPOGRAPHY.caption,
-    marginTop: 2,
+    marginTop: SPACING.sm,
   },
 });

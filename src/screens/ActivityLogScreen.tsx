@@ -1,20 +1,53 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
-  FlatList,
+  Pressable,
   RefreshControl,
+  SectionList,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { CustomButton } from '../components/CustomButton';
+import { ActivityRow } from '../components/ActivityRow';
 import { CustomCard } from '../components/CustomCard';
+import { Icon, IconName } from '../components/Icon';
 import { LoadingIndicator } from '../components/LoadingIndicator';
-import { StatusBadge } from '../components/StatusBadge';
-import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { ScreenHeader } from '../components/ScreenHeader';
+import {
+  CARD_SHADOW,
+  COLORS,
+  RADIUS,
+  SPACING,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useGateStore } from '../stores/useGateStore';
 import { ActivityLogEntry } from '../types/gatepass';
-import { formatDate, formatTime } from '../utils/dateFormatter';
+import { formatDate } from '../utils/dateFormatter';
+
+interface DaySection {
+  title: string;
+  data: ActivityLogEntry[];
+}
+
+/** Group the newest-first log into one section per calendar day. */
+function groupByDay(entries: ActivityLogEntry[]): DaySection[] {
+  const today = formatDate(Date.now());
+  const yesterday = formatDate(Date.now() - 86_400_000);
+  const sections: DaySection[] = [];
+
+  for (const entry of entries) {
+    const day = formatDate(entry.timestamp);
+    const title =
+      day === today ? 'Today' : day === yesterday ? 'Yesterday' : day;
+    const last = sections[sections.length - 1];
+    if (last && last.title === title) {
+      last.data.push(entry);
+    } else {
+      sections.push({ title, data: [entry] });
+    }
+  }
+  return sections;
+}
 
 export function ActivityLogScreen() {
   const activityLog = useGateStore(state => state.activityLog);
@@ -26,9 +59,12 @@ export function ActivityLogScreen() {
 
   const [refreshing, setRefreshing] = useState(false);
 
+  const sections = useMemo(() => groupByDay(activityLog), [activityLog]);
   const checkedInCount = Object.values(attendanceByWorker).filter(
     status => status === 'CHECKED_IN',
   ).length;
+  const todayCount =
+    sections[0]?.title === 'Today' ? sections[0].data.length : 0;
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -52,43 +88,10 @@ export function ActivityLogScreen() {
       'This removes all locally saved check-in and check-out history.',
       [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Clear All',
-          style: 'destructive',
-          onPress: clearHistory,
-        },
+        { text: 'Clear All', style: 'destructive', onPress: clearHistory },
       ],
     );
   }, [clearHistory]);
-
-  const renderEntry = ({ item }: { item: ActivityLogEntry }) => {
-    const isCheckIn = item.action === 'CHECK_IN';
-
-    return (
-      <CustomCard style={styles.entryCard}>
-        <View style={styles.entryTop}>
-          <View style={styles.entryTitleGroup}>
-            <Text style={styles.workerText}>
-              {item.workerId}
-              {item.workerName ? ` · ${item.workerName}` : ''}
-            </Text>
-            <Text style={styles.siteText}>Site: {item.siteId}</Text>
-          </View>
-          <StatusBadge
-            label={isCheckIn ? 'CHECK IN' : 'CHECK OUT'}
-            tone={isCheckIn ? 'success' : 'info'}
-          />
-        </View>
-
-        <View style={styles.entryBottom}>
-          <Text style={styles.dateText}>
-            {formatDate(item.timestamp)} · {formatTime(item.timestamp)}
-          </Text>
-          <StatusBadge label={item.result} tone="neutral" />
-        </View>
-      </CustomCard>
-    );
-  };
 
   if (!hasHydrated) {
     return (
@@ -99,48 +102,77 @@ export function ActivityLogScreen() {
   }
 
   return (
-    <FlatList
-      data={activityLog}
+    <SectionList
+      sections={sections}
       keyExtractor={item => item.id}
-      renderItem={renderEntry}
       style={styles.list}
       contentContainerStyle={styles.listContent}
+      stickySectionHeadersEnabled={false}
+      showsVerticalScrollIndicator={false}
       refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          tintColor={COLORS.primary}
+        />
       }
+      renderSectionHeader={({ section }) => (
+        <Text style={styles.sectionTitle}>{section.title}</Text>
+      )}
+      renderItem={({ item, index, section }) => (
+        <View
+          style={[
+            styles.rowWrap,
+            index === 0 && styles.rowFirst,
+            index === section.data.length - 1 && styles.rowLast,
+          ]}
+        >
+          <ActivityRow entry={item} isFirst={index === 0} />
+        </View>
+      )}
       ListHeaderComponent={
         <View style={styles.headerBlock}>
-          <CustomCard style={styles.summaryCard}>
-            <View style={styles.summaryRow}>
-              <View style={styles.statBox}>
-                <Text style={styles.statNumber}>{activityLog.length}</Text>
-                <Text style={styles.statLabel}>Total Events</Text>
-              </View>
-              <View style={styles.statDivider} />
-              <View style={styles.statBox}>
-                <Text style={styles.statNumber}>{checkedInCount}</Text>
-                <Text style={styles.statLabel}>Checked In</Text>
-              </View>
-            </View>
-
-            <View style={styles.actionRow}>
-              <CustomButton
-                title="Refresh"
-                variant="outline"
-                loading={refreshing}
-                onPress={handleRefresh}
-                style={styles.actionBtn}
-              />
-              {activityLog.length > 0 ? (
-                <CustomButton
-                  title="Clear Log"
-                  variant="outline"
+          <ScreenHeader
+            title="Activity"
+            subtitle="Saved on this device"
+            right={
+              activityLog.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear activity log"
+                  hitSlop={8}
                   onPress={handleConfirmClear}
-                  style={styles.actionBtn}
-                />
-              ) : null}
-            </View>
-          </CustomCard>
+                  style={({ pressed }) => [
+                    styles.iconButton,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Icon name="trash" size={20} color={COLORS.danger} />
+                </Pressable>
+              ) : null
+            }
+          />
+
+          <View style={styles.statsRow}>
+            <StatTile
+              icon="user"
+              label="On site now"
+              value={checkedInCount}
+              tint={COLORS.success}
+            />
+            <StatTile
+              icon="activity"
+              label="Today"
+              value={todayCount}
+              tint={COLORS.primary}
+            />
+            <StatTile
+              icon="checkIn"
+              label="All events"
+              value={activityLog.length}
+              tint={COLORS.brandNavy}
+            />
+          </View>
 
           {storageError ? (
             <CustomCard style={styles.errorCard}>
@@ -152,10 +184,13 @@ export function ActivityLogScreen() {
       }
       ListEmptyComponent={
         <CustomCard style={styles.emptyCard}>
+          <View style={styles.emptyIcon}>
+            <Icon name="activity" size={28} color={COLORS.primary} />
+          </View>
           <Text style={styles.emptyTitle}>No Attendance History Yet</Text>
           <Text style={styles.emptyText}>
-            Scan a valid employee QR pass in the Gate Scanner tab. Check-in and
-            check-out records are persisted locally and survive app restarts.
+            Scan a valid pass in the Scanner tab. Check-ins and check-outs are
+            saved on this iPhone and stay after the app restarts.
           </Text>
         </CustomCard>
       }
@@ -163,106 +198,118 @@ export function ActivityLogScreen() {
   );
 }
 
+interface StatTileProps {
+  icon: IconName;
+  label: string;
+  value: number;
+  tint: string;
+}
+
+function StatTile({ icon, label, value, tint }: StatTileProps) {
+  return (
+    <View style={styles.statTile}>
+      <Icon name={icon} size={18} color={tint} />
+      <Text style={styles.statValue}>{value}</Text>
+      <Text style={styles.statLabel} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   list: {
     flex: 1,
+    backgroundColor: COLORS.background,
   },
   listContent: {
     padding: SPACING.lg,
-    gap: SPACING.md,
-    paddingBottom: SPACING.xl,
+    paddingBottom: SPACING.xxl,
   },
   centered: {
     flex: 1,
     justifyContent: 'center',
+    backgroundColor: COLORS.background,
   },
   headerBlock: {
-    gap: SPACING.md,
+    gap: SPACING.lg,
+    marginBottom: SPACING.sm,
   },
-  summaryCard: {
-    gap: SPACING.md,
+  iconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.dangerLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  summaryRow: {
+  pressed: {
+    opacity: 0.6,
+  },
+  statsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    gap: SPACING.sm,
   },
-  statBox: {
+  statTile: {
     flex: 1,
-    alignItems: 'center',
-    gap: 2,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.md,
+    gap: 4,
+    ...CARD_SHADOW,
   },
-  statDivider: {
-    width: 1,
-    height: 36,
-    backgroundColor: COLORS.border,
-  },
-  statNumber: {
+  statValue: {
     fontSize: 24,
     fontWeight: '800',
     color: COLORS.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
   statLabel: {
     ...TYPOGRAPHY.caption,
   },
-  actionRow: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
+  sectionTitle: {
+    ...TYPOGRAPHY.overline,
+    marginTop: SPACING.lg,
+    marginBottom: SPACING.sm,
+    marginLeft: SPACING.xs,
   },
-  actionBtn: {
-    flex: 1,
-    minHeight: 40,
-    paddingVertical: SPACING.xs,
+  rowWrap: {
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: SPACING.lg,
+  },
+  rowFirst: {
+    borderTopLeftRadius: RADIUS.lg,
+    borderTopRightRadius: RADIUS.lg,
+  },
+  rowLast: {
+    borderBottomLeftRadius: RADIUS.lg,
+    borderBottomRightRadius: RADIUS.lg,
   },
   errorCard: {
     backgroundColor: COLORS.dangerLight,
     borderColor: COLORS.dangerBorder,
-    gap: 4,
   },
   errorTitle: {
-    fontSize: 14,
-    fontWeight: '700',
+    ...TYPOGRAPHY.subheading,
     color: COLORS.dangerDark,
   },
   errorText: {
-    fontSize: 13,
-    color: COLORS.danger,
-  },
-  entryCard: {
-    gap: SPACING.sm,
-  },
-  entryTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-  },
-  entryTitleGroup: {
-    flex: 1,
-    gap: 2,
-  },
-  workerText: {
-    ...TYPOGRAPHY.subheading,
-  },
-  siteText: {
-    ...TYPOGRAPHY.caption,
-  },
-  entryBottom: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: SPACING.xs,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-  dateText: {
-    ...TYPOGRAPHY.mono,
-    fontSize: 12,
-    color: COLORS.textSecondary,
+    ...TYPOGRAPHY.body,
+    color: COLORS.dangerDark,
   },
   emptyCard: {
     alignItems: 'center',
-    gap: SPACING.xs,
+    gap: SPACING.sm,
     paddingVertical: SPACING.xl,
+    marginTop: SPACING.sm,
+  },
+  emptyIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   emptyTitle: {
     ...TYPOGRAPHY.heading,
@@ -270,6 +317,5 @@ const styles = StyleSheet.create({
   emptyText: {
     ...TYPOGRAPHY.body,
     textAlign: 'center',
-    lineHeight: 20,
   },
 });

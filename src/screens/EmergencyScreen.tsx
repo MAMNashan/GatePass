@@ -1,45 +1,70 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { CustomButton } from '../components/CustomButton';
 import { CustomCard } from '../components/CustomCard';
-import { BadgeTone, StatusBadge } from '../components/StatusBadge';
+import { Icon, IconName } from '../components/Icon';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { StatusBadge } from '../components/StatusBadge';
 import { APP_CONFIG, MQTT_TOPICS } from '../constants/config';
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import {
+  CARD_SHADOW,
+  COLORS,
+  RADIUS,
+  SPACING,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { reconnectMQTT } from '../services/mqttService';
 import { useAlarmStore } from '../stores/useAlarmStore';
 import { MqttConnectionStatus } from '../types/gatepass';
 import { formatDateTime } from '../utils/dateFormatter';
-import { ActivityLogScreen } from './ActivityLogScreen';
 
-export type EmergencySubView = 'emergency' | 'activity';
-
-interface EmergencyScreenProps {
-  subView: EmergencySubView;
-  onChangeSubView: (view: EmergencySubView) => void;
+interface ConnectionView {
+  title: string;
+  text: string;
+  icon: IconName;
+  tint: string;
+  background: string;
 }
 
-function getMqttBadgeProps(status: MqttConnectionStatus): {
-  label: string;
-  tone: BadgeTone;
-} {
+function getConnectionView(status: MqttConnectionStatus): ConnectionView {
   switch (status) {
     case 'connected':
-      return { label: 'Connected', tone: 'success' };
+      return {
+        title: 'Listening for alarms',
+        text: 'Evacuation alerts will appear full-screen the moment they arrive.',
+        icon: 'broadcast',
+        tint: COLORS.success,
+        background: COLORS.successLight,
+      };
     case 'connecting':
-      return { label: 'Connecting...', tone: 'info' };
     case 'reconnecting':
-      return { label: 'Reconnecting...', tone: 'warning' };
+      return {
+        title: status === 'connecting' ? 'Connecting…' : 'Reconnecting…',
+        text: 'Trying to reach the alarm server automatically.',
+        icon: 'refresh',
+        tint: COLORS.warning,
+        background: COLORS.warningLight,
+      };
     case 'error':
-      return { label: 'Connection Error', tone: 'danger' };
+      return {
+        title: 'Connection problem',
+        text: 'Cannot reach the alarm server. GatePass keeps retrying.',
+        icon: 'wifiOff',
+        tint: COLORS.danger,
+        background: COLORS.dangerLight,
+      };
     default:
-      return { label: 'Disconnected', tone: 'neutral' };
+      return {
+        title: 'Not connected',
+        text: 'Alarm notifications are paused.',
+        icon: 'wifiOff',
+        tint: COLORS.textMuted,
+        background: COLORS.surfaceAlt,
+      };
   }
 }
 
-export function EmergencyScreen({
-  subView,
-  onChangeSubView,
-}: EmergencyScreenProps) {
+export function EmergencyScreen() {
   const mqttStatus = useAlarmStore(state => state.mqttStatus);
   const mqttError = useAlarmStore(state => state.mqttError);
   const activeAlarm = useAlarmStore(state => state.activeAlarm);
@@ -48,197 +73,192 @@ export function EmergencyScreen({
   const confirmedAlarms = useAlarmStore(state => state.confirmedAlarms);
   const receiveAlarm = useAlarmStore(state => state.receiveAlarm);
 
-  const badge = getMqttBadgeProps(mqttStatus);
+  const view = getConnectionView(mqttStatus);
+  const isConnected = mqttStatus === 'connected';
 
   return (
-    <View style={styles.container}>
-      {/* Sub-navigation between Emergency Console and Persisted Activity Log */}
-      <View style={styles.headerArea}>
-        <Text style={styles.title}>
-          {subView === 'emergency' ? 'Emergency Safety' : 'Activity Log'}
-        </Text>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
+      <ScreenHeader
+        title="Safety Alerts"
+        subtitle={`Evacuation channel · ${APP_CONFIG.MQTT_SITE_SEGMENT}`}
+      />
 
-        <View style={styles.segmented}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => onChangeSubView('emergency')}
-            style={[
-              styles.segmentBtn,
-              subView === 'emergency' && styles.segmentBtnActive,
-            ]}>
-            <Text
-              style={[
-                styles.segmentText,
-                subView === 'emergency' && styles.segmentTextActive,
-              ]}>
-              Emergency
+      {/* Live connection status */}
+      <CustomCard style={styles.statusCard}>
+        <View style={styles.statusTop}>
+          <View
+            style={[styles.statusIcon, { backgroundColor: view.background }]}
+          >
+            <Icon name={view.icon} size={26} color={view.tint} />
+          </View>
+          <View style={styles.flex}>
+            <Text style={[styles.statusTitle, { color: view.tint }]}>
+              {view.title}
             </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => onChangeSubView('activity')}
-            style={[
-              styles.segmentBtn,
-              subView === 'activity' && styles.segmentBtnActive,
-            ]}>
-            <Text
-              style={[
-                styles.segmentText,
-                subView === 'activity' && styles.segmentTextActive,
-              ]}>
-              Activity Log
-            </Text>
-          </Pressable>
+            <Text style={styles.statusText}>{view.text}</Text>
+          </View>
         </View>
+        {mqttError && !isConnected ? (
+          <Text style={styles.errorText}>{mqttError}</Text>
+        ) : null}
+        {!isConnected ? (
+          <CustomButton
+            title="Reconnect now"
+            icon="refresh"
+            disabled={mqttStatus === 'connecting'}
+            onPress={reconnectMQTT}
+          />
+        ) : null}
+      </CustomCard>
+
+      {/* Alarm counters */}
+      <View style={styles.metricsRow}>
+        <Metric
+          label="Active"
+          value={activeAlarm ? 1 : 0}
+          tint={COLORS.danger}
+        />
+        <Metric
+          label="Queued"
+          value={alarmQueue.length}
+          tint={COLORS.warning}
+        />
+        <Metric
+          label="Received"
+          value={seenAlarmIds.length}
+          tint={COLORS.brandNavy}
+        />
       </View>
 
-      {subView === 'activity' ? (
-        <ActivityLogScreen />
-      ) : (
-        <ScrollView contentContainerStyle={styles.content}>
-          {/* MQTT Broker Card */}
-          <CustomCard style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.cardTitle}>MQTT Evacuation Channel</Text>
-              <StatusBadge label={badge.label} tone={badge.tone} />
+      {/* Confirmed responses */}
+      <CustomCard style={styles.card}>
+        <Text style={styles.cardTitle}>Marked safe</Text>
+        {confirmedAlarms.length === 0 ? (
+          <Text style={styles.helperText}>
+            No Mark Safe responses sent in this session yet.
+          </Text>
+        ) : (
+          confirmedAlarms.map((item, index) => (
+            <View
+              key={`${item.alarmId}-${item.time}-${index}`}
+              style={styles.confirmedRow}
+            >
+              <View style={styles.confirmedIcon}>
+                <Icon
+                  name="check"
+                  size={16}
+                  color={COLORS.success}
+                  strokeWidth={2.6}
+                />
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.confirmedId}>Alarm {item.alarmId}</Text>
+                <Text style={styles.confirmedTime}>
+                  {item.workerId} · {formatDateTime(item.time)}
+                </Text>
+              </View>
+              <StatusBadge label="Sent" tone="success" />
             </View>
+          ))
+        )}
+      </CustomCard>
 
-            <View style={styles.topicBox}>
-              <Text style={styles.topicLabel}>BROKER (WSS)</Text>
-              <Text style={styles.topicValue}>{APP_CONFIG.MQTT_BROKER_URL}</Text>
+      {/* Connection details */}
+      <CustomCard style={styles.card}>
+        <Text style={styles.cardTitle}>Connection details</Text>
+        <Detail label="BROKER (WSS)" value={APP_CONFIG.MQTT_BROKER_URL} />
+        <Detail label="LISTENS ON" value={MQTT_TOPICS.evacuation} />
+        <Detail label="MARK SAFE SENDS TO" value={MQTT_TOPICS.safe} />
+        <Text style={styles.securityNotice}>
+          Practice only: the public HiveMQ broker has no login. Never send
+          personal data on it.
+        </Text>
+      </CustomCard>
 
-              <Text style={[styles.topicLabel, styles.topicSpacer]}>
-                SUBSCRIBE TOPIC
-              </Text>
-              <Text style={styles.topicValue}>{MQTT_TOPICS.evacuation}</Text>
+      {/* Testing guide */}
+      <CustomCard style={styles.card}>
+        <Text style={styles.cardTitle}>Test with MQTTX / HiveMQ</Text>
+        <Text style={styles.helperText}>
+          Publish this JSON (QoS 1) to the "listens on" topic. Repeating the
+          same alarmId is ignored; a new alarmId while one is showing is queued.
+        </Text>
+        <View style={styles.codeBlock}>
+          <Text selectable style={styles.codeText}>
+            {
+              '{\n  "alarmId": "ALARM001",\n  "message": "Emergency evacuation"\n}'
+            }
+          </Text>
+        </View>
 
-              <Text style={[styles.topicLabel, styles.topicSpacer]}>
-                PUBLISH SAFE TOPIC
-              </Text>
-              <Text style={styles.topicValue}>{MQTT_TOPICS.safe}</Text>
-            </View>
-
-            {mqttError ? (
-              <Text style={styles.errorText}>{mqttError}</Text>
-            ) : null}
-
+        {__DEV__ ? (
+          <View style={styles.devButtons}>
             <CustomButton
-              title={
-                mqttStatus === 'connected'
-                  ? 'Broker Connected'
-                  : 'Reconnect MQTT Broker'
+              title="Simulate alarm"
+              icon="siren"
+              variant="danger"
+              onPress={() =>
+                receiveAlarm({
+                  alarmId: `ALARM-DEMO-${Date.now().toString().slice(-4)}`,
+                  message: 'Simulated practice evacuation on Site 1.',
+                })
               }
-              variant={mqttStatus === 'connected' ? 'outline' : 'primary'}
-              disabled={mqttStatus === 'connected' || mqttStatus === 'connecting'}
-              onPress={reconnectMQTT}
             />
+            <CustomButton
+              title="Simulate duplicate + queued"
+              variant="outline"
+              onPress={() => {
+                const suffix = Date.now().toString().slice(-4);
+                receiveAlarm({
+                  alarmId: `ALARM-Q1-${suffix}`,
+                  message: 'First evacuation alarm (North Gate).',
+                });
+                // Same alarmId again: must be ignored
+                receiveAlarm({
+                  alarmId: `ALARM-Q1-${suffix}`,
+                  message: 'Duplicate alarm should be ignored.',
+                });
+                // A different alarm: must be queued
+                receiveAlarm({
+                  alarmId: `ALARM-Q2-${suffix}`,
+                  message: 'Second evacuation alarm (Power Room).',
+                });
+              }}
+            />
+          </View>
+        ) : null}
+      </CustomCard>
+    </ScrollView>
+  );
+}
 
-            <Text style={styles.securityNotice}>
-              Development practice only: HiveMQ public broker has no
-              authentication. Never send sensitive personal data here.
-            </Text>
-          </CustomCard>
+function Metric({
+  label,
+  value,
+  tint,
+}: {
+  label: string;
+  value: number;
+  tint: string;
+}) {
+  return (
+    <View style={styles.metric}>
+      <Text style={[styles.metricValue, { color: tint }]}>{value}</Text>
+      <Text style={styles.metricLabel}>{label}</Text>
+    </View>
+  );
+}
 
-          {/* Queue & Deduplication Summary */}
-          <CustomCard style={styles.card}>
-            <Text style={styles.cardTitle}>Alarm Handling Status</Text>
-            <View style={styles.metricsRow}>
-              <View style={styles.metricItem}>
-                <Text style={styles.metricValue}>{activeAlarm ? 1 : 0}</Text>
-                <Text style={styles.metricLabel}>Active Alert</Text>
-              </View>
-              <View style={styles.metricItem}>
-                <Text style={styles.metricValue}>{alarmQueue.length}</Text>
-                <Text style={styles.metricLabel}>Queued</Text>
-              </View>
-              <View style={styles.metricItem}>
-                <Text style={styles.metricValue}>{seenAlarmIds.length}</Text>
-                <Text style={styles.metricLabel}>Tracked IDs</Text>
-              </View>
-            </View>
-            <Text style={styles.helperText}>
-              Duplicate alarmIds are ignored automatically. If a second alarm
-              arrives while one is showing, it enters a FIFO queue so no
-              emergency alert is dropped.
-            </Text>
-          </CustomCard>
-
-          {/* MQTTX Testing Guide */}
-          <CustomCard style={styles.card}>
-            <Text style={styles.cardTitle}>Test With MQTTX / HiveMQ Web</Text>
-            <Text style={styles.helperText}>
-              Publish a JSON message to{' '}
-              <Text style={styles.inlineCode}>{MQTT_TOPICS.evacuation}</Text>:
-            </Text>
-            <View style={styles.codeBlock}>
-              <Text style={styles.codeText}>
-                {'{\n  "alarmId": "ALARM001",\n  "message": "Emergency evacuation"\n}'}
-              </Text>
-            </View>
-
-            {__DEV__ ? (
-              <View style={styles.devButtons}>
-                <CustomButton
-                  title="Simulate Alarm (ALARM-DEMO-1)"
-                  variant="danger"
-                  onPress={() =>
-                    receiveAlarm({
-                      alarmId: `ALARM-DEMO-${Date.now().toString().slice(-4)}`,
-                      message: 'Simulated practice evacuation on Site 1.',
-                    })
-                  }
-                />
-                <CustomButton
-                  title="Simulate Duplicate + Queued"
-                  variant="outline"
-                  onPress={() => {
-                    receiveAlarm({
-                      alarmId: 'ALARM-QUEUE-1',
-                      message: 'First evacuation alarm (North Gate).',
-                    });
-                    // Duplicate of ALARM-QUEUE-1 is ignored
-                    receiveAlarm({
-                      alarmId: 'ALARM-QUEUE-1',
-                      message: 'Duplicate alarm should be ignored.',
-                    });
-                    // Second distinct alarm is queued
-                    receiveAlarm({
-                      alarmId: 'ALARM-QUEUE-2',
-                      message: 'Second evacuation alarm (Power Room).',
-                    });
-                  }}
-                />
-              </View>
-            ) : null}
-          </CustomCard>
-
-          {/* Confirmed Safety Responses */}
-          <CustomCard style={styles.card}>
-            <Text style={styles.cardTitle}>Confirmed Safe Responses</Text>
-            {confirmedAlarms.length === 0 ? (
-              <Text style={styles.helperText}>
-                No Mark Safe responses confirmed in this session yet.
-              </Text>
-            ) : (
-              confirmedAlarms.map((item, index) => (
-                <View
-                  key={`${item.alarmId}-${item.time}-${index}`}
-                  style={styles.confirmedRow}>
-                  <View style={styles.confirmedInfo}>
-                    <Text style={styles.confirmedId}>
-                      Alarm {item.alarmId} · Worker {item.workerId}
-                    </Text>
-                    <Text style={styles.confirmedTime}>
-                      Confirmed: {formatDateTime(item.time)}
-                    </Text>
-                  </View>
-                  <StatusBadge label="CONFIRMED" tone="success" />
-                </View>
-              ))
-            )}
-          </CustomCard>
-        </ScrollView>
-      )}
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.detail}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text selectable style={styles.detailValue}>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -248,148 +268,124 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
-  headerArea: {
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.lg,
-    paddingBottom: SPACING.sm,
-    gap: SPACING.md,
-  },
-  title: {
-    ...TYPOGRAPHY.title,
-  },
-  segmented: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.border,
-    borderRadius: RADIUS.md,
-    padding: 3,
-  },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: SPACING.sm,
-    alignItems: 'center',
-    borderRadius: RADIUS.sm,
-  },
-  segmentBtnActive: {
-    backgroundColor: COLORS.surface,
-  },
-  segmentText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  segmentTextActive: {
-    color: COLORS.textPrimary,
-    fontWeight: '700',
-  },
   content: {
     padding: SPACING.lg,
     gap: SPACING.lg,
-    paddingBottom: SPACING.xl,
+    paddingBottom: SPACING.xxl,
   },
-  card: {
+  flex: {
+    flex: 1,
+  },
+  statusCard: {
     gap: SPACING.md,
   },
-  cardHeader: {
+  statusTop: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: SPACING.sm,
+    gap: SPACING.md,
   },
-  cardTitle: {
+  statusIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: RADIUS.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statusTitle: {
     ...TYPOGRAPHY.heading,
   },
-  topicBox: {
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: RADIUS.md,
-    padding: SPACING.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  topicLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.textMuted,
-    letterSpacing: 0.5,
-  },
-  topicSpacer: {
-    marginTop: SPACING.sm,
-  },
-  topicValue: {
-    ...TYPOGRAPHY.mono,
-    fontSize: 12,
-    color: COLORS.textPrimary,
-    marginTop: 2,
+  statusText: {
+    ...TYPOGRAPHY.body,
+    fontSize: 13,
+    lineHeight: 18,
   },
   errorText: {
     fontSize: 12,
-    color: COLORS.danger,
     fontWeight: '600',
-  },
-  securityNotice: {
-    ...TYPOGRAPHY.caption,
-    lineHeight: 17,
+    color: COLORS.dangerDark,
   },
   metricsRow: {
     flexDirection: 'row',
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: RADIUS.md,
-    padding: SPACING.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    gap: SPACING.sm,
   },
-  metricItem: {
+  metric: {
     flex: 1,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    paddingVertical: SPACING.md,
     alignItems: 'center',
-    gap: 2,
+    ...CARD_SHADOW,
   },
   metricValue: {
-    fontSize: 20,
+    fontSize: 26,
     fontWeight: '800',
-    color: COLORS.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
   metricLabel: {
     ...TYPOGRAPHY.caption,
   },
+  card: {
+    gap: SPACING.md,
+  },
+  cardTitle: {
+    ...TYPOGRAPHY.heading,
+    fontSize: 16,
+  },
   helperText: {
     ...TYPOGRAPHY.body,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 19,
   },
-  inlineCode: {
+  detail: {
+    gap: 3,
+  },
+  detailLabel: {
+    ...TYPOGRAPHY.overline,
+  },
+  detailValue: {
     ...TYPOGRAPHY.mono,
     fontSize: 12,
-    color: COLORS.primary,
+    color: COLORS.textPrimary,
+    backgroundColor: COLORS.surfaceAlt,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+    overflow: 'hidden',
+  },
+  securityNotice: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.warning,
   },
   codeBlock: {
-    backgroundColor: COLORS.navy,
+    backgroundColor: COLORS.brandNavy,
     borderRadius: RADIUS.md,
     padding: SPACING.md,
   },
   codeText: {
     ...TYPOGRAPHY.mono,
     fontSize: 12,
-    color: COLORS.white,
     lineHeight: 18,
+    color: COLORS.brandCyan,
   },
   devButtons: {
     gap: SPACING.sm,
   },
   confirmedRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: SPACING.sm,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    gap: SPACING.sm,
+    gap: SPACING.md,
   },
-  confirmedInfo: {
-    flex: 1,
-    gap: 2,
+  confirmedIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.successLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   confirmedId: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
+    ...TYPOGRAPHY.subheading,
+    fontSize: 14,
   },
   confirmedTime: {
     ...TYPOGRAPHY.caption,

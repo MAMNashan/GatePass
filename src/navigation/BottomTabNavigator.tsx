@@ -1,19 +1,21 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLORS, RADIUS, SPACING } from '../constants/theme';
+import { Icon, IconName } from '../components/Icon';
+import { COLORS, FLOATING_SHADOW, RADIUS, SPACING } from '../constants/theme';
 import { RootTab } from '../types/gatepass';
 
 interface TabItem {
   key: RootTab;
   label: string;
-  shortTag: string;
+  icon: IconName;
 }
 
 const TABS: TabItem[] = [
-  { key: 'WorkerPass', label: 'Worker Pass', shortTag: 'QR' },
-  { key: 'GateScanner', label: 'Gate Scanner', shortTag: 'SCAN' },
-  { key: 'Emergency', label: 'Emergency', shortTag: 'ALERT' },
+  { key: 'WorkerPass', label: 'My Pass', icon: 'qr' },
+  { key: 'GateScanner', label: 'Scanner', icon: 'scan' },
+  { key: 'Activity', label: 'Activity', icon: 'activity' },
+  { key: 'Emergency', label: 'Alerts', icon: 'siren' },
 ];
 
 interface BottomTabNavigatorProps {
@@ -31,13 +33,16 @@ export function BottomTabNavigator({
 
   return (
     <View
+      accessibilityRole="tablist"
       style={[
         styles.container,
         { paddingBottom: Math.max(insets.bottom, SPACING.sm) },
-      ]}>
+      ]}
+    >
       {TABS.map(tab => {
         const isActive = tab.key === activeTab;
         const showBadge = tab.key === 'Emergency' && emergencyBadgeCount > 0;
+        const tint = isActive ? COLORS.primary : COLORS.textMuted;
 
         return (
           <Pressable
@@ -46,19 +51,15 @@ export function BottomTabNavigator({
             accessibilityState={{ selected: isActive }}
             accessibilityLabel={tab.label}
             onPress={() => onSelectTab(tab.key)}
-            style={styles.tabButton}>
-            <View
-              style={[
-                styles.pill,
-                isActive ? styles.activePill : styles.inactivePill,
-              ]}>
-              <Text
-                style={[
-                  styles.tagText,
-                  isActive ? styles.activeTagText : styles.inactiveTagText,
-                ]}>
-                {tab.shortTag}
-              </Text>
+            style={styles.tabButton}
+          >
+            <View style={[styles.iconPill, isActive && styles.iconPillActive]}>
+              <Icon
+                name={tab.icon}
+                size={22}
+                color={tint}
+                strokeWidth={isActive ? 2.3 : 2}
+              />
               {showBadge ? (
                 <View style={styles.badge}>
                   <Text style={styles.badgeText}>{emergencyBadgeCount}</Text>
@@ -69,8 +70,10 @@ export function BottomTabNavigator({
               numberOfLines={1}
               style={[
                 styles.label,
-                isActive ? styles.activeLabel : styles.inactiveLabel,
-              ]}>
+                { color: tint },
+                isActive && styles.labelActive,
+              ]}
+            >
               {tab.label}
             </Text>
           </Pressable>
@@ -84,63 +87,48 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     backgroundColor: COLORS.surface,
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLORS.border,
     paddingTop: SPACING.sm,
     paddingHorizontal: SPACING.sm,
+    ...FLOATING_SHADOW,
   },
   tabButton: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 2,
+    gap: 3,
+    minHeight: 48,
   },
-  pill: {
-    flexDirection: 'row',
+  iconPill: {
+    width: 56,
+    height: 32,
+    borderRadius: RADIUS.full,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 4,
-    borderRadius: RADIUS.full,
-    gap: 4,
   },
-  activePill: {
+  iconPillActive: {
     backgroundColor: COLORS.primaryLight,
   },
-  inactivePill: {
-    backgroundColor: COLORS.surfaceAlt,
-  },
-  tagText: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  activeTagText: {
-    color: COLORS.primary,
-  },
-  inactiveTagText: {
-    color: COLORS.textMuted,
-  },
   label: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
   },
-  activeLabel: {
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  inactiveLabel: {
-    color: COLORS.textSecondary,
+  labelActive: {
+    fontWeight: '800',
   },
   badge: {
+    position: 'absolute',
+    top: -3,
+    right: 8,
     minWidth: 18,
     height: 18,
+    paddingHorizontal: 4,
     borderRadius: 9,
     backgroundColor: COLORS.danger,
+    borderWidth: 2,
+    borderColor: COLORS.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
   },
   badgeText: {
     color: COLORS.white,

@@ -4,7 +4,10 @@ import { MarkSafePayload, MqttConnectionStatus } from '../types/gatepass';
 
 export interface MqttCallbacks {
   onStatusChange: (status: MqttConnectionStatus, error?: string | null) => void;
-  onEvacuationMessage: (payload: { alarmId?: unknown; message?: unknown }) => void;
+  onEvacuationMessage: (payload: {
+    alarmId?: unknown;
+    message?: unknown;
+  }) => void;
 }
 
 let clientInstance: MqttClient | null = null;
@@ -20,7 +23,9 @@ export function createMarkSafePayload(
   };
 }
 
-export function subscribeToEvacuation(client: MqttClient | null = clientInstance): void {
+export function subscribeToEvacuation(
+  client: MqttClient | null = clientInstance,
+): void {
   if (!client || !client.connected) {
     return;
   }
@@ -128,7 +133,9 @@ export function publishMarkSafe(
   return new Promise((resolve, reject) => {
     if (!clientInstance || !clientInstance.connected) {
       reject(
-        new Error('Not connected to MQTT broker. Wait for reconnection and try again.'),
+        new Error(
+          'Not connected to MQTT broker. Wait for reconnection and try again.',
+        ),
       );
       return;
     }
