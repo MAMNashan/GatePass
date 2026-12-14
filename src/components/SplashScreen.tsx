@@ -5,53 +5,72 @@ import { GatePassLogo } from './GatePassLogo';
 
 /** Must match the logo size in ios/GatePass/LaunchScreen.storyboard. */
 export const SPLASH_LOGO_SIZE = 112;
-/** Shortest time the splash stays, so the animation never looks like a flicker. */
-const MIN_VISIBLE_MS = 900;
 
-interface SplashScreenProps {
+interface AnimatedSplashScreenProps {
   /** True once the app is ready (saved data loaded). */
   isReady: boolean;
-  onFinish: () => void;
+  onAnimationComplete: () => void;
 }
 
-/**
- * Animated continuation of the native iOS launch screen.
- * The native screen shows the same logo in the same spot, so the hand-over
- * is invisible; then the name fades in and the whole splash fades out as soon
- * as the app is ready (no artificial long delay).
- */
-export function SplashScreen({ isReady, onFinish }: SplashScreenProps) {
+export function AnimatedSplashScreen({
+  isReady,
+  onAnimationComplete,
+}: AnimatedSplashScreenProps) {
+  const logoOpacity = useRef(new Animated.Value(0)).current;
+  const logoScale = useRef(new Animated.Value(0.8)).current;
   const textIn = useRef(new Animated.Value(0)).current;
   const exit = useRef(new Animated.Value(0)).current;
-  const [minTimeDone, setMinTimeDone] = useState(false);
+  const [entranceComplete, setEntranceComplete] = useState(false);
 
   useEffect(() => {
-    Animated.timing(textIn, {
-      toValue: 1,
-      duration: 450,
-      delay: 120,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-    const timer = setTimeout(() => setMinTimeDone(true), MIN_VISIBLE_MS);
-    return () => clearTimeout(timer);
-  }, [textIn]);
+    const entranceAnimation = Animated.sequence([
+      Animated.parallel([
+        Animated.timing(logoOpacity, {
+          toValue: 1,
+          duration: 800,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(logoScale, {
+          toValue: 1,
+          duration: 800,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.timing(textIn, {
+        toValue: 1,
+        duration: 600,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+
+    entranceAnimation.start(({ finished }) => {
+      if (finished) {
+        setEntranceComplete(true);
+      }
+    });
+
+    return () => entranceAnimation.stop();
+  }, [logoOpacity, logoScale, textIn]);
 
   useEffect(() => {
-    if (!isReady || !minTimeDone) {
+    if (!isReady || !entranceComplete) {
       return;
     }
+
     Animated.timing(exit, {
       toValue: 1,
-      duration: 320,
+      duration: 250,
       easing: Easing.in(Easing.quad),
       useNativeDriver: true,
     }).start(({ finished }) => {
       if (finished) {
-        onFinish();
+        onAnimationComplete();
       }
     });
-  }, [exit, isReady, minTimeDone, onFinish]);
+  }, [entranceComplete, exit, isReady, onAnimationComplete]);
 
   return (
     <Animated.View
@@ -69,14 +88,8 @@ export function SplashScreen({ isReady, onFinish }: SplashScreenProps) {
     >
       <Animated.View
         style={{
-          transform: [
-            {
-              scale: exit.interpolate({
-                inputRange: [0, 1],
-                outputRange: [1, 1.12],
-              }),
-            },
-          ],
+          opacity: logoOpacity,
+          transform: [{ scale: logoScale }],
         }}
       >
         <GatePassLogo size={SPLASH_LOGO_SIZE} />
@@ -100,9 +113,9 @@ export function SplashScreen({ isReady, onFinish }: SplashScreenProps) {
         ]}
       >
         <Text style={styles.name}>
-          Gate<Text style={styles.nameAccent}>Pass</Text>
+          GATE<Text style={styles.nameAccent}>PASS</Text>
         </Text>
-        <Text style={styles.tagline}>Secure site access</Text>
+        <Text style={styles.tagline}>SMART SITE ACCESS</Text>
       </Animated.View>
     </Animated.View>
   );
@@ -126,7 +139,7 @@ const styles = StyleSheet.create({
   name: {
     fontSize: 34,
     fontWeight: '800',
-    letterSpacing: -0.8,
+    letterSpacing: 1.2,
     color: COLORS.white,
   },
   nameAccent: {

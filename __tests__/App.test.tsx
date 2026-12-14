@@ -100,7 +100,7 @@ test('shows the splash first, then hides it and shows the 4 tabs', async () => {
   await ReactTestRenderer.act(async () => {
     tree = ReactTestRenderer.create(<App />);
   });
-  expect(getAllText(tree)).toContain('Secure site access');
+  expect(getAllText(tree)).toContain('SMART SITE ACCESS');
 
   // Let saved data load and the splash animation finish.
   await ReactTestRenderer.act(async () => {
@@ -111,7 +111,7 @@ test('shows the splash first, then hides it and shows the 4 tabs', async () => {
   });
 
   const text = getAllText(tree);
-  expect(text).not.toContain('Secure site access');
+  expect(text).not.toContain('SMART SITE ACCESS');
   for (const label of ['My Pass', 'Scanner', 'Activity', 'Alerts']) {
     expect(text).toContain(label);
   }

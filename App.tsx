@@ -3,7 +3,7 @@ import { StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { EmergencyOverlay } from './src/components/EmergencyOverlay';
 import { OfflineBanner } from './src/components/OfflineBanner';
-import { SplashScreen } from './src/components/SplashScreen';
+import { AnimatedSplashScreen } from './src/components/SplashScreen';
 import { COLORS } from './src/constants/theme';
 import { useNetworkStatus } from './src/hooks/useNetworkStatus';
 import { BottomTabNavigator } from './src/navigation/BottomTabNavigator';
@@ -93,7 +93,10 @@ export function App() {
         </SafeAreaView>
 
         {showSplash ? (
-          <SplashScreen isReady={hasHydrated} onFinish={hideSplash} />
+          <AnimatedSplashScreen
+            isReady={hasHydrated}
+            onAnimationComplete={hideSplash}
+          />
         ) : null}
 
         {/* Alarms always win, even over the splash screen. */}
