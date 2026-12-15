@@ -1,0 +1,133 @@
+import { AxiosError } from 'axios';
+import { mapApiError } from '../src/api/api-error';
+import {
+  apiClient,
+  MOCK_ERROR_REFRESH_TOKEN,
+  mockApiAdapter,
+} from '../src/api/mocks/mock-api';
+import { getCurrentWorker, verifyOtp } from '../src/api/services/auth-service';
+import { useAuthStore } from '../src/store/use-auth-store';
+
+const user = {
+  id: 'user-alex',
+  email: 'alex@example.com',
+  name: 'Alex',
+};
+
+function setSession(accessToken: string, refreshToken: string): void {
+  useAuthStore.getState().setSession(user, {
+    accessToken,
+    refreshToken,
+    tokenType: 'Bearer',
+    expiresIn: 900,
+  });
+}
+
+describe('Axios auth interceptors', () => {
+  beforeEach(() => {
+    mockApiAdapter.resetHistory();
+    useAuthStore.getState().clearSession();
+  });
+
+  test('adds the stored access token to requests', async () => {
+    const response = await verifyOtp({
+      email: 'alex@example.com',
+      otp: '123456',
+    });
+    expect(useAuthStore.getState().tokens).toEqual(response.tokens);
+
+    await getCurrentWorker();
+
+    expect(mockApiAdapter.history.get[0]?.headers?.Authorization).toBe(
+      `Bearer ${response.tokens.accessToken}`,
+    );
+  });
+
+  test('shares one refresh across concurrent 401s and retries both requests', async () => {
+    setSession('expired-access-token', 'valid-refresh-token');
+    mockApiAdapter.onGet('/test/protected').reply(config => {
+      if (config.headers?.Authorization === 'Bearer expired-access-token') {
+        return [
+          401,
+          { code: 'unauthorized', message: 'Access token expired.' },
+        ];
+      }
+      return [200, { ok: true }];
+    });
+
+    const [first, second] = await Promise.all([
+      apiClient.get<{ ok: boolean }>('/test/protected'),
+      apiClient.get<{ ok: boolean }>('/test/protected'),
+    ]);
+
+    expect(first.data.ok).toBe(true);
+    expect(second.data.ok).toBe(true);
+    expect(
+      mockApiAdapter.history.post.filter(
+        request => request.url === '/auth/refresh',
+      ),
+    ).toHaveLength(1);
+    expect(useAuthStore.getState().tokens?.accessToken).toMatch(
+      /^mock-access-/u,
+    );
+  });
+
+  test('clears the session when refresh fails', async () => {
+    setSession('expired-access-token', MOCK_ERROR_REFRESH_TOKEN);
+    mockApiAdapter
+      .onGet('/test/protected-failure')
+      .reply(401, { code: 'unauthorized', message: 'Access token expired.' });
+
+    await expect(
+      apiClient.get('/test/protected-failure'),
+    ).rejects.toMatchObject({
+      code: 'invalid_refresh_token',
+      status: 401,
+      isRetryable: false,
+    });
+    expect(useAuthStore.getState().user).toBeNull();
+    expect(useAuthStore.getState().tokens).toBeNull();
+  });
+
+  test('does not refresh more than once for a retried unauthorized request', async () => {
+    setSession('expired-access-token', 'valid-refresh-token');
+    mockApiAdapter
+      .onGet('/test/still-unauthorized')
+      .reply(401, { code: 'unauthorized', message: 'Access denied.' });
+
+    await expect(
+      apiClient.get('/test/still-unauthorized'),
+    ).rejects.toMatchObject({
+      code: 'unauthorized',
+      status: 401,
+      isRetryable: false,
+    });
+
+    expect(
+      mockApiAdapter.history.post.filter(
+        request => request.url === '/auth/refresh',
+      ),
+    ).toHaveLength(1);
+    expect(mockApiAdapter.history.get).toHaveLength(2);
+  });
+
+  test('maps HTTP and network errors into AppApiError objects', async () => {
+    await expect(
+      verifyOtp({ email: 'alex@example.com', otp: '000000' }),
+    ).rejects.toMatchObject({
+      code: 'invalid_otp',
+      message: 'The email code is invalid.',
+      status: 401,
+      isRetryable: false,
+    });
+
+    expect(mapApiError(new AxiosError('Network Error', 'ERR_NETWORK'))).toEqual(
+      {
+        code: 'network_error',
+        message: 'Network Error',
+        status: null,
+        isRetryable: true,
+      },
+    );
+  });
+});

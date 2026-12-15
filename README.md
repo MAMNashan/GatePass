@@ -96,11 +96,14 @@ GatePass/
     │   ├── gate-scanner-screen.tsx     # VisionCamera QR scanner, validation banner, permission recovery
     │   └── worker-pass-screen.tsx      # Sample worker card + 30s dynamic QR + countdown
     ├── api/
+    │   ├── api-error.ts                # Normalized API/network/HTTP error mapping
     │   ├── mocks/
     │   │   └── mock-api.ts             # Delayed Axios mock routes for auth and workers
     │   └── services/
+    │       ├── auth-service.ts         # Typed email OTP and current-worker requests
     │       └── mqtt-service.ts         # Singleton MQTT client, reconnect, QoS 1 Mark Safe publish
     ├── store/
+    │   ├── use-auth-store.ts           # In-memory authenticated user and tokens
     │   ├── use-alarm-store.ts          # Active alarm, FIFO queue, seenAlarmIds, Mark Safe & MQTT status
     │   └── use-gate-store.ts           # Worker attendance state & persisted activityLog
     ├── types/
@@ -179,7 +182,10 @@ response delay. Its routes are described by `src/types/auth.ts`:
 - `GET /workers/me` returns the sample current worker.
 
 Use `validation-error@example.com` and `rate-limit@example.com` to exercise the
-request-OTP `400` and `429` responses. This mock API is for development only.
+request-OTP `400` and `429` responses. The client attaches stored access tokens,
+shares one refresh request for concurrent `401` responses, retries failed
+requests once, and clears the in-memory session if refresh fails. Axios errors
+are normalized as `AppApiError` values. This mock API is for development only.
 
 ### QR Payload Format
 ```json

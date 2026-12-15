@@ -24,10 +24,9 @@ describe('mock API', () => {
         email: MOCK_ERROR_EMAILS.validation,
       }),
     ).rejects.toMatchObject({
-      response: {
-        status: 400,
-        data: { code: 'validation_error' },
-      },
+      status: 400,
+      code: 'validation_error',
+      isRetryable: false,
     });
 
     await expect(
@@ -35,10 +34,9 @@ describe('mock API', () => {
         email: MOCK_ERROR_EMAILS.rateLimit,
       }),
     ).rejects.toMatchObject({
-      response: {
-        status: 429,
-        data: { code: 'rate_limit_exceeded' },
-      },
+      status: 429,
+      code: 'rate_limit_exceeded',
+      isRetryable: true,
     });
   });
 
@@ -56,10 +54,9 @@ describe('mock API', () => {
         otp: '000000',
       }),
     ).rejects.toMatchObject({
-      response: {
-        status: 401,
-        data: { code: 'invalid_otp' },
-      },
+      status: 401,
+      code: 'invalid_otp',
+      isRetryable: false,
     });
   });
 

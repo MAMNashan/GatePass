@@ -1,10 +1,13 @@
-import axios from 'axios';
+import axios, { InternalAxiosRequestConfig } from 'axios';
 import AxiosMockAdapter from 'axios-mock-adapter';
 import { SAMPLE_CURRENT_WORKER } from '../../constants/config';
+import { mapApiError } from '../api-error';
+import { useAuthStore } from '../../store/use-auth-store';
 import {
   ApiErrorResponse,
   AuthTokens,
   AuthUser,
+  RefreshTokenRequest,
   RefreshTokenResponse,
   RequestOtpResponse,
   VerifyOtpResponse,
@@ -17,6 +20,8 @@ export const MOCK_ERROR_EMAILS = {
   validation: 'validation-error@example.com',
   rateLimit: 'rate-limit@example.com',
 } as const;
+
+export const MOCK_ERROR_REFRESH_TOKEN = 'invalid-refresh-token';
 
 export const apiClient = axios.create({
   baseURL: 'https://api.gatepass.local',
@@ -33,6 +38,11 @@ export const mockApiAdapter = new AxiosMockAdapter(apiClient, {
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 let requestSequence = 0;
 let tokenSequence = 0;
+let refreshPromise: Promise<AuthTokens> | null = null;
+
+interface RetriableRequestConfig extends InternalAxiosRequestConfig {
+  _authRetried?: boolean;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -151,6 +161,16 @@ mockApiAdapter.onPost('/auth/refresh').reply(config => {
     ];
   }
 
+  if (body.refreshToken === MOCK_ERROR_REFRESH_TOKEN) {
+    return [
+      401,
+      createError(
+        'invalid_refresh_token',
+        'The refresh token is invalid or expired.',
+      ),
+    ];
+  }
+
   const response: RefreshTokenResponse = createTokens();
   return [200, response];
 });
@@ -159,3 +179,73 @@ mockApiAdapter.onGet('/workers/me').reply(() => {
   const response: WorkerResponse = SAMPLE_CURRENT_WORKER;
   return [200, response];
 });
+
+function isAuthEndpoint(url: string | undefined): boolean {
+  return (
+    url === '/auth/request-otp' ||
+    url === '/auth/verify-otp' ||
+    url === '/auth/refresh'
+  );
+}
+
+function refreshTokens(refreshToken: string): Promise<AuthTokens> {
+  if (!refreshPromise) {
+    const request: RefreshTokenRequest = { refreshToken };
+    refreshPromise = apiClient
+      .post<RefreshTokenResponse>('/auth/refresh', request)
+      .then(({ data }) => {
+        useAuthStore.getState().setTokens(data);
+        return data;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
+apiClient.interceptors.request.use(config => {
+  const accessToken = useAuthStore.getState().tokens?.accessToken;
+  if (accessToken) {
+    config.headers.set('Authorization', `Bearer ${accessToken}`);
+  }
+  return config;
+});
+
+apiClient.interceptors.response.use(
+  response => response,
+  async (error: unknown) => {
+    if (!axios.isAxiosError(error)) {
+      return Promise.reject(mapApiError(error));
+    }
+
+    const requestConfig = error.config as RetriableRequestConfig | undefined;
+    if (
+      error.response?.status !== 401 ||
+      !requestConfig ||
+      requestConfig._authRetried ||
+      isAuthEndpoint(requestConfig.url)
+    ) {
+      return Promise.reject(mapApiError(error));
+    }
+
+    requestConfig._authRetried = true;
+    const refreshToken = useAuthStore.getState().tokens?.refreshToken;
+    if (!refreshToken) {
+      useAuthStore.getState().clearSession();
+      return Promise.reject(mapApiError(error));
+    }
+
+    try {
+      const tokens = await refreshTokens(refreshToken);
+      requestConfig.headers.set(
+        'Authorization',
+        `Bearer ${tokens.accessToken}`,
+      );
+      return await apiClient.request(requestConfig);
+    } catch (refreshError) {
+      useAuthStore.getState().clearSession();
+      return Promise.reject(mapApiError(refreshError));
+    }
+  },
+);
