@@ -1,31 +1,24 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Animated,
-  Linking,
   ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from 'react-native';
-import {
-  Camera,
-  useCameraDevice,
-  useCameraPermission,
-  useCodeScanner,
-} from 'react-native-vision-camera';
+import { Camera } from 'react-native-vision-camera';
 import { ActivityRow } from '../components/activity-row';
 import { CustomButton } from '../components/custom-button';
 import { CustomCard } from '../components/custom-card';
 import { Icon } from '../components/icon';
 import { ScreenHeader } from '../components/screen-header';
 import { StatusBadge } from '../components/status-badge';
-import { APP_CONFIG, SAMPLE_EMPLOYEE_DIRECTORY } from '../constants/config';
+import { APP_CONFIG } from '../constants/config';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
-import { useGateStore } from '../store/use-gate-store';
+import { useGateScanner } from '../hooks/use-gate-scanner';
 import { ScanFeedback } from '../types/gatepass';
 import { formatTime } from '../utils/date-formatter';
-import { createQrPassPayload, validateQrCode } from '../utils/qr-validator';
 
 interface GateScannerScreenProps {
   isActiveTab: boolean;
@@ -36,167 +29,25 @@ export function GateScannerScreen({
   isActiveTab,
   onOpenActivityLog,
 }: GateScannerScreenProps) {
-  const { hasPermission, requestPermission } = useCameraPermission();
-  const device = useCameraDevice('back');
-
-  const [permissionDeniedOnce, setPermissionDeniedOnce] = useState(false);
-  const [isScanLocked, setIsScanLocked] = useState(false);
-  const [scanFeedback, setScanFeedback] = useState<ScanFeedback | null>(null);
-  const scanLockRef = useRef(false);
-  const unlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The last code we processed. While a worker keeps their phone in front of
-  // the camera, the same code is read many times per second: ignore repeats.
-  const lastScanRef = useRef<{ value: string; at: number } | null>(null);
-
-  const recordAccessScan = useGateStore(state => state.recordAccessScan);
-  const isPassAlreadyUsed = useGateStore(state => state.isPassAlreadyUsed);
-  const activityLog = useGateStore(state => state.activityLog);
-
-  // iOS only shows the permission prompt once. After "Don't Allow" the user
-  // must go to Settings, so detect that state up front.
-  const systemPermissionStatus = hasPermission
-    ? 'granted'
-    : Camera.getCameraPermissionStatus();
-  const isPermissionBlocked =
-    !hasPermission &&
-    (permissionDeniedOnce ||
-      systemPermissionStatus === 'denied' ||
-      systemPermissionStatus === 'restricted');
-
-  const clearUnlockTimer = useCallback(() => {
-    if (unlockTimerRef.current) {
-      clearTimeout(unlockTimerRef.current);
-      unlockTimerRef.current = null;
-    }
-  }, []);
-
-  const unlockScanner = useCallback(() => {
-    clearUnlockTimer();
-    scanLockRef.current = false;
-    setIsScanLocked(false);
-  }, [clearUnlockTimer]);
-
-  useEffect(() => {
-    if (!isActiveTab) {
-      unlockScanner();
-    }
-  }, [isActiveTab, unlockScanner]);
-
-  useEffect(() => clearUnlockTimer, [clearUnlockTimer]);
-
-  const handleRequestPermission = useCallback(async () => {
-    const granted = await requestPermission();
-    if (!granted) {
-      setPermissionDeniedOnce(true);
-    }
-  }, [requestPermission]);
-
-  const processScannedValue = useCallback(
-    (rawValue: string) => {
-      if (scanLockRef.current) {
-        return;
-      }
-
-      const now = Date.now();
-      const lastScan = lastScanRef.current;
-      if (
-        lastScan &&
-        lastScan.value === rawValue &&
-        now - lastScan.at < APP_CONFIG.QR_VALIDITY_MS
-      ) {
-        return;
-      }
-
-      lastScanRef.current = { value: rawValue, at: now };
-      scanLockRef.current = true;
-      setIsScanLocked(true);
-
-      const validation = validateQrCode(
-        rawValue,
-        APP_CONFIG.CURRENT_SITE_ID,
-        now,
-      );
-
-      if (validation.valid && isPassAlreadyUsed(validation.payload)) {
-        setScanFeedback({
-          id: `denied-${now}`,
-          status: 'DENIED',
-          workerId: validation.payload.workerId,
-          siteId: validation.payload.siteId,
-          reason: 'Pass already used. Wait for the QR to refresh.',
-          scannedAt: now,
-        });
-      } else if (validation.valid) {
-        const entry = recordAccessScan(validation.payload, now);
-        setScanFeedback({
-          id: entry.id,
-          status: 'ALLOWED',
-          workerId: entry.workerId,
-          workerName:
-            entry.workerName ?? SAMPLE_EMPLOYEE_DIRECTORY[entry.workerId]?.name,
-          siteId: entry.siteId,
-          action: entry.action,
-          scannedAt: now,
-        });
-      } else {
-        setScanFeedback({
-          id: `denied-${now}`,
-          status: 'DENIED',
-          workerId: validation.payload?.workerId,
-          siteId: validation.payload?.siteId,
-          reason: validation.message,
-          scannedAt: now,
-        });
-      }
-
-      // Resume scanning automatically; the result card stays visible.
-      clearUnlockTimer();
-      unlockTimerRef.current = setTimeout(() => {
-        unlockTimerRef.current = null;
-        scanLockRef.current = false;
-        setIsScanLocked(false);
-      }, APP_CONFIG.SCAN_LOCK_DURATION_MS);
-    },
-    [clearUnlockTimer, isPassAlreadyUsed, recordAccessScan],
-  );
-
-  /** Manual "scan next": also allows re-reading the same code on purpose. */
-  const handleResetScanner = useCallback(() => {
-    lastScanRef.current = null;
-    unlockScanner();
-  }, [unlockScanner]);
-
-  const handleScanAgain = useCallback(() => {
-    handleResetScanner();
-    setScanFeedback(null);
-  }, [handleResetScanner]);
-
-  /** Dev-only helper: feed a fake QR value through the real scan logic. */
-  const simulateScan = useCallback(
-    (rawValue: string) => {
-      handleResetScanner();
-      processScannedValue(rawValue);
-    },
-    [handleResetScanner, processScannedValue],
-  );
-
-  const codeScanner = useCodeScanner({
-    codeTypes: ['qr'],
-    onCodeScanned: codes => {
-      if (scanLockRef.current || codes.length === 0) {
-        return;
-      }
-      const firstValue = codes[0]?.value;
-      if (typeof firstValue === 'string' && firstValue.length > 0) {
-        processScannedValue(firstValue);
-      }
-    },
-  });
-
   const { width } = useWindowDimensions();
   const viewfinderHeight = Math.min(Math.max(width - 32, 280), 380);
-  const latestEntries = activityLog.slice(0, 3);
-  const cameraReady = hasPermission && Boolean(device);
+  const {
+    hasPermission,
+    device,
+    isPermissionBlocked,
+    isScanLocked,
+    scanFeedback,
+    cameraReady,
+    recentEntries: latestEntries,
+    codeScanner,
+    handleRequestPermission,
+    handleOpenSettings,
+    handleScanAgain,
+    simulateValidScan,
+    simulateExpiredScan,
+    simulateWrongSiteScan,
+    simulateInvalidScan,
+  } = useGateScanner(isActiveTab);
 
   return (
     <ScrollView
@@ -234,7 +85,7 @@ export function GateScannerScreen({
               <CustomButton
                 title="Open iPhone Settings"
                 icon="external"
-                onPress={() => Linking.openSettings()}
+                onPress={handleOpenSettings}
                 style={styles.panelButton}
               />
             ) : (
@@ -326,49 +177,28 @@ export function GateScannerScreen({
               title="Valid W001"
               variant="outline"
               size="sm"
-              onPress={() =>
-                simulateScan(
-                  JSON.stringify(
-                    createQrPassPayload('W001', APP_CONFIG.CURRENT_SITE_ID),
-                  ),
-                )
-              }
+              onPress={simulateValidScan}
               style={styles.devBtn}
             />
             <CustomButton
               title="Expired QR"
               variant="outline"
               size="sm"
-              onPress={() =>
-                simulateScan(
-                  JSON.stringify(
-                    createQrPassPayload(
-                      'W001',
-                      APP_CONFIG.CURRENT_SITE_ID,
-                      Date.now() - 60_000,
-                      30_000,
-                    ),
-                  ),
-                )
-              }
+              onPress={simulateExpiredScan}
               style={styles.devBtn}
             />
             <CustomButton
               title="Wrong Site"
               variant="outline"
               size="sm"
-              onPress={() =>
-                simulateScan(
-                  JSON.stringify(createQrPassPayload('W003', 'SITE-2')),
-                )
-              }
+              onPress={simulateWrongSiteScan}
               style={styles.devBtn}
             />
             <CustomButton
               title="Bad Format"
               variant="outline"
               size="sm"
-              onPress={() => simulateScan('INVALID-QR-STRING')}
+              onPress={simulateInvalidScan}
               style={styles.devBtn}
             />
           </View>

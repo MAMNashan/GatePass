@@ -2,7 +2,7 @@ import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { CustomButton } from '../components/custom-button';
 import { CustomCard } from '../components/custom-card';
-import { Icon, IconName } from '../components/icon';
+import { Icon } from '../components/icon';
 import { ScreenHeader } from '../components/screen-header';
 import { StatusBadge } from '../components/status-badge';
 import { APP_CONFIG, MQTT_TOPICS } from '../constants/config';
@@ -13,68 +13,23 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { reconnectMQTT } from '../api/services/mqtt-service';
-import { useAlarmStore } from '../store/use-alarm-store';
-import { MqttConnectionStatus } from '../types/gatepass';
+import { useEmergencyScreen } from '../hooks/use-emergency-screen';
 import { formatDateTime } from '../utils/date-formatter';
 
-interface ConnectionView {
-  title: string;
-  text: string;
-  icon: IconName;
-  tint: string;
-  background: string;
-}
-
-function getConnectionView(status: MqttConnectionStatus): ConnectionView {
-  switch (status) {
-    case 'connected':
-      return {
-        title: 'Listening for alarms',
-        text: 'Evacuation alerts will appear full-screen the moment they arrive.',
-        icon: 'broadcast',
-        tint: COLORS.success,
-        background: COLORS.successLight,
-      };
-    case 'connecting':
-    case 'reconnecting':
-      return {
-        title: status === 'connecting' ? 'Connecting…' : 'Reconnecting…',
-        text: 'Trying to reach the alarm server automatically.',
-        icon: 'refresh',
-        tint: COLORS.warning,
-        background: COLORS.warningLight,
-      };
-    case 'error':
-      return {
-        title: 'Connection problem',
-        text: 'Cannot reach the alarm server. GatePass keeps retrying.',
-        icon: 'wifiOff',
-        tint: COLORS.danger,
-        background: COLORS.dangerLight,
-      };
-    default:
-      return {
-        title: 'Not connected',
-        text: 'Alarm notifications are paused.',
-        icon: 'wifiOff',
-        tint: COLORS.textMuted,
-        background: COLORS.surfaceAlt,
-      };
-  }
-}
-
 export function EmergencyScreen() {
-  const mqttStatus = useAlarmStore(state => state.mqttStatus);
-  const mqttError = useAlarmStore(state => state.mqttError);
-  const activeAlarm = useAlarmStore(state => state.activeAlarm);
-  const alarmQueue = useAlarmStore(state => state.alarmQueue);
-  const seenAlarmIds = useAlarmStore(state => state.seenAlarmIds);
-  const confirmedAlarms = useAlarmStore(state => state.confirmedAlarms);
-  const receiveAlarm = useAlarmStore(state => state.receiveAlarm);
-
-  const view = getConnectionView(mqttStatus);
-  const isConnected = mqttStatus === 'connected';
+  const {
+    mqttStatus,
+    mqttError,
+    activeAlarm,
+    alarmQueue,
+    seenAlarmIds,
+    confirmedAlarms,
+    isConnected,
+    connectionView: view,
+    reconnect,
+    simulateAlarm,
+    simulateDuplicateAndQueuedAlarms,
+  } = useEmergencyScreen();
 
   return (
     <ScrollView
@@ -110,7 +65,7 @@ export function EmergencyScreen() {
             title="Reconnect now"
             icon="refresh"
             disabled={mqttStatus === 'connecting'}
-            onPress={reconnectMQTT}
+            onPress={reconnect}
           />
         ) : null}
       </CustomCard>
@@ -200,33 +155,12 @@ export function EmergencyScreen() {
               title="Simulate alarm"
               icon="siren"
               variant="danger"
-              onPress={() =>
-                receiveAlarm({
-                  alarmId: `ALARM-DEMO-${Date.now().toString().slice(-4)}`,
-                  message: 'Simulated practice evacuation on Site 1.',
-                })
-              }
+              onPress={simulateAlarm}
             />
             <CustomButton
               title="Simulate duplicate + queued"
               variant="outline"
-              onPress={() => {
-                const suffix = Date.now().toString().slice(-4);
-                receiveAlarm({
-                  alarmId: `ALARM-Q1-${suffix}`,
-                  message: 'First evacuation alarm (North Gate).',
-                });
-                // Same alarmId again: must be ignored
-                receiveAlarm({
-                  alarmId: `ALARM-Q1-${suffix}`,
-                  message: 'Duplicate alarm should be ignored.',
-                });
-                // A different alarm: must be queued
-                receiveAlarm({
-                  alarmId: `ALARM-Q2-${suffix}`,
-                  message: 'Second evacuation alarm (Power Room).',
-                });
-              }}
+              onPress={simulateDuplicateAndQueuedAlarms}
             />
           </View>
         ) : null}
