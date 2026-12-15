@@ -1,0 +1,50 @@
+import { EmployeeProfile } from './gatepass';
+
+export interface RequestOtpRequest {
+  email: string;
+}
+
+export interface RequestOtpResponse {
+  requestId: string;
+  expiresIn: number;
+}
+
+export interface VerifyOtpRequest {
+  email: string;
+  otp: string;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface AuthTokens {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
+}
+
+export interface VerifyOtpResponse {
+  user: AuthUser;
+  tokens: AuthTokens;
+}
+
+export interface RefreshTokenRequest {
+  refreshToken: string;
+}
+
+export type RefreshTokenResponse = AuthTokens;
+
+export interface ApiErrorResponse {
+  code:
+    | 'validation_error'
+    | 'rate_limit_exceeded'
+    | 'invalid_otp'
+    | 'invalid_refresh_token';
+  message: string;
+}
+
+export type WorkerResponse = EmployeeProfile;

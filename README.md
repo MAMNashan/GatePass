@@ -96,12 +96,15 @@ GatePass/
     │   ├── gate-scanner-screen.tsx     # VisionCamera QR scanner, validation banner, permission recovery
     │   └── worker-pass-screen.tsx      # Sample worker card + 30s dynamic QR + countdown
     ├── api/
+    │   ├── mocks/
+    │   │   └── mock-api.ts             # Delayed Axios mock routes for auth and workers
     │   └── services/
     │       └── mqtt-service.ts         # Singleton MQTT client, reconnect, QoS 1 Mark Safe publish
     ├── store/
     │   ├── use-alarm-store.ts          # Active alarm, FIFO queue, seenAlarmIds, Mark Safe & MQTT status
     │   └── use-gate-store.ts           # Worker attendance state & persisted activityLog
     ├── types/
+    │   ├── auth.ts                     # Email OTP, token, error, and worker API contracts
     │   └── gatepass.ts                 # Shared TypeScript interfaces and union types
     └── utils/
         ├── date-formatter.ts           # Date, time, and countdown helpers
@@ -164,6 +167,19 @@ Tapping **MARK SAFE** publishes to `gatepass-nashan/site-1/safe`:
   "time": 1700000000000
 }
 ```
+
+### Mock Auth and Worker API
+
+`src/api/mocks/mock-api.ts` exports a typed Axios client with a 450 ms mock
+response delay. Its routes are described by `src/types/auth.ts`:
+
+- `POST /auth/request-otp` accepts `{ email }` and returns `{ requestId, expiresIn }`.
+- `POST /auth/verify-otp` accepts `{ email, otp }`; use `123456` for a successful login response.
+- `POST /auth/refresh` accepts `{ refreshToken }` and returns refreshed tokens.
+- `GET /workers/me` returns the sample current worker.
+
+Use `validation-error@example.com` and `rate-limit@example.com` to exercise the
+request-OTP `400` and `429` responses. This mock API is for development only.
 
 ### QR Payload Format
 ```json
