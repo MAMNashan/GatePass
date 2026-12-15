@@ -1,4 +1,4 @@
-import { createQrPassPayload, validateQrCode } from '../src/utils/qrValidator';
+import { createQrPassPayload, validateQrCode } from '../src/utils/qr-validator';
 
 describe('qrValidator', () => {
   const now = 1_700_000_000_000;

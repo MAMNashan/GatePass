@@ -12,7 +12,7 @@ GatePass is a React Native CLI + TypeScript mobile application for site access c
    - Automatically expires and regenerates every **30 seconds** with a live countdown bar and timer cleanup.
 2. **Gate Scanner (`GateScannerScreen`)**
    - Uses `react-native-vision-camera` (`useCodeScanner`) on a physical iPhone camera.
-   - Validates QR JSON format, required fields, timestamp integrity, `siteId`, and 30-second expiration via pure validation logic (`src/utils/qrValidator.ts`).
+   - Validates QR JSON format, required fields, timestamp integrity, `siteId`, and 30-second expiration via pure validation logic (`src/utils/qr-validator.ts`).
    - Shows **ALLOWED** (green) or **DENIED** (red with exact reason).
    - Each pass is **single-use**: scanning an already-accepted pass again (e.g. a screenshot) is DENIED with *"Pass already used"*.
    - The camera stays on and the scanner **resumes automatically** after 2.5 s. A phone that is still held in front of the camera is ignored instead of being re-scanned; **Scan next pass** resets this manually.
@@ -40,13 +40,13 @@ GatePass is a React Native CLI + TypeScript mobile application for site access c
 ## Design, Logo & Splash Screen
 
 - **Design system:** `src/constants/theme.ts`: navy brand colour for security, blue for actions, green for ALLOWED, red for DENIED/emergency. Spacing, radius and type scale are shared by every screen.
-- **Icons:** `src/components/Icon.tsx`: a small line-icon set drawn with `react-native-svg` (no icon-font package needed).
-- **Logo:** `src/components/GatePassLogo.tsx`: a shield (security) with a gate doorway and a green check (access granted).
+- **Icons:** `src/components/icon.tsx`: a small line-icon set drawn with `react-native-svg` (no icon-font package needed).
+- **Logo:** `src/components/gate-pass-logo.tsx`: a shield (security) with a gate doorway and a green check (access granted).
 - **App icon & launch image:** generated from the same geometry by `scripts/generate-icons.swift` (macOS CoreGraphics, no npm packages):
   ```bash
   swift scripts/generate-icons.swift   # writes AppIcon.appiconset + LaunchLogo.imageset
   ```
-- **Splash:** the native `LaunchScreen.storyboard` shows the logo centred on navy. `src/components/SplashScreen.tsx` continues it seamlessly (same logo, same position), fades in the name, then fades out as soon as saved data has loaded (minimum 0.9 s, no artificial long delay). Emergency alarms are shown above the splash.
+- **Splash:** the native `LaunchScreen.storyboard` shows the logo centred on navy. `src/components/splash-screen.tsx` continues it seamlessly (same logo, same position), fades in the name, then fades out as soon as saved data has loaded (minimum 0.9 s, no artificial long delay). Emergency alarms are shown above the splash.
 - **Navigation:** 4 tabs with icons: **My Pass · Scanner · Activity · Alerts** (red badge = active + queued alarms).
 
 ---
@@ -72,40 +72,40 @@ GatePass/
 ├── scripts/generate-icons.swift        # Draws app icons + launch logo
 └── src/
     ├── components/
-    │   ├── ActivityRow.tsx             # Shared check-in/out row
-    │   ├── CustomButton.tsx
-    │   ├── CustomCard.tsx
-    │   ├── EmergencyOverlay.tsx
-    │   ├── GatePassLogo.tsx            # Logo mark + wordmark (SVG)
-    │   ├── Icon.tsx                    # SVG line icons
-    │   ├── LoadingIndicator.tsx
-    │   ├── OfflineBanner.tsx
-    │   ├── ScreenHeader.tsx            # Shared logo + title header
-    │   ├── SplashScreen.tsx            # Animated splash after native launch screen
-    │   └── StatusBadge.tsx
+    │   ├── activity-row.tsx            # Shared check-in/out row
+    │   ├── custom-button.tsx
+    │   ├── custom-card.tsx
+    │   ├── emergency-overlay.tsx
+    │   ├── gate-pass-logo.tsx          # Logo mark + wordmark (SVG)
+    │   ├── icon.tsx                    # SVG line icons
+    │   ├── loading-indicator.tsx
+    │   ├── offline-banner.tsx
+    │   ├── screen-header.tsx           # Shared logo + title header
+    │   ├── splash-screen.tsx           # Animated splash after native launch screen
+    │   └── status-badge.tsx
     ├── constants/
     │   ├── config.ts                   # Site ID, MQTT broker/topics, sample worker data
     │   └── theme.ts                    # Corporate colors, typography, spacing, shadows
     ├── hooks/
-    │   └── useNetworkStatus.ts         # NetInfo subscription hook
+    │   └── use-network-status.ts       # NetInfo subscription hook
     ├── navigation/
-    │   └── BottomTabNavigator.tsx      # Safe-area custom 4-tab bottom bar with icons
+    │   └── bottom-tab-navigator.tsx    # Safe-area custom 4-tab bottom bar with icons
     ├── screens/
-    │   ├── ActivityLogScreen.tsx       # Persisted attendance history grouped by day
-    │   ├── EmergencyScreen.tsx         # Alarm connection status, counters, MQTTX test guide
-    │   ├── GateScannerScreen.tsx       # VisionCamera QR scanner, validation banner, permission recovery
-    │   └── WorkerPassScreen.tsx        # Sample worker card + 30s dynamic QR + countdown
+    │   ├── activity-log-screen.tsx     # Persisted attendance history grouped by day
+    │   ├── emergency-screen.tsx        # Alarm connection status, counters, MQTTX test guide
+    │   ├── gate-scanner-screen.tsx     # VisionCamera QR scanner, validation banner, permission recovery
+    │   └── worker-pass-screen.tsx      # Sample worker card + 30s dynamic QR + countdown
     ├── api/
     │   └── services/
-    │       └── mqttService.ts          # Singleton MQTT client, reconnect, QoS 1 Mark Safe publish
+    │       └── mqtt-service.ts         # Singleton MQTT client, reconnect, QoS 1 Mark Safe publish
     ├── store/
-    │   ├── useAlarmStore.ts            # Active alarm, FIFO queue, seenAlarmIds, Mark Safe & MQTT status
-    │   └── useGateStore.ts             # Worker attendance state & persisted activityLog
+    │   ├── use-alarm-store.ts          # Active alarm, FIFO queue, seenAlarmIds, Mark Safe & MQTT status
+    │   └── use-gate-store.ts           # Worker attendance state & persisted activityLog
     ├── types/
     │   └── gatepass.ts                 # Shared TypeScript interfaces and union types
     └── utils/
-        ├── dateFormatter.ts            # Date, time, and countdown helpers
-        └── qrValidator.ts              # Pure QR JSON parser & validation rules
+        ├── date-formatter.ts           # Date, time, and countdown helpers
+        └── qr-validator.ts             # Pure QR JSON parser & validation rules
 ```
 
 ---
@@ -196,7 +196,7 @@ npm test -- --watchAll=false
 
 ## Known Limitations & Security Notes
 
-- **QR Security:** Client-generated JSON QR codes are for Day 1 onboarding/practice only. Production must use backend-issued, cryptographically signed tokens (e.g., JWT/HMAC) plugged into `QrTokenVerifier` in `src/utils/qrValidator.ts`.
+- **QR Security:** Client-generated JSON QR codes are for Day 1 onboarding/practice only. Production must use backend-issued, cryptographically signed tokens (e.g., JWT/HMAC) plugged into `QrTokenVerifier` in `src/utils/qr-validator.ts`.
 - **MQTT Security:** `wss://broker.hivemq.com:8884/mqtt` is a public unauthenticated broker for testing only. Production requires a private authenticated TLS broker with topic ACLs.
 - **Physical Device Requirement:** `react-native-vision-camera` live QR scanning requires a physical iPhone (iOS Simulator has no hardware camera).
 - **Sample Data:** Employee records in `src/constants/config.ts` are placeholder development data.
@@ -207,9 +207,9 @@ npm test -- --watchAll=false
 
 - **Built with AI assistance (Gemini Agent in Antigravity):**
   - Project architecture (`src/` modular structure, TypeScript interfaces, corporate theme tokens, and reusable UI components).
-  - Pure QR validation (`src/utils/qrValidator.ts`), Zustand stores (`useGateStore.ts`, `useAlarmStore.ts`), `mqttService.ts` + `index.js` polyfills, `useNetworkStatus.ts`, screens, `EmergencyOverlay.tsx`, Jest unit tests, and `README.md`.
+  - Pure QR validation (`src/utils/qr-validator.ts`), Zustand stores (`use-gate-store.ts`, `use-alarm-store.ts`), `mqtt-service.ts` + `index.js` polyfills, `use-network-status.ts`, screens, `emergency-overlay.tsx`, Jest unit tests, and `README.md`.
 - **Day 2 changes made with AI assistance (Claude Code):**
   - Bug fixes: single-use passes, automatic scanner resume, up-front camera-permission detection, numeric `alarmId` / missing `message` handling, persistent MQTT session, storage-hydration fix and log cap (with new Jest tests).
   - UI redesign of all screens, new 4-tab navigation, SVG icon set, logo, app icon generator script, native launch screen and animated splash.
 - **Reviewed & adjusted by developer:**
-  - Verified Xcode signing, bundle identifier (`com.nashan.gatepass`), `ENABLE_USER_SCRIPT_SANDBOXING = NO` for physical iPhone builds, and local testing on iPhone 13 Pro Max. *(Update this section with any additional manual tweaks you make before submitting!)*
+  - Verified Xcode signing, bundle identifier (`com.nashan.gatepass`), `ENABLE_USER_SCRIPT_SANDBOXING = NO` for physical iPhone builds, and local testing on iPhone 13 Pro Max. *(Update this section with further manual tweaks you make before submitting!)*

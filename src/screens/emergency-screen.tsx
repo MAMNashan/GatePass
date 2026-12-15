@@ -1,10 +1,10 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { CustomButton } from '../components/CustomButton';
-import { CustomCard } from '../components/CustomCard';
-import { Icon, IconName } from '../components/Icon';
-import { ScreenHeader } from '../components/ScreenHeader';
-import { StatusBadge } from '../components/StatusBadge';
+import { CustomButton } from '../components/custom-button';
+import { CustomCard } from '../components/custom-card';
+import { Icon, IconName } from '../components/icon';
+import { ScreenHeader } from '../components/screen-header';
+import { StatusBadge } from '../components/status-badge';
 import { APP_CONFIG, MQTT_TOPICS } from '../constants/config';
 import {
   CARD_SHADOW,
@@ -13,10 +13,10 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { reconnectMQTT } from '../api/services/mqttService';
-import { useAlarmStore } from '../store/useAlarmStore';
+import { reconnectMQTT } from '../api/services/mqtt-service';
+import { useAlarmStore } from '../store/use-alarm-store';
 import { MqttConnectionStatus } from '../types/gatepass';
-import { formatDateTime } from '../utils/dateFormatter';
+import { formatDateTime } from '../utils/date-formatter';
 
 interface ConnectionView {
   title: string;

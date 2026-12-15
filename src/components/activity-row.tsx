@@ -2,8 +2,8 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { ActivityLogEntry } from '../types/gatepass';
-import { formatDate, formatTime } from '../utils/dateFormatter';
-import { Icon } from './Icon';
+import { formatDate, formatTime } from '../utils/date-formatter';
+import { Icon } from './icon';
 
 interface ActivityRowProps {
   entry: ActivityLogEntry;

@@ -3,7 +3,7 @@
 //   swift scripts/generate-icons.swift
 //
 // Uses only macOS CoreGraphics (no npm packages). The drawing uses the same
-// 100 x 100 geometry as src/components/GatePassLogo.tsx — keep them in sync.
+// 100 x 100 geometry as src/components/gate-pass-logo.tsx — keep them in sync.
 
 import CoreGraphics
 import Foundation

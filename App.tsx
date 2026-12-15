@@ -1,23 +1,23 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { EmergencyOverlay } from './src/components/EmergencyOverlay';
-import { OfflineBanner } from './src/components/OfflineBanner';
-import { AnimatedSplashScreen } from './src/components/SplashScreen';
+import { EmergencyOverlay } from './src/components/emergency-overlay';
+import { OfflineBanner } from './src/components/offline-banner';
+import { AnimatedSplashScreen } from './src/components/splash-screen';
 import { COLORS } from './src/constants/theme';
-import { useNetworkStatus } from './src/hooks/useNetworkStatus';
-import { BottomTabNavigator } from './src/navigation/BottomTabNavigator';
-import { ActivityLogScreen } from './src/screens/ActivityLogScreen';
-import { EmergencyScreen } from './src/screens/EmergencyScreen';
-import { GateScannerScreen } from './src/screens/GateScannerScreen';
-import { WorkerPassScreen } from './src/screens/WorkerPassScreen';
+import { useNetworkStatus } from './src/hooks/use-network-status';
+import { BottomTabNavigator } from './src/navigation/bottom-tab-navigator';
+import { ActivityLogScreen } from './src/screens/activity-log-screen';
+import { EmergencyScreen } from './src/screens/emergency-screen';
+import { GateScannerScreen } from './src/screens/gate-scanner-screen';
+import { WorkerPassScreen } from './src/screens/worker-pass-screen';
 import {
   connectMQTT,
   disconnectMQTT,
   reconnectMQTT,
-} from './src/api/services/mqttService';
-import { useAlarmStore } from './src/store/useAlarmStore';
-import { useGateStore } from './src/store/useGateStore';
+} from './src/api/services/mqtt-service';
+import { useAlarmStore } from './src/store/use-alarm-store';
+import { useGateStore } from './src/store/use-gate-store';
 import { RootTab } from './src/types/gatepass';
 
 export function App() {

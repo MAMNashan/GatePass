@@ -1,8 +1,8 @@
-import { createMarkSafePayload } from '../src/api/services/mqttService';
+import { createMarkSafePayload } from '../src/api/services/mqtt-service';
 import {
   DEFAULT_ALARM_MESSAGE,
   useAlarmStore,
-} from '../src/store/useAlarmStore';
+} from '../src/store/use-alarm-store';
 
 jest.mock('mqtt', () => ({
   __esModule: true,

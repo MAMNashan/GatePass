@@ -8,12 +8,12 @@ import {
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import Svg, { Circle } from 'react-native-svg';
-import { CustomButton } from '../components/CustomButton';
-import { CustomCard } from '../components/CustomCard';
-import { GatePassWordmark } from '../components/GatePassLogo';
-import { Icon } from '../components/Icon';
-import { ScreenHeader } from '../components/ScreenHeader';
-import { StatusBadge } from '../components/StatusBadge';
+import { CustomButton } from '../components/custom-button';
+import { CustomCard } from '../components/custom-card';
+import { GatePassWordmark } from '../components/gate-pass-logo';
+import { Icon } from '../components/icon';
+import { ScreenHeader } from '../components/screen-header';
+import { StatusBadge } from '../components/status-badge';
 import { APP_CONFIG } from '../constants/config';
 import {
   CARD_SHADOW,
@@ -22,11 +22,11 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { useAlarmStore } from '../store/useAlarmStore';
-import { useGateStore } from '../store/useGateStore';
+import { useAlarmStore } from '../store/use-alarm-store';
+import { useGateStore } from '../store/use-gate-store';
 import { MqttConnectionStatus, QrPassPayload } from '../types/gatepass';
-import { formatTime, getRemainingSeconds } from '../utils/dateFormatter';
-import { createQrPassPayload } from '../utils/qrValidator';
+import { formatTime, getRemainingSeconds } from '../utils/date-formatter';
+import { createQrPassPayload } from '../utils/qr-validator';
 
 const VALIDITY_SECONDS = Math.ceil(APP_CONFIG.QR_VALIDITY_MS / 1000);
 const RING_SIZE = 56;

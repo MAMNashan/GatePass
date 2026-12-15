@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING } from '../constants/theme';
 import { MqttConnectionStatus } from '../types/gatepass';
-import { Icon, IconName } from './Icon';
+import { Icon, IconName } from './icon';
 
 interface OfflineBannerProps {
   isNetworkConnected: boolean;

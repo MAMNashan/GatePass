@@ -9,7 +9,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import { COLORS, RADIUS, SPACING } from '../constants/theme';
-import { Icon, IconName } from './Icon';
+import { Icon, IconName } from './icon';
 
 type ButtonVariant =
   | 'primary'

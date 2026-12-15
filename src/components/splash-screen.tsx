@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text } from 'react-native';
 import { COLORS } from '../constants/theme';
-import { GatePassLogo } from './GatePassLogo';
+import { GatePassLogo } from './gate-pass-logo';
 
 /** Must match the logo size in ios/GatePass/LaunchScreen.storyboard. */
 export const SPLASH_LOGO_SIZE = 112;

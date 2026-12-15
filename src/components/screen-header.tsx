@@ -1,7 +1,7 @@
 import React, { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
-import { GatePassLogo } from './GatePassLogo';
+import { GatePassLogo } from './gate-pass-logo';
 
 interface ScreenHeaderProps {
   title: string;

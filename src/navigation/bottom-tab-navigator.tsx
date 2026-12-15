@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Icon, IconName } from '../components/Icon';
+import { Icon, IconName } from '../components/icon';
 import { COLORS, FLOATING_SHADOW, RADIUS, SPACING } from '../constants/theme';
 import { RootTab } from '../types/gatepass';
 

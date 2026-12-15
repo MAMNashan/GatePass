@@ -8,11 +8,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import { ActivityRow } from '../components/ActivityRow';
-import { CustomCard } from '../components/CustomCard';
-import { Icon, IconName } from '../components/Icon';
-import { LoadingIndicator } from '../components/LoadingIndicator';
-import { ScreenHeader } from '../components/ScreenHeader';
+import { ActivityRow } from '../components/activity-row';
+import { CustomCard } from '../components/custom-card';
+import { Icon, IconName } from '../components/icon';
+import { LoadingIndicator } from '../components/loading-indicator';
+import { ScreenHeader } from '../components/screen-header';
 import {
   CARD_SHADOW,
   COLORS,
@@ -20,9 +20,9 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { useGateStore } from '../store/useGateStore';
+import { useGateStore } from '../store/use-gate-store';
 import { ActivityLogEntry } from '../types/gatepass';
-import { formatDate } from '../utils/dateFormatter';
+import { formatDate } from '../utils/date-formatter';
 
 interface DaySection {
   title: string;

@@ -3,7 +3,7 @@
 
 ## Immediate / Week 1 (Foundations & Code Quality)
 
-- Enable TypeScript `strict` mode and remove all `any` types across the codebase.
+- Enable TypeScript `strict` mode and remove all explicit untyped escape-hatch annotations across the codebase.
 - Align folder structure to `src/api/services`, `src/hooks`, `src/store`, `src/screens`, `src/components`, and `src/types`.
 - Standardize filenames to `kebab-case` and move API/mock calls and business logic out of screens.
 - Add loading, empty, error, and offline states across screens along with reusable UI components and unit tests.

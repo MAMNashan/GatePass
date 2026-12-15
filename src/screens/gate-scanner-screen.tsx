@@ -14,18 +14,18 @@ import {
   useCameraPermission,
   useCodeScanner,
 } from 'react-native-vision-camera';
-import { ActivityRow } from '../components/ActivityRow';
-import { CustomButton } from '../components/CustomButton';
-import { CustomCard } from '../components/CustomCard';
-import { Icon } from '../components/Icon';
-import { ScreenHeader } from '../components/ScreenHeader';
-import { StatusBadge } from '../components/StatusBadge';
+import { ActivityRow } from '../components/activity-row';
+import { CustomButton } from '../components/custom-button';
+import { CustomCard } from '../components/custom-card';
+import { Icon } from '../components/icon';
+import { ScreenHeader } from '../components/screen-header';
+import { StatusBadge } from '../components/status-badge';
 import { APP_CONFIG, SAMPLE_EMPLOYEE_DIRECTORY } from '../constants/config';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
-import { useGateStore } from '../store/useGateStore';
+import { useGateStore } from '../store/use-gate-store';
 import { ScanFeedback } from '../types/gatepass';
-import { formatTime } from '../utils/dateFormatter';
-import { createQrPassPayload, validateQrCode } from '../utils/qrValidator';
+import { formatTime } from '../utils/date-formatter';
+import { createQrPassPayload, validateQrCode } from '../utils/qr-validator';
 
 interface GateScannerScreenProps {
   isActiveTab: boolean;
