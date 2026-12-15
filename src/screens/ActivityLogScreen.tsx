@@ -20,7 +20,7 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { useGateStore } from '../stores/useGateStore';
+import { useGateStore } from '../store/useGateStore';
 import { ActivityLogEntry } from '../types/gatepass';
 import { formatDate } from '../utils/dateFormatter';
 

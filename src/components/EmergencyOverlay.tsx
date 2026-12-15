@@ -11,9 +11,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
-import { publishMarkSafe } from '../services/mqttService';
-import { useAlarmStore } from '../stores/useAlarmStore';
-import { useGateStore } from '../stores/useGateStore';
+import { publishMarkSafe } from '../api/services/mqttService';
+import { useAlarmStore } from '../store/useAlarmStore';
+import { useGateStore } from '../store/useGateStore';
 import { formatDateTime, formatTime } from '../utils/dateFormatter';
 import { CustomButton } from './CustomButton';
 import { Icon } from './Icon';

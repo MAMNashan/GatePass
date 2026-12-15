@@ -22,8 +22,8 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { useAlarmStore } from '../stores/useAlarmStore';
-import { useGateStore } from '../stores/useGateStore';
+import { useAlarmStore } from '../store/useAlarmStore';
+import { useGateStore } from '../store/useGateStore';
 import { MqttConnectionStatus, QrPassPayload } from '../types/gatepass';
 import { formatTime, getRemainingSeconds } from '../utils/dateFormatter';
 import { createQrPassPayload } from '../utils/qrValidator';

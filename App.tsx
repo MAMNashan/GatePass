@@ -15,9 +15,9 @@ import {
   connectMQTT,
   disconnectMQTT,
   reconnectMQTT,
-} from './src/services/mqttService';
-import { useAlarmStore } from './src/stores/useAlarmStore';
-import { useGateStore } from './src/stores/useGateStore';
+} from './src/api/services/mqttService';
+import { useAlarmStore } from './src/store/useAlarmStore';
+import { useGateStore } from './src/store/useGateStore';
 import { RootTab } from './src/types/gatepass';
 
 export function App() {

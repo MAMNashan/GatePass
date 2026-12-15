@@ -13,8 +13,8 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { reconnectMQTT } from '../services/mqttService';
-import { useAlarmStore } from '../stores/useAlarmStore';
+import { reconnectMQTT } from '../api/services/mqttService';
+import { useAlarmStore } from '../store/useAlarmStore';
 import { MqttConnectionStatus } from '../types/gatepass';
 import { formatDateTime } from '../utils/dateFormatter';
 

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   MAX_ACTIVITY_LOG_ENTRIES,
   useGateStore,
-} from '../src/stores/useGateStore';
+} from '../src/store/useGateStore';
 import { createQrPassPayload, validateQrCode } from '../src/utils/qrValidator';
 
 jest.mock('@react-native-async-storage/async-storage', () => {

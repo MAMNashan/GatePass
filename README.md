@@ -95,9 +95,10 @@ GatePass/
     │   ├── EmergencyScreen.tsx         # Alarm connection status, counters, MQTTX test guide
     │   ├── GateScannerScreen.tsx       # VisionCamera QR scanner, validation banner, permission recovery
     │   └── WorkerPassScreen.tsx        # Sample worker card + 30s dynamic QR + countdown
-    ├── services/
-    │   └── mqttService.ts              # Singleton MQTT client, reconnect, QoS 1 Mark Safe publish
-    ├── stores/
+    ├── api/
+    │   └── services/
+    │       └── mqttService.ts          # Singleton MQTT client, reconnect, QoS 1 Mark Safe publish
+    ├── store/
     │   ├── useAlarmStore.ts            # Active alarm, FIFO queue, seenAlarmIds, Mark Safe & MQTT status
     │   └── useGateStore.ts             # Worker attendance state & persisted activityLog
     ├── types/

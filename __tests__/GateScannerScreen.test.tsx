@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import { GateScannerScreen } from '../src/screens/GateScannerScreen';
-import { useGateStore } from '../src/stores/useGateStore';
+import { useGateStore } from '../src/store/useGateStore';
 import { createQrPassPayload } from '../src/utils/qrValidator';
 
 const mockRequestPermission = jest.fn();

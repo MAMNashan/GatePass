@@ -22,7 +22,7 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import { APP_CONFIG, SAMPLE_EMPLOYEE_DIRECTORY } from '../constants/config';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
-import { useGateStore } from '../stores/useGateStore';
+import { useGateStore } from '../store/useGateStore';
 import { ScanFeedback } from '../types/gatepass';
 import { formatTime } from '../utils/dateFormatter';
 import { createQrPassPayload, validateQrCode } from '../utils/qrValidator';

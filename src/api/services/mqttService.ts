@@ -1,6 +1,6 @@
 import mqtt, { MqttClient } from 'mqtt';
-import { APP_CONFIG, MQTT_TOPICS } from '../constants/config';
-import { MarkSafePayload, MqttConnectionStatus } from '../types/gatepass';
+import { APP_CONFIG, MQTT_TOPICS } from '../../constants/config';
+import { MarkSafePayload, MqttConnectionStatus } from '../../types/gatepass';
 
 export interface MqttCallbacks {
   onStatusChange: (status: MqttConnectionStatus, error?: string | null) => void;
