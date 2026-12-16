@@ -1,11 +1,15 @@
-import NetInfo from '@react-native-community/netinfo';
-import type { NetInfoState } from '@react-native-community/netinfo';
+import NetInfo, {
+  NetInfoCellularGeneration,
+  NetInfoState,
+  NetInfoStateType,
+} from '@react-native-community/netinfo';
 import { useCallback, useEffect, useState } from 'react';
 
 interface NetworkDetails {
   isConnected: boolean;
   isInternetReachable: boolean | null;
   connectionType: string;
+  isSlowConnection: boolean;
 }
 
 export interface NetworkStatus extends NetworkDetails {
@@ -14,10 +18,16 @@ export interface NetworkStatus extends NetworkDetails {
 }
 
 function getNetworkDetails(state: NetInfoState): NetworkDetails {
+  const isSlowConnection =
+    state.type === NetInfoStateType.cellular &&
+    (state.details.cellularGeneration === NetInfoCellularGeneration['2g'] ||
+      state.details.cellularGeneration === NetInfoCellularGeneration['3g']);
+
   return {
     isConnected: state.isConnected ?? true,
     isInternetReachable: state.isInternetReachable,
     connectionType: state.type,
+    isSlowConnection,
   };
 }
 
@@ -26,6 +36,7 @@ export function useNetworkStatus(): NetworkStatus {
     isConnected: true,
     isInternetReachable: true,
     connectionType: 'unknown',
+    isSlowConnection: false,
   });
 
   useEffect(() => {

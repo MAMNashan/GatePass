@@ -1,4 +1,5 @@
 import NetInfo, {
+  NetInfoCellularGeneration,
   NetInfoChangeHandler,
   NetInfoState,
   NetInfoStateType,
@@ -15,6 +16,11 @@ jest.mock('@react-native-community/netinfo', () => ({
   NetInfoStateType: {
     none: 'none',
     bluetooth: 'bluetooth',
+    cellular: 'cellular',
+  },
+  NetInfoCellularGeneration: {
+    '2g': '2g',
+    '3g': '3g',
   },
   default: {
     fetch: jest.fn(),
@@ -35,6 +41,17 @@ const onlineState: NetInfoState = {
   isConnected: true,
   isInternetReachable: true,
   details: { isConnectionExpensive: false },
+};
+
+const slowState: NetInfoState = {
+  type: NetInfoStateType.cellular,
+  isConnected: true,
+  isInternetReachable: true,
+  details: {
+    isConnectionExpensive: true,
+    cellularGeneration: NetInfoCellularGeneration['3g'],
+    carrier: null,
+  },
 };
 
 const unsubscribe = jest.fn();
@@ -72,12 +89,19 @@ describe('useNetworkStatus', () => {
       networkListener?.(onlineState);
     });
     expect(currentStatus.isOnline).toBe(true);
+    expect(currentStatus.isSlowConnection).toBe(false);
+
+    await ReactTestRenderer.act(async () => {
+      networkListener?.(slowState);
+    });
+    expect(currentStatus.isSlowConnection).toBe(true);
 
     await ReactTestRenderer.act(async () => {
       await currentStatus.refreshNetworkStatus();
     });
     expect(NetInfo.refresh).toHaveBeenCalledTimes(1);
     expect(currentStatus.isOnline).toBe(true);
+    expect(currentStatus.isSlowConnection).toBe(false);
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();

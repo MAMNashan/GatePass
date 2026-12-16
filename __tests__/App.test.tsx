@@ -5,6 +5,7 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import NetInfo, {
+  NetInfoCellularGeneration,
   NetInfoState,
   NetInfoStateType,
 } from '@react-native-community/netinfo';
@@ -24,6 +25,11 @@ jest.mock('@react-native-community/netinfo', () => ({
   NetInfoStateType: {
     none: 'none',
     bluetooth: 'bluetooth',
+    cellular: 'cellular',
+  },
+  NetInfoCellularGeneration: {
+    '2g': '2g',
+    '3g': '3g',
   },
   default: {
     fetch: jest.fn(async () => ({
@@ -163,6 +169,32 @@ test('shows offline status and retries the network check', async () => {
   });
   expect(NetInfo.refresh).toHaveBeenCalledTimes(1);
   expect(getAllText(tree)).not.toContain('No internet connection.');
+
+  await ReactTestRenderer.act(async () => {
+    tree.unmount();
+  });
+});
+
+test('shows a slow-network banner on a 2G or 3G connection', async () => {
+  const slowState: NetInfoState = {
+    type: NetInfoStateType.cellular,
+    isConnected: true,
+    isInternetReachable: true,
+    details: {
+      isConnectionExpensive: true,
+      cellularGeneration: NetInfoCellularGeneration['3g'],
+      carrier: null,
+    },
+  };
+  jest.mocked(NetInfo.fetch).mockResolvedValueOnce(slowState);
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    tree = ReactTestRenderer.create(<App />);
+  });
+  expect(getAllText(tree)).toContain(
+    'Slow 2G/3G connection. Some requests may take longer.',
+  );
 
   await ReactTestRenderer.act(async () => {
     tree.unmount();

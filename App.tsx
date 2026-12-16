@@ -39,7 +39,8 @@ export function App() {
   const [authStep, setAuthStep] = useState<AuthStep>('onboarding');
   const [pendingEmail, setPendingEmail] = useState('');
 
-  const { isConnected, isOnline, refreshNetworkStatus } = useNetworkStatus();
+  const { isOnline, isSlowConnection, refreshNetworkStatus } =
+    useNetworkStatus();
   const hasHydrated = useGateStore(state => state.hasHydrated);
   const authUser = useAuthStore(state => state.user);
   const isRestoring = useAuthStore(state => state.isRestoring);
@@ -89,12 +90,12 @@ export function App() {
   useEffect(() => {
     if (
       isAuthenticated &&
-      isConnected &&
+      isOnline &&
       (mqttStatus === 'disconnected' || mqttStatus === 'error')
     ) {
       reconnectMQTT();
     }
-  }, [isAuthenticated, isConnected, mqttStatus]);
+  }, [isAuthenticated, isOnline, mqttStatus]);
 
   const hideSplash = useCallback(() => setShowSplash(false), []);
 
@@ -105,24 +106,29 @@ export function App() {
       <View style={styles.root}>
         <StatusBar barStyle={showSplash ? 'light-content' : 'dark-content'} />
         <SafeAreaView edges={['top']} style={styles.root}>
-          {!isOnline ? (
+          {!isOnline || isSlowConnection ? (
             <View style={styles.networkBanner}>
-              <StatusBanner
-                variant="offline"
-                message="No internet connection. Check your connection and retry."
-                onRetry={refreshNetworkStatus}
-              />
+              {!isOnline ? (
+                <StatusBanner
+                  variant="offline"
+                  message="No internet connection. Check your connection and retry."
+                  onRetry={refreshNetworkStatus}
+                />
+              ) : (
+                <StatusBanner
+                  variant="slow-network"
+                  message="Slow 2G/3G connection. Some requests may take longer."
+                />
+              )}
             </View>
           ) : null}
           {isAuthenticated ? (
             <>
-              {isOnline ? (
-                <OfflineBanner
-                  isNetworkConnected={isConnected}
-                  mqttStatus={mqttStatus}
-                  onRetry={reconnectMQTT}
-                />
-              ) : null}
+              <OfflineBanner
+                isNetworkConnected={isOnline}
+                mqttStatus={mqttStatus}
+                onRetry={reconnectMQTT}
+              />
               <View style={styles.screenContainer}>
                 {activeTab === 'WorkerPass' ? <WorkerPassScreen /> : null}
                 {activeTab === 'GateScanner' ? (
