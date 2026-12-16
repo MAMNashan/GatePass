@@ -12,6 +12,7 @@ import { CustomCard } from '../components/custom-card';
 import { Icon, IconName } from '../components/icon';
 import { LoadingIndicator } from '../components/loading-indicator';
 import { ScreenHeader } from '../components/screen-header';
+import { StatusBanner } from '../components/status-banner';
 import {
   CARD_SHADOW,
   COLORS,
@@ -116,10 +117,11 @@ export function ActivityLogScreen() {
           </View>
 
           {storageError ? (
-            <CustomCard style={styles.errorCard}>
-              <Text style={styles.errorTitle}>Storage Error</Text>
-              <Text style={styles.errorText}>{storageError}</Text>
-            </CustomCard>
+            <StatusBanner
+              variant="error"
+              message={`Storage Error: ${storageError}`}
+              onRetry={handleRefresh}
+            />
           ) : null}
         </View>
       }
@@ -225,18 +227,6 @@ const styles = StyleSheet.create({
   rowLast: {
     borderBottomLeftRadius: RADIUS.lg,
     borderBottomRightRadius: RADIUS.lg,
-  },
-  errorCard: {
-    backgroundColor: COLORS.dangerLight,
-    borderColor: COLORS.dangerBorder,
-  },
-  errorTitle: {
-    ...TYPOGRAPHY.subheading,
-    color: COLORS.dangerDark,
-  },
-  errorText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.dangerDark,
   },
   emptyCard: {
     alignItems: 'center',

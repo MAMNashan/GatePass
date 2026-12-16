@@ -13,7 +13,8 @@ import { OnboardingScreen } from './src/screens/onboarding-screen';
 import { EmergencyOverlay } from './src/components/emergency-overlay';
 import { OfflineBanner } from './src/components/offline-banner';
 import { AnimatedSplashScreen } from './src/components/splash-screen';
-import { COLORS } from './src/constants/theme';
+import { StatusBanner } from './src/components/status-banner';
+import { COLORS, SPACING } from './src/constants/theme';
 import { useNetworkStatus } from './src/hooks/use-network-status';
 import { BottomTabNavigator } from './src/navigation/bottom-tab-navigator';
 import { ActivityLogScreen } from './src/screens/activity-log-screen';
@@ -38,7 +39,7 @@ export function App() {
   const [authStep, setAuthStep] = useState<AuthStep>('onboarding');
   const [pendingEmail, setPendingEmail] = useState('');
 
-  const { isConnected } = useNetworkStatus();
+  const { isConnected, isOnline, refreshNetworkStatus } = useNetworkStatus();
   const hasHydrated = useGateStore(state => state.hasHydrated);
   const authUser = useAuthStore(state => state.user);
   const isRestoring = useAuthStore(state => state.isRestoring);
@@ -104,13 +105,24 @@ export function App() {
       <View style={styles.root}>
         <StatusBar barStyle={showSplash ? 'light-content' : 'dark-content'} />
         <SafeAreaView edges={['top']} style={styles.root}>
+          {!isOnline ? (
+            <View style={styles.networkBanner}>
+              <StatusBanner
+                variant="offline"
+                message="No internet connection. Check your connection and retry."
+                onRetry={refreshNetworkStatus}
+              />
+            </View>
+          ) : null}
           {isAuthenticated ? (
             <>
-              <OfflineBanner
-                isNetworkConnected={isConnected}
-                mqttStatus={mqttStatus}
-                onRetry={reconnectMQTT}
-              />
+              {isOnline ? (
+                <OfflineBanner
+                  isNetworkConnected={isConnected}
+                  mqttStatus={mqttStatus}
+                  onRetry={reconnectMQTT}
+                />
+              ) : null}
               <View style={styles.screenContainer}>
                 {activeTab === 'WorkerPass' ? <WorkerPassScreen /> : null}
                 {activeTab === 'GateScanner' ? (
@@ -179,6 +191,10 @@ const styles = StyleSheet.create({
   },
   screenContainer: {
     flex: 1,
+  },
+  networkBanner: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.sm,
   },
 });
 

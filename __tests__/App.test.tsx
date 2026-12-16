@@ -4,6 +4,10 @@
 
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
+import NetInfo, {
+  NetInfoState,
+  NetInfoStateType,
+} from '@react-native-community/netinfo';
 import App from '../App';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -17,8 +21,17 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 
 jest.mock('@react-native-community/netinfo', () => ({
   __esModule: true,
+  NetInfoStateType: {
+    none: 'none',
+    bluetooth: 'bluetooth',
+  },
   default: {
     fetch: jest.fn(async () => ({
+      isConnected: true,
+      isInternetReachable: true,
+      type: 'wifi',
+    })),
+    refresh: jest.fn(async () => ({
       isConnected: true,
       isInternetReachable: true,
       type: 'wifi',
@@ -120,6 +133,40 @@ test('shows the splash first, then onboarding for a signed-out user', async () =
     tree.unmount();
   });
   jest.useRealTimers();
+});
+
+test('shows offline status and retries the network check', async () => {
+  const offlineState: NetInfoState = {
+    type: NetInfoStateType.none,
+    isConnected: false,
+    isInternetReachable: false,
+    details: null,
+  };
+  const onlineState: NetInfoState = {
+    type: NetInfoStateType.bluetooth,
+    isConnected: true,
+    isInternetReachable: true,
+    details: { isConnectionExpensive: false },
+  };
+  jest.mocked(NetInfo.fetch).mockResolvedValueOnce(offlineState);
+  jest.mocked(NetInfo.refresh).mockResolvedValueOnce(onlineState);
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    tree = ReactTestRenderer.create(<App />);
+  });
+  expect(getAllText(tree)).toContain('No internet connection.');
+
+  const retryButton = tree.root.findByProps({ accessibilityLabel: 'Retry' });
+  await ReactTestRenderer.act(async () => {
+    await retryButton.props.onPress();
+  });
+  expect(NetInfo.refresh).toHaveBeenCalledTimes(1);
+  expect(getAllText(tree)).not.toContain('No internet connection.');
+
+  await ReactTestRenderer.act(async () => {
+    tree.unmount();
+  });
 });
 
 test('completes onboarding, email OTP login, and logout navigation', async () => {

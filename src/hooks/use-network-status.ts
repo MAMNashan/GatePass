@@ -1,14 +1,28 @@
 import NetInfo from '@react-native-community/netinfo';
-import { useEffect, useState } from 'react';
+import type { NetInfoState } from '@react-native-community/netinfo';
+import { useCallback, useEffect, useState } from 'react';
 
-export interface NetworkStatus {
+interface NetworkDetails {
   isConnected: boolean;
   isInternetReachable: boolean | null;
   connectionType: string;
 }
 
+export interface NetworkStatus extends NetworkDetails {
+  isOnline: boolean;
+  refreshNetworkStatus: () => Promise<void>;
+}
+
+function getNetworkDetails(state: NetInfoState): NetworkDetails {
+  return {
+    isConnected: state.isConnected ?? true,
+    isInternetReachable: state.isInternetReachable,
+    connectionType: state.type,
+  };
+}
+
 export function useNetworkStatus(): NetworkStatus {
-  const [status, setStatus] = useState<NetworkStatus>({
+  const [details, setDetails] = useState<NetworkDetails>({
     isConnected: true,
     isInternetReachable: true,
     connectionType: 'unknown',
@@ -16,25 +30,21 @@ export function useNetworkStatus(): NetworkStatus {
 
   useEffect(() => {
     let isMounted = true;
-
-    NetInfo.fetch().then(state => {
-      if (!isMounted) {
-        return;
+    const updateStatus = (state: NetInfoState) => {
+      if (isMounted) {
+        setDetails(getNetworkDetails(state));
       }
-      setStatus({
-        isConnected: state.isConnected ?? true,
-        isInternetReachable: state.isInternetReachable ?? null,
-        connectionType: state.type,
-      });
-    });
+    };
 
-    const unsubscribe = NetInfo.addEventListener(state => {
-      setStatus({
-        isConnected: state.isConnected ?? false,
-        isInternetReachable: state.isInternetReachable ?? null,
-        connectionType: state.type,
+    NetInfo.fetch()
+      .then(updateStatus)
+      .catch(error => {
+        if (isMounted) {
+          console.error('Unable to read network status.', error);
+        }
       });
-    });
+
+    const unsubscribe = NetInfo.addEventListener(updateStatus);
 
     return () => {
       isMounted = false;
@@ -42,5 +52,18 @@ export function useNetworkStatus(): NetworkStatus {
     };
   }, []);
 
-  return status;
+  const refreshNetworkStatus = useCallback(async () => {
+    try {
+      const state = await NetInfo.refresh();
+      setDetails(getNetworkDetails(state));
+    } catch (error) {
+      console.error('Unable to refresh network status.', error);
+    }
+  }, []);
+
+  return {
+    ...details,
+    isOnline: details.isConnected && details.isInternetReachable !== false,
+    refreshNetworkStatus,
+  };
 }
