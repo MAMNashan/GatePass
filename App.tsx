@@ -1,6 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { StatusBar, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  StatusBar,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { EmailLoginScreen } from './src/screens/email-login-screen';
+import { EmailOtpScreen } from './src/screens/email-otp-screen';
+import { OnboardingScreen } from './src/screens/onboarding-screen';
 import { EmergencyOverlay } from './src/components/emergency-overlay';
 import { OfflineBanner } from './src/components/offline-banner';
 import { AnimatedSplashScreen } from './src/components/splash-screen';
@@ -17,23 +26,50 @@ import {
   reconnectMQTT,
 } from './src/api/services/mqtt-service';
 import { useAlarmStore } from './src/store/use-alarm-store';
+import { useAuthStore } from './src/store/use-auth-store';
 import { useGateStore } from './src/store/use-gate-store';
 import { RootTab } from './src/types/gatepass';
+
+type AuthStep = 'onboarding' | 'email-login' | 'email-otp';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<RootTab>('WorkerPass');
   const [showSplash, setShowSplash] = useState(true);
+  const [authStep, setAuthStep] = useState<AuthStep>('onboarding');
+  const [pendingEmail, setPendingEmail] = useState('');
 
   const { isConnected } = useNetworkStatus();
   const hasHydrated = useGateStore(state => state.hasHydrated);
+  const authUser = useAuthStore(state => state.user);
+  const isRestoring = useAuthStore(state => state.isRestoring);
+  const restoreSession = useAuthStore(state => state.restoreSession);
+  const isAuthenticated = authUser !== null;
+  const wasAuthenticated = useRef(isAuthenticated);
   const mqttStatus = useAlarmStore(state => state.mqttStatus);
   const activeAlarm = useAlarmStore(state => state.activeAlarm);
   const alarmQueue = useAlarmStore(state => state.alarmQueue);
   const setMqttStatus = useAlarmStore(state => state.setMqttStatus);
   const receiveAlarm = useAlarmStore(state => state.receiveAlarm);
 
-  // Connect to the alarm broker straight away, even while the splash shows.
   useEffect(() => {
+    restoreSession().catch(error => {
+      console.error('Unable to restore the saved GatePass session.', error);
+    });
+  }, [restoreSession]);
+
+  useEffect(() => {
+    if (wasAuthenticated.current && !isAuthenticated) {
+      setAuthStep('onboarding');
+    }
+    wasAuthenticated.current = isAuthenticated;
+  }, [isAuthenticated]);
+
+  // Connect to the alarm broker while the authenticated app is active.
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+
     connectMQTT({
       onStatusChange: (status, error) => {
         setMqttStatus(status, error ?? null);
@@ -46,17 +82,18 @@ export function App() {
     return () => {
       disconnectMQTT();
     };
-  }, [receiveAlarm, setMqttStatus]);
+  }, [isAuthenticated, receiveAlarm, setMqttStatus]);
 
   // When the phone comes back online, reconnect immediately.
   useEffect(() => {
     if (
+      isAuthenticated &&
       isConnected &&
       (mqttStatus === 'disconnected' || mqttStatus === 'error')
     ) {
       reconnectMQTT();
     }
-  }, [isConnected, mqttStatus]);
+  }, [isAuthenticated, isConnected, mqttStatus]);
 
   const hideSplash = useCallback(() => setShowSplash(false), []);
 
@@ -67,40 +104,69 @@ export function App() {
       <View style={styles.root}>
         <StatusBar barStyle={showSplash ? 'light-content' : 'dark-content'} />
         <SafeAreaView edges={['top']} style={styles.root}>
-          <OfflineBanner
-            isNetworkConnected={isConnected}
-            mqttStatus={mqttStatus}
-            onRetry={reconnectMQTT}
-          />
-
-          <View style={styles.screenContainer}>
-            {activeTab === 'WorkerPass' ? <WorkerPassScreen /> : null}
-            {activeTab === 'GateScanner' ? (
-              <GateScannerScreen
-                isActiveTab
-                onOpenActivityLog={() => setActiveTab('Activity')}
+          {isAuthenticated ? (
+            <>
+              <OfflineBanner
+                isNetworkConnected={isConnected}
+                mqttStatus={mqttStatus}
+                onRetry={reconnectMQTT}
               />
-            ) : null}
-            {activeTab === 'Activity' ? <ActivityLogScreen /> : null}
-            {activeTab === 'Emergency' ? <EmergencyScreen /> : null}
-          </View>
+              <View style={styles.screenContainer}>
+                {activeTab === 'WorkerPass' ? <WorkerPassScreen /> : null}
+                {activeTab === 'GateScanner' ? (
+                  <GateScannerScreen
+                    isActiveTab
+                    onOpenActivityLog={() => setActiveTab('Activity')}
+                  />
+                ) : null}
+                {activeTab === 'Activity' ? <ActivityLogScreen /> : null}
+                {activeTab === 'Emergency' ? <EmergencyScreen /> : null}
+              </View>
 
-          <BottomTabNavigator
-            activeTab={activeTab}
-            onSelectTab={setActiveTab}
-            emergencyBadgeCount={emergencyBadgeCount}
-          />
+              <BottomTabNavigator
+                activeTab={activeTab}
+                onSelectTab={setActiveTab}
+                emergencyBadgeCount={emergencyBadgeCount}
+              />
+            </>
+          ) : (
+            <KeyboardAvoidingView
+              style={styles.screenContainer}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
+              {authStep === 'onboarding' ? (
+                <OnboardingScreen
+                  onContinue={() => setAuthStep('email-login')}
+                />
+              ) : null}
+              {authStep === 'email-login' ? (
+                <EmailLoginScreen
+                  initialEmail={pendingEmail}
+                  onOtpRequested={email => {
+                    setPendingEmail(email);
+                    setAuthStep('email-otp');
+                  }}
+                />
+              ) : null}
+              {authStep === 'email-otp' ? (
+                <EmailOtpScreen
+                  email={pendingEmail}
+                  onChangeEmail={() => setAuthStep('email-login')}
+                />
+              ) : null}
+            </KeyboardAvoidingView>
+          )}
         </SafeAreaView>
 
         {showSplash ? (
           <AnimatedSplashScreen
-            isReady={hasHydrated}
+            isReady={hasHydrated && !isRestoring}
             onAnimationComplete={hideSplash}
           />
         ) : null}
 
         {/* Alarms always win, even over the splash screen. */}
-        <EmergencyOverlay />
+        {isAuthenticated ? <EmergencyOverlay /> : null}
       </View>
     </SafeAreaProvider>
   );

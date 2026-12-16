@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import Svg, { Circle } from 'react-native-svg';
+import { AppButton } from '../components/app-button';
 import { CustomButton } from '../components/custom-button';
 import { CustomCard } from '../components/custom-card';
 import { GatePassWordmark } from '../components/gate-pass-logo';
@@ -43,6 +44,7 @@ export function WorkerPassScreen() {
     isCheckedIn,
     safety,
     regeneratePass,
+    logout,
   } = useWorkerPass();
   const qrSize = Math.min(Math.max(width - 140, 180), 250);
 
@@ -55,7 +57,17 @@ export function WorkerPassScreen() {
       <ScreenHeader
         title="My Pass"
         subtitle="Show this at the site gate"
-        right={<StatusBadge label={safety.label} tone={safety.tone} />}
+        right={
+          <View style={styles.headerActions}>
+            <StatusBadge label={safety.label} tone={safety.tone} />
+            <AppButton
+              label="Log out"
+              onPress={logout}
+              variant="ghost"
+              size="sm"
+            />
+          </View>
+        }
       />
 
       <View style={styles.passCard}>
@@ -207,6 +219,10 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
+  },
+  headerActions: {
+    alignItems: 'flex-end',
+    gap: SPACING.xs,
   },
   content: {
     padding: SPACING.lg,

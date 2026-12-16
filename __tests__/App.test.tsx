@@ -93,7 +93,7 @@ function getAllText(tree: ReactTestRenderer.ReactTestRenderer): string {
     .join(' ');
 }
 
-test('shows the splash first, then hides it and shows the 4 tabs', async () => {
+test('shows the splash first, then onboarding for a signed-out user', async () => {
   jest.useFakeTimers();
   let tree!: ReactTestRenderer.ReactTestRenderer;
 
@@ -112,12 +112,66 @@ test('shows the splash first, then hides it and shows the 4 tabs', async () => {
 
   const text = getAllText(tree);
   expect(text).not.toContain('SMART SITE ACCESS');
-  for (const label of ['My Pass', 'Scanner', 'Activity', 'Alerts']) {
-    expect(text).toContain(label);
-  }
+  expect(text).toContain('Your worksite access, made simple.');
+  expect(text).toContain('Continue with email');
+  expect(text).not.toContain('My Pass');
 
   await ReactTestRenderer.act(async () => {
     tree.unmount();
   });
   jest.useRealTimers();
+});
+
+test('completes onboarding, email OTP login, and logout navigation', async () => {
+  jest.useFakeTimers();
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+
+  await ReactTestRenderer.act(async () => {
+    tree = ReactTestRenderer.create(<App />);
+  });
+  await ReactTestRenderer.act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+  await ReactTestRenderer.act(async () => {
+    jest.advanceTimersByTime(1_000);
+  });
+  jest.useRealTimers();
+
+  const pressButton = async (label: string) => {
+    const button = tree.root.findByProps({ accessibilityLabel: label });
+    await ReactTestRenderer.act(async () => {
+      const result: unknown = button.props.onPress();
+      if (result instanceof Promise) {
+        await result;
+      }
+    });
+  };
+
+  await pressButton('Continue with email');
+  const emailInput = tree.root.findByProps({
+    accessibilityLabel: 'Work email',
+  });
+  await ReactTestRenderer.act(async () => {
+    emailInput.props.onChangeText('alex@example.com');
+  });
+  await pressButton('Send verification code');
+  expect(getAllText(tree)).toContain('Check your inbox');
+  expect(getAllText(tree)).toContain('al•••@example.com');
+
+  const otpInput = tree.root.findByProps({
+    accessibilityLabel: '6-digit email verification code',
+  });
+  await ReactTestRenderer.act(async () => {
+    otpInput.props.onChangeText('123456');
+  });
+  await pressButton('Verify and continue');
+  expect(getAllText(tree)).toContain('My Pass');
+  expect(getAllText(tree)).toContain('Alerts');
+
+  await pressButton('Log out');
+  expect(getAllText(tree)).toContain('Continue with email');
+
+  await ReactTestRenderer.act(async () => {
+    tree.unmount();
+  });
 });

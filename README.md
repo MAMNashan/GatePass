@@ -14,7 +14,7 @@ GatePass is a React Native CLI + TypeScript mobile application for site access c
    - Uses `react-native-vision-camera` (`useCodeScanner`) on a physical iPhone camera.
    - Validates QR JSON format, required fields, timestamp integrity, `siteId`, and 30-second expiration via pure validation logic (`src/utils/qr-validator.ts`).
    - Shows **ALLOWED** (green) or **DENIED** (red with exact reason).
-   - Each pass is **single-use**: scanning an already-accepted pass again (e.g. a screenshot) is DENIED with *"Pass already used"*.
+   - Each pass is **single-use**: scanning an already-accepted pass again (e.g. a screenshot) is DENIED with _"Pass already used"_.
    - The camera stays on and the scanner **resumes automatically** after 2.5 s. A phone that is still held in front of the camera is ignored instead of being re-scanned; **Scan next pass** resets this manually.
    - Handles camera permission denial: if iOS permission was already denied, **Open iPhone Settings** is shown straight away (iOS does not show the prompt twice).
 3. **Check-In / Check-Out & Activity Log (`useGateStore` + `ActivityLogScreen`)**
@@ -72,6 +72,8 @@ GatePass/
 ├── scripts/generate-icons.swift        # Draws app icons + launch logo
 └── src/
     ├── components/
+    │   ├── app-button.tsx              # Reusable loading-aware auth action button
+    │   ├── app-text-input.tsx          # Labelled input with validation feedback
     │   ├── activity-row.tsx            # Shared check-in/out row
     │   ├── custom-button.tsx
     │   ├── custom-card.tsx
@@ -80,6 +82,7 @@ GatePass/
     │   ├── icon.tsx                    # SVG line icons
     │   ├── loading-indicator.tsx
     │   ├── offline-banner.tsx
+    │   ├── otp-code-input.tsx          # Six-digit email code entry
     │   ├── screen-header.tsx           # Shared logo + title header
     │   ├── splash-screen.tsx           # Animated splash after native launch screen
     │   └── status-badge.tsx
@@ -87,13 +90,18 @@ GatePass/
     │   ├── config.ts                   # Site ID, MQTT broker/topics, sample worker data
     │   └── theme.ts                    # Corporate colors, typography, spacing, shadows
     ├── hooks/
+    │   ├── use-login.ts                # Email validation and OTP request state
+    │   ├── use-otp-verify.ts           # OTP verification and resend countdown
     │   └── use-network-status.ts       # NetInfo subscription hook
     ├── navigation/
     │   └── bottom-tab-navigator.tsx    # Safe-area custom 4-tab bottom bar with icons
     ├── screens/
+    │   ├── email-login-screen.tsx      # Email sign-in
+    │   ├── email-otp-screen.tsx        # Email OTP verification
     │   ├── activity-log-screen.tsx     # Persisted attendance history grouped by day
     │   ├── emergency-screen.tsx        # Alarm connection status, counters, MQTTX test guide
     │   ├── gate-scanner-screen.tsx     # VisionCamera QR scanner, validation banner, permission recovery
+    │   ├── onboarding-screen.tsx       # Signed-out welcome and entry point
     │   └── worker-pass-screen.tsx      # Sample worker card + 30s dynamic QR + countdown
     ├── api/
     │   ├── api-error.ts                # Normalized API/network/HTTP error mapping
@@ -103,7 +111,7 @@ GatePass/
     │       ├── auth-service.ts         # Typed email OTP and current-worker requests
     │       └── mqtt-service.ts         # Singleton MQTT client, reconnect, QoS 1 Mark Safe publish
     ├── store/
-    │   ├── use-auth-store.ts           # In-memory authenticated user and tokens
+    │   ├── use-auth-store.ts           # Persisted user/token session and restoration
     │   ├── use-alarm-store.ts          # Active alarm, FIFO queue, seenAlarmIds, Mark Safe & MQTT status
     │   └── use-gate-store.ts           # Worker attendance state & persisted activityLog
     ├── types/
@@ -119,11 +127,13 @@ GatePass/
 ## Installation & Setup
 
 ### 1. Install JavaScript Dependencies
+
 ```bash
 npm install
 ```
 
 ### 2. iOS Setup (Physical iPhone Priority)
+
 1. Install macOS prerequisites if not present:
    ```bash
    brew install watchman cocoapods
@@ -140,6 +150,7 @@ npm install
 6. Connect your physical iPhone via USB, enable **Settings → Privacy & Security → Developer Mode**, and trust your developer certificate under **Settings → General → VPN & Device Management**.
 
 ### 3. Android Setup Notes
+
 - `android/app/src/main/AndroidManifest.xml` includes `INTERNET`, `ACCESS_NETWORK_STATE`, and `CAMERA` permissions.
 - With Android Studio SDK + JDK 17 configured (`ANDROID_HOME`), run `npm run android`.
 
@@ -148,6 +159,7 @@ npm install
 ## Configuration & MQTT Testing
 
 Configuration lives in `src/constants/config.ts`:
+
 - `CURRENT_SITE_ID`: `'SITE-1'`
 - `QR_VALIDITY_MS`: `30_000` (30 seconds)
 - `MQTT_PROJECT_ID`: `'nashan'` (change this if your team assigns another identifier)
@@ -156,14 +168,18 @@ Configuration lives in `src/constants/config.ts`:
 - **Publish Safe Topic:** `gatepass-nashan/site-1/safe`
 
 ### Testing Emergency Alerts with MQTTX or HiveMQ Web Client
+
 Publish to `gatepass-nashan/site-1/evacuation`:
+
 ```json
 {
   "alarmId": "ALARM001",
   "message": "Emergency evacuation"
 }
 ```
+
 Tapping **MARK SAFE** publishes to `gatepass-nashan/site-1/safe`:
+
 ```json
 {
   "workerId": "W001",
@@ -184,10 +200,14 @@ response delay. Its routes are described by `src/types/auth.ts`:
 Use `validation-error@example.com` and `rate-limit@example.com` to exercise the
 request-OTP `400` and `429` responses. The client attaches stored access tokens,
 shares one refresh request for concurrent `401` responses, retries failed
-requests once, and clears the in-memory session if refresh fails. Axios errors
+requests once, and clears the persisted session if refresh fails. Axios errors
 are normalized as `AppApiError` values. This mock API is for development only.
+The app flow is splash → onboarding → email → one-time code → GatePass tabs.
+For local login, enter any valid email and use OTP `123456`; the session is
+restored from AsyncStorage on later launches.
 
 ### QR Payload Format
+
 ```json
 {
   "workerId": "W001",
@@ -234,4 +254,4 @@ npm test -- --watchAll=false
   - Bug fixes: single-use passes, automatic scanner resume, up-front camera-permission detection, numeric `alarmId` / missing `message` handling, persistent MQTT session, storage-hydration fix and log cap (with new Jest tests).
   - UI redesign of all screens, new 4-tab navigation, SVG icon set, logo, app icon generator script, native launch screen and animated splash.
 - **Reviewed & adjusted by developer:**
-  - Verified Xcode signing, bundle identifier (`com.nashan.gatepass`), `ENABLE_USER_SCRIPT_SANDBOXING = NO` for physical iPhone builds, and local testing on iPhone 13 Pro Max. *(Update this section with further manual tweaks you make before submitting!)*
+  - Verified Xcode signing, bundle identifier (`com.nashan.gatepass`), `ENABLE_USER_SCRIPT_SANDBOXING = NO` for physical iPhone builds, and local testing on iPhone 13 Pro Max. _(Update this section with further manual tweaks you make before submitting!)_

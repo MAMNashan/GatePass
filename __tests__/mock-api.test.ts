@@ -1,7 +1,4 @@
-import {
-  apiClient,
-  MOCK_ERROR_EMAILS,
-} from '../src/api/mocks/mock-api';
+import { apiClient, MOCK_ERROR_EMAILS } from '../src/api/mocks/mock-api';
 import {
   AuthTokens,
   RefreshTokenResponse,
@@ -9,6 +6,15 @@ import {
   VerifyOtpResponse,
   WorkerResponse,
 } from '../src/types/auth';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async () => null),
+    setItem: jest.fn(async () => undefined),
+    removeItem: jest.fn(async () => undefined),
+  },
+}));
 
 describe('mock API', () => {
   test('requests an OTP and simulates validation and rate-limit errors', async () => {

@@ -8,6 +8,15 @@ import {
 import { getCurrentWorker, verifyOtp } from '../src/api/services/auth-service';
 import { useAuthStore } from '../src/store/use-auth-store';
 
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async () => null),
+    setItem: jest.fn(async () => undefined),
+    removeItem: jest.fn(async () => undefined),
+  },
+}));
+
 const user = {
   id: 'user-alex',
   email: 'alex@example.com',

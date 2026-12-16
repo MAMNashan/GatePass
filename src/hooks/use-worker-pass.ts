@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { COLORS } from '../constants/theme';
 import { APP_CONFIG } from '../constants/config';
 import { useAlarmStore } from '../store/use-alarm-store';
+import { useAuthStore } from '../store/use-auth-store';
 import { useGateStore } from '../store/use-gate-store';
 import { MqttConnectionStatus, QrPassPayload } from '../types/gatepass';
 import { getRemainingSeconds } from '../utils/date-formatter';
@@ -26,6 +27,7 @@ export function useWorkerPass() {
       state.attendanceByWorker[state.currentWorker.workerId] ?? 'CHECKED_OUT',
   );
   const mqttStatus = useAlarmStore(state => state.mqttStatus);
+  const logout = useAuthStore(state => state.clearSession);
   const [payload, setPayload] = useState<QrPassPayload>(() =>
     createQrPassPayload(currentWorker.workerId, currentWorker.siteId),
   );
@@ -86,5 +88,6 @@ export function useWorkerPass() {
     isCheckedIn,
     safety,
     regeneratePass,
+    logout,
   };
 }
