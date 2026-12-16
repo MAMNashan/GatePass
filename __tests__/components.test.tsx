@@ -1,0 +1,149 @@
+import React from 'react';
+import { ActivityIndicator, Text } from 'react-native';
+import ReactTestRenderer from 'react-test-renderer';
+import { AppButton } from '../src/components/app-button';
+import { ListRow } from '../src/components/list-row';
+import {
+  StatusBanner,
+  StatusBannerVariant,
+} from '../src/components/status-banner';
+
+async function render(element: React.ReactElement) {
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    tree = ReactTestRenderer.create(element);
+  });
+  return tree;
+}
+
+async function unmount(tree: ReactTestRenderer.ReactTestRenderer) {
+  await ReactTestRenderer.act(async () => {
+    tree.unmount();
+  });
+}
+
+function getText(tree: ReactTestRenderer.ReactTestRenderer): string {
+  return tree.root
+    .findAllByType(Text)
+    .map(node => node.props.children)
+    .flat(Infinity)
+    .join(' ');
+}
+
+describe('AppButton', () => {
+  test.each(['primary', 'secondary', 'outline'] as const)(
+    'supports the %s variant and press action',
+    async variant => {
+      const onPress = jest.fn();
+      const tree = await render(
+        <AppButton label="Continue" onPress={onPress} variant={variant} />,
+      );
+      const button = tree.root.findByProps({ accessibilityLabel: 'Continue' });
+
+      expect(button.props.accessibilityState).toEqual({
+        disabled: false,
+        busy: false,
+      });
+      await ReactTestRenderer.act(async () => button.props.onPress());
+      expect(onPress).toHaveBeenCalledTimes(1);
+      await unmount(tree);
+    },
+  );
+
+  test('shows a spinner and disables press while loading', async () => {
+    const tree = await render(
+      <AppButton label="Continue" onPress={jest.fn()} loading />,
+    );
+    const button = tree.root.findByProps({ accessibilityLabel: 'Continue' });
+
+    expect(button.props.accessibilityState).toEqual({
+      disabled: true,
+      busy: true,
+    });
+    expect(tree.root.findByType(ActivityIndicator)).toBeTruthy();
+    await unmount(tree);
+  });
+
+  test('disables press when disabled is set', async () => {
+    const tree = await render(
+      <AppButton label="Continue" onPress={jest.fn()} disabled />,
+    );
+    const button = tree.root.findByProps({ accessibilityLabel: 'Continue' });
+
+    expect(button.props.accessibilityState).toEqual({
+      disabled: true,
+      busy: false,
+    });
+    await unmount(tree);
+  });
+});
+
+describe('StatusBanner', () => {
+  test.each<StatusBannerVariant>(['offline', 'slow-network', 'error', 'info'])(
+    'shows the message and retry action for %s',
+    async variant => {
+      const onRetry = jest.fn();
+      const tree = await render(
+        <StatusBanner
+          variant={variant}
+          message="Connection needs attention."
+          onRetry={onRetry}
+        />,
+      );
+
+      expect(getText(tree)).toContain('Connection needs attention.');
+      const retryButton = tree.root.findByProps({
+        accessibilityLabel: 'Retry',
+      });
+      await ReactTestRenderer.act(async () => retryButton.props.onPress());
+      expect(onRetry).toHaveBeenCalledTimes(1);
+      await unmount(tree);
+    },
+  );
+
+  test('omits retry action when no handler is provided', async () => {
+    const tree = await render(
+      <StatusBanner variant="info" message="All systems ready." />,
+    );
+
+    expect(getText(tree)).toContain('All systems ready.');
+    expect(() =>
+      tree.root.findByProps({ accessibilityLabel: 'Retry' }),
+    ).toThrow();
+    await unmount(tree);
+  });
+});
+
+describe('ListRow', () => {
+  test('renders row content and invokes its optional press handler', async () => {
+    const onPress = jest.fn();
+    const tree = await render(
+      <ListRow
+        title="Site entry"
+        subtitle="Main gate"
+        rightText="10:30 AM"
+        badge="Checked in"
+        badgeTone="success"
+        onPress={onPress}
+      />,
+    );
+    const row = tree.root.findByProps({ accessibilityRole: 'button' });
+
+    expect(getText(tree)).toContain('Site entry Main gate 10:30 AM Checked in');
+    await ReactTestRenderer.act(async () => row.props.onPress());
+    expect(onPress).toHaveBeenCalledTimes(1);
+    await unmount(tree);
+  });
+
+  test('renders as a non-pressable row when onPress is omitted', async () => {
+    const tree = await render(
+      <ListRow title="Site entry" subtitle="Main gate" />,
+    );
+
+    expect(getText(tree)).toContain('Site entry Main gate');
+    expect(() =>
+      tree.root.findByProps({ accessibilityRole: 'button' }),
+    ).toThrow();
+    await unmount(tree);
+  });
+});
