@@ -1,17 +1,23 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
+import { RADIUS } from '../src/constants/theme';
 import { BottomTabNavigator } from '../src/navigation/bottom-tab-navigator';
+import type { RootTab } from '../src/types/gatepass';
 
 jest.mock(
   'react-native-safe-area-context',
   () => require('react-native-safe-area-context/jest/mock').default,
 );
 
-async function renderNavigator(onSelectTab = jest.fn()) {
+async function renderNavigator(
+  onSelectTab = jest.fn(),
+  activeTab: RootTab = 'WorkerPass',
+) {
   let tree!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(async () => {
     tree = ReactTestRenderer.create(
-      <BottomTabNavigator activeTab="WorkerPass" onSelectTab={onSelectTab} />,
+      <BottomTabNavigator activeTab={activeTab} onSelectTab={onSelectTab} />,
     );
   });
   return tree;
@@ -53,6 +59,31 @@ describe('BottomTabNavigator', () => {
       profileTab.props.onPress();
     });
     expect(onSelectTab).toHaveBeenCalledWith('Profile');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('shows the active route with selected semantics and a pill indicator', async () => {
+    const tree = await renderNavigator(jest.fn(), 'Activity');
+    const [activityTab] = tree.root.findAllByProps({
+      accessibilityRole: 'tab',
+      accessibilityLabel: 'Activity',
+    });
+    const [passTab] = tree.root.findAllByProps({
+      accessibilityRole: 'tab',
+      accessibilityLabel: 'My Pass',
+    });
+    const activeStyle = StyleSheet.flatten(activityTab.props.style);
+
+    expect(activityTab.props.accessibilityState).toEqual({ selected: true });
+    expect(activeStyle).toMatchObject({
+      backgroundColor: 'rgba(29, 78, 216, 0.1)',
+      borderRadius: RADIUS.full,
+      borderWidth: 1,
+    });
+    expect(passTab.props.accessibilityState).toEqual({ selected: false });
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();
