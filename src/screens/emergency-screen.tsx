@@ -299,7 +299,7 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.mono,
     fontSize: 12,
     lineHeight: 18,
-    color: COLORS.brandCyan,
+    color: COLORS.brandAccent,
   },
   devButtons: {
     gap: SPACING.sm,

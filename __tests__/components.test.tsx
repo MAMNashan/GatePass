@@ -37,7 +37,7 @@ function getText(tree: ReactTestRenderer.ReactTestRenderer): string {
 }
 
 describe('AppButton', () => {
-  test.each(['primary', 'secondary', 'outline'] as const)(
+  test.each(['glass', 'primary', 'secondary', 'outline'] as const)(
     'supports the %s variant and press action',
     async variant => {
       const onPress = jest.fn();
@@ -167,6 +167,20 @@ describe('BottomSheet', () => {
     expect(getText(tree)).toContain('Sheet body');
     const scrim = tree.root.findByProps({ accessibilityLabel: 'Close sheet' });
     await ReactTestRenderer.act(async () => scrim.props.onPress());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await unmount(tree);
+  });
+
+  test('closes from the close (X) button', async () => {
+    const onClose = jest.fn();
+    const tree = await render(
+      <BottomSheet visible title="Entry details" onClose={onClose}>
+        <Text>Sheet body</Text>
+      </BottomSheet>,
+    );
+
+    const closeButton = tree.root.findByProps({ accessibilityLabel: 'Close' });
+    await ReactTestRenderer.act(async () => closeButton.props.onPress());
     expect(onClose).toHaveBeenCalledTimes(1);
     await unmount(tree);
   });

@@ -309,6 +309,7 @@ const styles = StyleSheet.create({
   headline: {
     ...TYPOGRAPHY.display,
     fontSize: 34,
+    lineHeight: 40,
     color: COLORS.white,
     textAlign: 'center',
     textTransform: 'uppercase',

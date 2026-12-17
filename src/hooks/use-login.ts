@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { mapApiError, AppApiError } from '../api/api-error';
 import { requestOtp as requestEmailOtp } from '../api/services/auth-service';
+import { useErrorSheet } from './use-error-sheet';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
@@ -13,36 +14,57 @@ function createValidationError(): AppApiError {
   };
 }
 
+const ERROR_SHEET_TITLES: Record<string, string> = {
+  validation_error: 'Check your email address',
+  rate_limit_exceeded: 'Too many attempts',
+  network_error: 'No connection',
+};
+
+/** Title for the error bottom sheet, based on the error code. */
+export function getErrorSheetTitle(error: AppApiError): string {
+  return ERROR_SHEET_TITLES[error.code] ?? 'Couldn’t send your code';
+}
+
 export function useLogin(initialEmail = '') {
   const [email, setEmail] = useState(initialEmail);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<AppApiError | null>(null);
+  const {
+    error,
+    isErrorSheetVisible,
+    showError,
+    clearError,
+    dismissErrorSheet,
+  } = useErrorSheet();
 
-  const updateEmail = useCallback((value: string) => {
-    setEmail(value);
-    setError(null);
-  }, []);
+  // Editing the email clears the inline error and red button state.
+  const updateEmail = useCallback(
+    (value: string) => {
+      setEmail(value);
+      clearError();
+    },
+    [clearError],
+  );
 
   const requestOtp = useCallback(async (): Promise<boolean> => {
     const normalizedEmail = email.trim().toLowerCase();
     if (!EMAIL_PATTERN.test(normalizedEmail)) {
-      setError(createValidationError());
+      showError(createValidationError());
       return false;
     }
 
     setIsLoading(true);
-    setError(null);
+    clearError();
     try {
       await requestEmailOtp({ email: normalizedEmail });
       setEmail(normalizedEmail);
       return true;
     } catch (requestError) {
-      setError(mapApiError(requestError));
+      showError(mapApiError(requestError));
       return false;
     } finally {
       setIsLoading(false);
     }
-  }, [email]);
+  }, [clearError, email, showError]);
 
   return {
     email,
@@ -50,5 +72,7 @@ export function useLogin(initialEmail = '') {
     isLoading,
     error,
     requestOtp,
+    isErrorSheetVisible,
+    dismissErrorSheet,
   };
 }

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { Icon, IconName } from './icon';
 import { BadgeTone, StatusBadge } from './status-badge';
 
 interface ListRowProps {
@@ -9,6 +10,8 @@ interface ListRowProps {
   rightText?: string;
   badge?: string;
   badgeTone?: BadgeTone;
+  /** Optional leading icon tile. */
+  icon?: IconName;
   onPress?: () => void;
 }
 
@@ -18,6 +21,7 @@ export function ListRow({
   rightText,
   badge,
   badgeTone = 'neutral',
+  icon,
   onPress,
 }: ListRowProps) {
   return (
@@ -30,6 +34,11 @@ export function ListRow({
         pressed && onPress && styles.pressed,
       ]}
     >
+      {icon ? (
+        <View style={styles.iconTile}>
+          <Icon name={icon} size={18} color={COLORS.primary} />
+        </View>
+      ) : null}
       <View style={styles.copy}>
         <Text numberOfLines={1} style={styles.title}>
           {title}
@@ -54,6 +63,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING.md,
     paddingVertical: SPACING.md,
+  },
+  iconTile: {
+    width: 36,
+    height: 36,
+    borderRadius: RADIUS.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primaryLight,
   },
   copy: {
     flex: 1,

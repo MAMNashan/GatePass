@@ -19,6 +19,9 @@ export function useWorkerPass() {
     createQrPassPayload(currentWorker.workerId, currentWorker.siteId),
   );
   const [secondsLeft, setSecondsLeft] = useState<number>(VALIDITY_SECONDS);
+  const [isQrExpanded, setIsQrExpanded] = useState(false);
+  const openQr = useCallback(() => setIsQrExpanded(true), []);
+  const closeQr = useCallback(() => setIsQrExpanded(false), []);
 
   const regeneratePass = useCallback(() => {
     const now = Date.now();
@@ -55,6 +58,8 @@ export function useWorkerPass() {
   const ringColor = isExpiringSoon ? COLORS.warning : COLORS.primary;
   const initials = getInitials(currentWorker.name);
   const isCheckedIn = attendanceStatus === 'CHECKED_IN';
+  // Sample data is flagged in the tip card, so keep the name itself clean.
+  const displayName = currentWorker.name.replace(/\s*\(Sample\)/u, '');
 
   return {
     currentWorker,
@@ -66,6 +71,10 @@ export function useWorkerPass() {
     ringColor,
     initials,
     isCheckedIn,
+    displayName,
     regeneratePass,
+    isQrExpanded,
+    openQr,
+    closeQr,
   };
 }

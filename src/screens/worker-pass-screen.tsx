@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +13,7 @@ import { CustomButton } from '../components/custom-button';
 import { CustomCard } from '../components/custom-card';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
+import { QrPassSheet } from '../components/qr-pass-sheet';
 import { ScreenHeader } from '../components/screen-header';
 import {
   CARD_SHADOW,
@@ -40,160 +42,188 @@ export function WorkerPassScreen() {
     ringColor,
     initials,
     isCheckedIn,
+    displayName,
     regeneratePass,
+    isQrExpanded,
+    openQr,
+    closeQr,
   } = useWorkerPass();
   const qrSize = Math.min(Math.max(width - 140, 180), 250);
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
-      <ScreenHeader title="My Pass" subtitle="Show this at the site gate" />
+    <>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        <ScreenHeader title="My Pass" subtitle="Show this at the site gate" />
 
-      <View style={styles.passCard}>
-        {/* Navy identity section */}
-        <View style={styles.identity}>
-          <View style={styles.identityTop}>
-            <GatePassWordmark size={22} tone="light" />
-            <View style={styles.siteChip}>
-              <Icon name="mapPin" size={13} color={COLORS.brandCyan} />
-              <Text style={styles.siteChipText}>{currentWorker.siteId}</Text>
+        <View style={styles.passCard}>
+          {/* Navy identity section */}
+          <View style={styles.identity}>
+            <View style={styles.identityTop}>
+              <GatePassWordmark size={22} tone="light" />
+              <View style={styles.siteChip}>
+                <Icon name="mapPin" size={13} color={COLORS.brandAccent} />
+                <Text style={styles.siteChipText}>{currentWorker.siteId}</Text>
+              </View>
             </View>
-          </View>
 
-          <View style={styles.profileRow}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initials || 'GP'}</Text>
+            <View style={styles.profileRow}>
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>{initials || 'GP'}</Text>
+              </View>
+              <View style={styles.profileMeta}>
+                <Text style={styles.employeeName} numberOfLines={1}>
+                  {displayName}
+                </Text>
+                <Text style={styles.employeeRole} numberOfLines={1}>
+                  {currentWorker.role} · {currentWorker.department}
+                </Text>
+              </View>
             </View>
-            <View style={styles.profileMeta}>
-              <Text style={styles.employeeName} numberOfLines={1}>
-                {currentWorker.name}
-              </Text>
-              <Text style={styles.employeeRole} numberOfLines={1}>
-                {currentWorker.role} · {currentWorker.department}
-              </Text>
-            </View>
-          </View>
 
-          <View style={styles.idRow}>
-            <View>
-              <Text style={styles.idLabel}>WORKER ID</Text>
-              <Text style={styles.idValue}>{currentWorker.workerId}</Text>
-            </View>
-            <View
-              style={[
-                styles.statusPill,
-                isCheckedIn ? styles.statusPillIn : styles.statusPillOut,
-              ]}
-            >
+            <View style={styles.idRow}>
+              <View>
+                <Text style={styles.idLabel}>WORKER ID</Text>
+                <Text style={styles.idValue}>{currentWorker.workerId}</Text>
+              </View>
               <View
                 style={[
-                  styles.statusDot,
-                  {
-                    backgroundColor: isCheckedIn
-                      ? COLORS.brandGreen
-                      : COLORS.textOnDarkMuted,
-                  },
+                  styles.statusPill,
+                  isCheckedIn ? styles.statusPillIn : styles.statusPillOut,
                 ]}
-              />
-              <Text style={styles.statusPillText}>
-                {isCheckedIn ? 'On site' : 'Off site'}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Perforation between the two halves, like a printed pass */}
-        <View style={styles.perforation}>
-          <View style={[styles.notch, styles.notchLeft]} />
-          <View style={styles.dashes} />
-          <View style={[styles.notch, styles.notchRight]} />
-        </View>
-
-        {/* QR section */}
-        <View style={styles.qrSection}>
-          <View
-            style={styles.qrFrame}
-            accessibilityLabel="Worker access QR code"
-          >
-            <QRCode
-              value={serializedQr}
-              size={qrSize}
-              backgroundColor={COLORS.white}
-              color={COLORS.brandNavy}
-              ecl="M"
-            />
-          </View>
-
-          <View style={styles.countdownRow}>
-            <View style={styles.ring}>
-              <Svg width={RING_SIZE} height={RING_SIZE}>
-                <Circle
-                  cx={RING_SIZE / 2}
-                  cy={RING_SIZE / 2}
-                  r={RING_RADIUS}
-                  stroke={COLORS.border}
-                  strokeWidth={RING_STROKE}
-                  fill="none"
-                />
-                <Circle
-                  cx={RING_SIZE / 2}
-                  cy={RING_SIZE / 2}
-                  r={RING_RADIUS}
-                  stroke={ringColor}
-                  strokeWidth={RING_STROKE}
-                  strokeLinecap="round"
-                  fill="none"
-                  strokeDasharray={RING_CIRCUMFERENCE}
-                  strokeDashoffset={RING_CIRCUMFERENCE * (1 - progress)}
-                  transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
-                />
-              </Svg>
-              <Text
-                style={[styles.ringText, { color: ringColor }]}
-                accessibilityLabel={`${secondsLeft} seconds left`}
               >
-                {secondsLeft}
-              </Text>
+                <View
+                  style={[
+                    styles.statusDot,
+                    {
+                      backgroundColor: isCheckedIn
+                        ? COLORS.brandGreen
+                        : COLORS.textOnDarkMuted,
+                    },
+                  ]}
+                />
+                <Text style={styles.statusPillText}>
+                  {isCheckedIn ? 'On site' : 'Off site'}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Perforation between the two halves, like a printed pass */}
+          <View style={styles.perforation}>
+            <View style={[styles.notch, styles.notchLeft]} />
+            <View style={styles.dashes} />
+            <View style={[styles.notch, styles.notchRight]} />
+          </View>
+
+          {/* QR section */}
+          <View style={styles.qrSection}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Worker access QR code"
+              accessibilityHint="Opens a larger QR code for scanning"
+              onPress={openQr}
+              style={({ pressed }) => [
+                styles.qrFrame,
+                pressed && styles.qrPressed,
+              ]}
+            >
+              <QRCode
+                value={serializedQr}
+                size={qrSize}
+                backgroundColor={COLORS.white}
+                color={COLORS.brandNavy}
+                ecl="M"
+              />
+            </Pressable>
+            <View style={styles.enlargeHint}>
+              <Icon name="expand" size={13} color={COLORS.textMuted} />
+              <Text style={styles.enlargeHintText}>Tap code to enlarge</Text>
             </View>
 
-            <View style={styles.countdownText}>
-              <Text style={styles.countdownTitle}>
-                {isExpiringSoon ? 'Refreshing soon' : 'Pass is valid'}
-              </Text>
-              <Text style={styles.countdownSub}>
-                Issued {formatTime(payload.issuedAt)} · Expires{' '}
-                {formatTime(payload.expiresAt)}
-              </Text>
-            </View>
+            <View style={styles.countdownRow}>
+              <View style={styles.ring}>
+                <Svg width={RING_SIZE} height={RING_SIZE}>
+                  <Circle
+                    cx={RING_SIZE / 2}
+                    cy={RING_SIZE / 2}
+                    r={RING_RADIUS}
+                    stroke={COLORS.border}
+                    strokeWidth={RING_STROKE}
+                    fill="none"
+                  />
+                  <Circle
+                    cx={RING_SIZE / 2}
+                    cy={RING_SIZE / 2}
+                    r={RING_RADIUS}
+                    stroke={ringColor}
+                    strokeWidth={RING_STROKE}
+                    strokeLinecap="round"
+                    fill="none"
+                    strokeDasharray={RING_CIRCUMFERENCE}
+                    strokeDashoffset={RING_CIRCUMFERENCE * (1 - progress)}
+                    transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
+                  />
+                </Svg>
+                <Text
+                  style={[styles.ringText, { color: ringColor }]}
+                  accessibilityLabel={`${secondsLeft} seconds left`}
+                >
+                  {secondsLeft}
+                </Text>
+              </View>
 
-            <CustomButton
-              title="Refresh"
-              icon="refresh"
-              variant="ghost"
-              size="sm"
-              onPress={regeneratePass}
-              accessibilityLabel="Refresh QR code now"
-            />
+              <View style={styles.countdownText}>
+                <Text style={styles.countdownTitle}>
+                  {isExpiringSoon ? 'Refreshing soon' : 'Pass is valid'}
+                </Text>
+                <Text style={styles.countdownSub}>
+                  Issued {formatTime(payload.issuedAt)} · Expires{' '}
+                  {formatTime(payload.expiresAt)}
+                </Text>
+              </View>
+
+              <CustomButton
+                title="Refresh"
+                icon="refresh"
+                variant="ghost"
+                size="sm"
+                onPress={regeneratePass}
+                accessibilityLabel="Refresh QR code now"
+              />
+            </View>
           </View>
         </View>
-      </View>
 
-      <CustomCard style={styles.tipCard}>
-        <View style={styles.tipIcon}>
-          <Icon name="shield" size={20} color={COLORS.primary} />
-        </View>
-        <View style={styles.tipTextBlock}>
-          <Text style={styles.tipTitle}>A new code every 30 seconds</Text>
-          <Text style={styles.tipText}>
-            Each code works once and only for a short time, so screenshots
-            cannot be reused. Practice mode uses sample worker data.
-          </Text>
-        </View>
-      </CustomCard>
-    </ScrollView>
+        <CustomCard style={styles.tipCard}>
+          <View style={styles.tipIcon}>
+            <Icon name="shield" size={20} color={COLORS.primary} />
+          </View>
+          <View style={styles.tipTextBlock}>
+            <Text style={styles.tipTitle}>A new code every 30 seconds</Text>
+            <Text style={styles.tipText}>
+              Each code works once and only for a short time, so screenshots
+              cannot be reused. Practice mode uses sample worker data.
+            </Text>
+          </View>
+        </CustomCard>
+      </ScrollView>
+
+      <QrPassSheet
+        visible={isQrExpanded}
+        onClose={closeQr}
+        serializedQr={serializedQr}
+        name={displayName}
+        workerId={currentWorker.workerId}
+        siteId={currentWorker.siteId}
+        secondsLeft={secondsLeft}
+        progress={progress}
+        isExpiringSoon={isExpiringSoon}
+      />
+    </>
   );
 }
 
@@ -232,12 +262,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.sm + 2,
     paddingVertical: 4,
     borderRadius: RADIUS.full,
-    backgroundColor: 'rgba(56, 189, 248, 0.14)',
+    backgroundColor: COLORS.brandAccentTint,
   },
   siteChipText: {
-    ...TYPOGRAPHY.mono,
+    ...TYPOGRAPHY.label,
     fontSize: 12,
-    color: COLORS.brandCyan,
+    letterSpacing: 0.8,
+    color: COLORS.brandAccent,
   },
   profileRow: {
     flexDirection: 'row',
@@ -264,8 +295,9 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   employeeName: {
+    ...TYPOGRAPHY.heading,
     fontSize: 19,
-    fontWeight: '700',
+    lineHeight: 24,
     color: COLORS.white,
   },
   employeeRole: {
@@ -279,11 +311,15 @@ const styles = StyleSheet.create({
   },
   idLabel: {
     ...TYPOGRAPHY.overline,
+    fontSize: 10,
+    letterSpacing: 1.4,
     color: COLORS.textOnDarkMuted,
   },
   idValue: {
-    ...TYPOGRAPHY.mono,
-    fontSize: 18,
+    ...TYPOGRAPHY.identifier,
+    fontSize: 24,
+    lineHeight: 30,
+    letterSpacing: 2.4,
     color: COLORS.white,
     marginTop: 2,
   },
@@ -296,7 +332,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.full,
   },
   statusPillIn: {
-    backgroundColor: 'rgba(52, 211, 153, 0.16)',
+    backgroundColor: COLORS.brandGreenTint,
   },
   statusPillOut: {
     backgroundColor: 'rgba(255, 255, 255, 0.10)',
@@ -339,8 +375,21 @@ const styles = StyleSheet.create({
   qrSection: {
     paddingHorizontal: SPACING.lg,
     paddingBottom: SPACING.lg,
-    gap: SPACING.lg,
+    gap: SPACING.md,
     alignItems: 'center',
+  },
+  qrPressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.98 }],
+  },
+  enlargeHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    marginTop: -SPACING.xs,
+  },
+  enlargeHintText: {
+    ...TYPOGRAPHY.caption,
   },
   qrFrame: {
     padding: SPACING.md,

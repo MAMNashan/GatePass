@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { GatePassLogo } from './gate-pass-logo';
 
-/** Must match the logo size in ios/GatePass/LaunchScreen.storyboard. */
+/** The native launch screen is plain navy, so this logo fades in from nothing. */
 export const SPLASH_LOGO_SIZE = 112;
 const PROGRESS_WIDTH = 72;
+const GLOW_SIZE = SPLASH_LOGO_SIZE * 3;
 
 interface AnimatedSplashScreenProps {
   /** True once the app is ready (saved data loaded). */
@@ -87,6 +89,28 @@ export function AnimatedSplashScreen({
         },
       ]}
     >
+      {/* Soft royal-blue glow behind the logo */}
+      <Animated.View style={[styles.glow, { opacity: logoOpacity }]}>
+        <Svg width={GLOW_SIZE} height={GLOW_SIZE}>
+          <Defs>
+            <RadialGradient id="splashGlow" cx="50%" cy="50%" r="50%">
+              <Stop
+                offset="0"
+                stopColor={COLORS.brandBlue}
+                stopOpacity={0.35}
+              />
+              <Stop offset="1" stopColor={COLORS.brandBlue} stopOpacity={0} />
+            </RadialGradient>
+          </Defs>
+          <Circle
+            cx={GLOW_SIZE / 2}
+            cy={GLOW_SIZE / 2}
+            r={GLOW_SIZE / 2}
+            fill="url(#splashGlow)"
+          />
+        </Svg>
+      </Animated.View>
+
       <Animated.View
         style={{
           opacity: logoOpacity,
@@ -147,6 +171,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     zIndex: 100,
   },
+  glow: {
+    position: 'absolute',
+    width: GLOW_SIZE,
+    height: GLOW_SIZE,
+  },
   textBlock: {
     position: 'absolute',
     top: '50%',
@@ -157,15 +186,17 @@ const styles = StyleSheet.create({
   name: {
     ...TYPOGRAPHY.display,
     fontSize: 32,
+    lineHeight: 40,
     letterSpacing: 1.4,
     color: COLORS.textOnDark,
   },
   nameAccent: {
-    color: COLORS.brandCyan,
+    color: COLORS.brandAccent,
   },
   tagline: {
     ...TYPOGRAPHY.overline,
     fontSize: 12,
+    lineHeight: 16,
     letterSpacing: 2.4,
     color: COLORS.textOnDarkMuted,
   },
@@ -181,6 +212,6 @@ const styles = StyleSheet.create({
     width: PROGRESS_WIDTH,
     height: 3,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.brandCyan,
+    backgroundColor: COLORS.brandAccent,
   },
 });

@@ -7,7 +7,7 @@ interface AppButtonProps {
   onPress: () => void;
   loading?: boolean;
   disabled?: boolean;
-  variant?: 'primary' | 'secondary' | 'outline' | 'ghost';
+  variant?: 'glass' | 'primary' | 'secondary' | 'danger' | 'outline' | 'ghost';
   size?: 'sm' | 'md' | 'lg';
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
@@ -18,7 +18,7 @@ export function AppButton({
   onPress,
   loading = false,
   disabled = false,
-  variant = 'primary',
+  variant = 'glass',
   size = 'lg',
   style,
   accessibilityLabel,

@@ -1,0 +1,85 @@
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { BottomSheet } from './bottom-sheet';
+import { CustomButton } from './custom-button';
+import { Icon, IconName } from './icon';
+
+interface ConfirmSheetProps {
+  visible: boolean;
+  icon: IconName;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  /** Accessibility label for the confirm button, when it must differ. */
+  confirmAccessibilityLabel?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+  testID?: string;
+}
+
+/** Glass confirmation pop-up for destructive actions. */
+export function ConfirmSheet({
+  visible,
+  icon,
+  title,
+  message,
+  confirmLabel,
+  confirmAccessibilityLabel,
+  onConfirm,
+  onCancel,
+  testID,
+}: ConfirmSheetProps) {
+  return (
+    <BottomSheet visible={visible} onClose={onCancel} testID={testID}>
+      <View style={styles.header}>
+        <View style={styles.icon}>
+          <Icon name={icon} size={22} color={COLORS.danger} />
+        </View>
+        <Text accessibilityRole="header" style={styles.title}>
+          {title}
+        </Text>
+        <Text style={styles.message}>{message}</Text>
+      </View>
+      <View style={styles.actions}>
+        <CustomButton
+          title={confirmLabel}
+          variant="danger"
+          onPress={onConfirm}
+          accessibilityLabel={confirmAccessibilityLabel}
+        />
+        <CustomButton title="Cancel" variant="outline" onPress={onCancel} />
+      </View>
+    </BottomSheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  icon: {
+    width: 56,
+    height: 56,
+    borderRadius: RADIUS.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.dangerLight,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
+    marginBottom: SPACING.xs,
+  },
+  title: {
+    ...TYPOGRAPHY.heading,
+    textAlign: 'center',
+  },
+  message: {
+    ...TYPOGRAPHY.body,
+    textAlign: 'center',
+  },
+  actions: {
+    gap: SPACING.sm,
+    marginTop: SPACING.xs,
+  },
+});

@@ -18,7 +18,12 @@ export function OtpCodeInput({ value, onChange, error }: OtpCodeInputProps) {
         {digits.map((digit, index) => (
           <View
             key={index}
-            style={[styles.box, error ? styles.boxError : null]}
+            style={[
+              styles.box,
+              digit ? styles.boxFilled : null,
+              !error && index === value.length ? styles.boxActive : null,
+              error ? styles.boxError : null,
+            ]}
             accessible={false}
           >
             <Text style={styles.digit}>{digit}</Text>
@@ -68,8 +73,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  boxFilled: {
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primaryLight,
+  },
+  boxActive: {
+    borderColor: COLORS.primary,
+    borderWidth: 1.5,
+  },
   boxError: {
     borderColor: COLORS.danger,
+    borderWidth: 1.5,
+    backgroundColor: COLORS.dangerLight,
   },
   digit: {
     ...TYPOGRAPHY.title,

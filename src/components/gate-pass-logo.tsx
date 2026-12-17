@@ -71,20 +71,23 @@ export function GatePassLogo({
 interface GatePassWordmarkProps {
   size?: number;
   tone?: 'dark' | 'light';
+  /** "row" = logo beside the name, "stacked" = logo above the name. */
+  layout?: 'row' | 'stacked';
 }
 
 /** Logo + "GatePass" name, for screen headers. */
 export function GatePassWordmark({
   size = 28,
   tone = 'dark',
+  layout = 'row',
 }: GatePassWordmarkProps) {
   return (
-    <View style={styles.row}>
+    <View style={layout === 'stacked' ? styles.stacked : styles.row}>
       <GatePassLogo size={size} />
       <Text
         style={[
           styles.name,
-          { fontSize: size * 0.62 },
+          { fontSize: layout === 'stacked' ? size * 0.42 : size * 0.62 },
           tone === 'light' ? styles.light : styles.dark,
         ]}
       >
@@ -103,6 +106,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  stacked: {
+    alignItems: 'center',
+    gap: 10,
+  },
   name: {
     fontWeight: '800',
     letterSpacing: -0.4,
@@ -117,6 +124,6 @@ const styles = StyleSheet.create({
     color: COLORS.brandBlue,
   },
   accentLight: {
-    color: COLORS.brandCyan,
+    color: COLORS.brandAccent,
   },
 });

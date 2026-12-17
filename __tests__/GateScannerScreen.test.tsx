@@ -20,6 +20,12 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+// The screen mounts a bottom sheet, which reads safe-area insets.
+jest.mock(
+  'react-native-safe-area-context',
+  () => require('react-native-safe-area-context/jest/mock').default,
+);
+
 jest.mock('react-native-vision-camera', () => {
   const ReactLib = require('react');
   const { View } = require('react-native');
@@ -176,6 +182,32 @@ describe('GateScannerScreen camera states & scan lock', () => {
     });
     expect(useGateStore.getState().activityLog).toHaveLength(2);
     expect(getAllText(tree)).toContain('Pass already used');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('opens entry details when a recent activity row is tapped', async () => {
+    useGateStore
+      .getState()
+      .recordAccessScan(createQrPassPayload('W002', 'SITE-1'));
+
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(
+        <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+      );
+    });
+    expect(getAllText(tree)).not.toContain('Pass verified at the gate');
+
+    const [row] = tree.root.findAllByProps({
+      accessibilityLabel: 'View Maya Silva details',
+    });
+    await ReactTestRenderer.act(async () => {
+      row.props.onPress();
+    });
+    expect(getAllText(tree)).toContain('Pass verified at the gate');
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();

@@ -36,7 +36,14 @@ function createActivityLogState(
     storageError: null,
     refreshing: false,
     handleRefresh: jest.fn(),
-    handleConfirmClear: jest.fn(),
+    filter: 'ALL',
+    setFilter: jest.fn(),
+    checkInCount: 0,
+    checkOutCount: 0,
+    isClearSheetVisible: false,
+    openClearSheet: jest.fn(),
+    closeClearSheet: jest.fn(),
+    confirmClear: jest.fn(),
     selectedEntry: null,
     selectEntry: jest.fn(),
     closeEntry: jest.fn(),
@@ -157,6 +164,67 @@ describe('ActivityLogScreen states', () => {
       doneButton.props.onPress();
     });
     expect(closeEntry).toHaveBeenCalledTimes(1);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('filters the log from the segmented control', async () => {
+    const setFilter = jest.fn();
+    jest.mocked(useActivityLog).mockReturnValue(
+      createActivityLogState({
+        activityLog: [entry],
+        sections: [{ title: 'Today', data: [entry] }],
+        checkInCount: 1,
+        setFilter,
+      }),
+    );
+
+    const tree = await renderScreen();
+    const [checkOuts] = tree.root.findAllByProps({
+      accessibilityLabel: 'Check-outs, 0',
+    });
+    await ReactTestRenderer.act(async () => {
+      checkOuts.props.onPress();
+    });
+    expect(setFilter).toHaveBeenCalledWith('CHECK_OUT');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('confirms clearing the log from the glass confirmation sheet', async () => {
+    const openClearSheet = jest.fn();
+    const confirmClear = jest.fn();
+    jest.mocked(useActivityLog).mockReturnValue(
+      createActivityLogState({
+        activityLog: [entry],
+        sections: [{ title: 'Today', data: [entry] }],
+        isClearSheetVisible: true,
+        openClearSheet,
+        confirmClear,
+      }),
+    );
+
+    const tree = await renderScreen();
+    const [trash] = tree.root.findAllByProps({
+      accessibilityLabel: 'Clear activity log',
+    });
+    await ReactTestRenderer.act(async () => {
+      trash.props.onPress();
+    });
+    expect(openClearSheet).toHaveBeenCalledTimes(1);
+    expect(getText(tree)).toContain('Clear activity log?');
+
+    const [confirm] = tree.root.findAllByProps({
+      accessibilityLabel: 'Confirm clear activity log',
+    });
+    await ReactTestRenderer.act(async () => {
+      confirm.props.onPress();
+    });
+    expect(confirmClear).toHaveBeenCalledTimes(1);
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();

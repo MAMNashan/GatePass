@@ -1,8 +1,10 @@
-import { Alert } from 'react-native';
 import { useCallback, useMemo, useState } from 'react';
 import { useGateStore } from '../store/use-gate-store';
-import { ActivityLogEntry } from '../types/gatepass';
+import { ActivityLogEntry, AttendanceAction } from '../types/gatepass';
 import { formatDate } from '../utils/date-formatter';
+import { useSelection } from './use-selection';
+
+export type ActivityFilter = 'ALL' | AttendanceAction;
 
 interface DaySection {
   title: string;
@@ -36,16 +38,30 @@ export function useActivityLog() {
   const clearHistory = useGateStore(state => state.clearHistory);
   const setStorageError = useGateStore(state => state.setStorageError);
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedEntry, setSelectedEntry] = useState<ActivityLogEntry | null>(
-    null,
-  );
+  const [filter, setFilter] = useState<ActivityFilter>('ALL');
+  const [isClearSheetVisible, setIsClearSheetVisible] = useState(false);
+  const {
+    selected: selectedEntry,
+    select: selectEntry,
+    clear: closeEntry,
+  } = useSelection<ActivityLogEntry>();
 
-  const sections = useMemo(() => groupByDay(activityLog), [activityLog]);
+  const allSections = useMemo(() => groupByDay(activityLog), [activityLog]);
+  const sections = useMemo(
+    () =>
+      filter === 'ALL'
+        ? allSections
+        : groupByDay(activityLog.filter(entry => entry.action === filter)),
+    [activityLog, allSections, filter],
+  );
+  const checkInCount = activityLog.filter(
+    entry => entry.action === 'CHECK_IN',
+  ).length;
   const checkedInCount = Object.values(attendanceByWorker).filter(
     status => status === 'CHECKED_IN',
   ).length;
   const todayCount =
-    sections[0]?.title === 'Today' ? sections[0].data.length : 0;
+    allSections[0]?.title === 'Today' ? allSections[0].data.length : 0;
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -63,24 +79,13 @@ export function useActivityLog() {
     }
   }, [setStorageError]);
 
-  const handleConfirmClear = useCallback(() => {
-    Alert.alert(
-      'Clear Activity Log?',
-      'This removes all locally saved check-in and check-out history.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Clear All', style: 'destructive', onPress: clearHistory },
-      ],
-    );
+  const openClearSheet = useCallback(() => setIsClearSheetVisible(true), []);
+  const closeClearSheet = useCallback(() => setIsClearSheetVisible(false), []);
+  const confirmClear = useCallback(() => {
+    clearHistory();
+    setFilter('ALL');
+    setIsClearSheetVisible(false);
   }, [clearHistory]);
-
-  const selectEntry = useCallback((entry: ActivityLogEntry) => {
-    setSelectedEntry(entry);
-  }, []);
-
-  const closeEntry = useCallback(() => {
-    setSelectedEntry(null);
-  }, []);
 
   return {
     activityLog,
@@ -91,7 +96,14 @@ export function useActivityLog() {
     storageError,
     refreshing,
     handleRefresh,
-    handleConfirmClear,
+    filter,
+    setFilter,
+    checkInCount,
+    checkOutCount: activityLog.length - checkInCount,
+    isClearSheetVisible,
+    openClearSheet,
+    closeClearSheet,
+    confirmClear,
     selectedEntry,
     selectEntry,
     closeEntry,

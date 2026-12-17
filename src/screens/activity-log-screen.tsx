@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { ActivityDetailSheet } from '../components/activity-detail-sheet';
 import { ActivityRow } from '../components/activity-row';
+import { ConfirmSheet } from '../components/confirm-sheet';
 import { CustomCard } from '../components/custom-card';
 import { Icon, IconName } from '../components/icon';
 import { LoadingIndicator } from '../components/loading-indicator';
@@ -21,7 +22,7 @@ import {
   SURFACES,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { useActivityLog } from '../hooks/use-activity-log';
+import { ActivityFilter, useActivityLog } from '../hooks/use-activity-log';
 
 export function ActivityLogScreen() {
   const {
@@ -33,7 +34,14 @@ export function ActivityLogScreen() {
     storageError,
     refreshing,
     handleRefresh,
-    handleConfirmClear,
+    filter,
+    setFilter,
+    checkInCount,
+    checkOutCount,
+    isClearSheetVisible,
+    openClearSheet,
+    closeClearSheet,
+    confirmClear,
     selectedEntry,
     selectEntry,
     closeEntry,
@@ -91,7 +99,7 @@ export function ActivityLogScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Clear activity log"
                   hitSlop={8}
-                  onPress={handleConfirmClear}
+                  onPress={openClearSheet}
                   style={({ pressed }) => [
                     styles.iconButton,
                     pressed && styles.pressed,
@@ -105,24 +113,39 @@ export function ActivityLogScreen() {
 
           <View style={styles.statsRow}>
             <StatTile
-              icon="user"
+              icon="usersRound"
               label="On site now"
               value={checkedInCount}
               tint={COLORS.success}
+              tintBackground={COLORS.successLight}
             />
             <StatTile
-              icon="activity"
+              icon="calendarDays"
               label="Today"
               value={todayCount}
               tint={COLORS.primary}
+              tintBackground={COLORS.primaryLight}
             />
             <StatTile
-              icon="checkIn"
+              icon="listChecks"
               label="All events"
               value={activityLog.length}
               tint={COLORS.brandNavy}
+              tintBackground={COLORS.surfaceAlt}
             />
           </View>
+
+          {activityLog.length > 0 ? (
+            <FilterChips
+              value={filter}
+              onChange={setFilter}
+              counts={{
+                ALL: activityLog.length,
+                CHECK_IN: checkInCount,
+                CHECK_OUT: checkOutCount,
+              }}
+            />
+          ) : null}
 
           {storageError ? (
             <StatusBanner
@@ -134,20 +157,44 @@ export function ActivityLogScreen() {
         </View>
       }
       ListEmptyComponent={
-        <CustomCard style={styles.emptyCard}>
-          <View style={styles.emptyIcon}>
-            <Icon name="activity" size={28} color={COLORS.primary} />
-          </View>
-          <Text style={styles.emptyTitle}>No Attendance History Yet</Text>
-          <Text style={styles.emptyText}>
-            Scan a valid pass in the Scanner tab. Check-ins and check-outs are
-            saved on this iPhone and stay after the app restarts.
-          </Text>
-        </CustomCard>
+        activityLog.length > 0 ? (
+          <CustomCard style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>
+              {filter === 'CHECK_IN' ? 'No check-ins yet' : 'No check-outs yet'}
+            </Text>
+            <Text style={styles.emptyText}>
+              Try another filter to see the rest of the history.
+            </Text>
+          </CustomCard>
+        ) : (
+          <CustomCard style={styles.emptyCard}>
+            <View style={styles.emptyIcon}>
+              <Icon name="activity" size={28} color={COLORS.primary} />
+            </View>
+            <Text style={styles.emptyTitle}>No Attendance History Yet</Text>
+            <Text style={styles.emptyText}>
+              Scan a valid pass in the Scanner tab. Check-ins and check-outs are
+              saved on this iPhone and stay after the app restarts.
+            </Text>
+          </CustomCard>
+        )
       }
       ListFooterComponent={
-        // The sheet is a Modal, so it renders above the list wherever it mounts.
-        <ActivityDetailSheet entry={selectedEntry} onClose={closeEntry} />
+        // Sheets are Modals, so they render above the list wherever they mount.
+        <>
+          <ActivityDetailSheet entry={selectedEntry} onClose={closeEntry} />
+          <ConfirmSheet
+            visible={isClearSheetVisible}
+            icon="trash"
+            title="Clear activity log?"
+            message="This removes all check-in and check-out history saved on this device. This can’t be undone."
+            confirmLabel="Clear all"
+            confirmAccessibilityLabel="Confirm clear activity log"
+            onConfirm={confirmClear}
+            onCancel={closeClearSheet}
+            testID="clear-activity-sheet"
+          />
+        </>
       }
     />
   );
@@ -158,16 +205,63 @@ interface StatTileProps {
   label: string;
   value: number;
   tint: string;
+  tintBackground: string;
 }
 
-function StatTile({ icon, label, value, tint }: StatTileProps) {
+function StatTile({ icon, label, value, tint, tintBackground }: StatTileProps) {
   return (
     <View style={styles.statTile}>
-      <Icon name={icon} size={18} color={tint} />
+      <View style={[styles.statIcon, { backgroundColor: tintBackground }]}>
+        <Icon name={icon} size={16} color={tint} />
+      </View>
       <Text style={styles.statValue}>{value}</Text>
       <Text style={styles.statLabel} numberOfLines={1}>
         {label}
       </Text>
+    </View>
+  );
+}
+
+const FILTERS: Array<{ key: ActivityFilter; label: string }> = [
+  { key: 'ALL', label: 'All' },
+  { key: 'CHECK_IN', label: 'Check-ins' },
+  { key: 'CHECK_OUT', label: 'Check-outs' },
+];
+
+interface FilterChipsProps {
+  value: ActivityFilter;
+  onChange: (filter: ActivityFilter) => void;
+  counts: Record<ActivityFilter, number>;
+}
+
+/** Segmented control for filtering the log by action. */
+function FilterChips({ value, onChange, counts }: FilterChipsProps) {
+  return (
+    <View accessibilityRole="tablist" style={styles.filterTrack}>
+      {FILTERS.map(({ key, label }) => {
+        const isActive = key === value;
+        return (
+          <Pressable
+            key={key}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: isActive }}
+            accessibilityLabel={`${label}, ${counts[key]}`}
+            onPress={() => onChange(key)}
+            style={[styles.filterChip, isActive && styles.filterChipActive]}
+          >
+            <Text
+              style={[styles.filterLabel, isActive && styles.filterLabelActive]}
+            >
+              {label}
+            </Text>
+            <Text
+              style={[styles.filterCount, isActive && styles.filterCountActive]}
+            >
+              {counts[key]}
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -211,11 +305,53 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     gap: 4,
   },
+  statIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: SPACING.xs,
+  },
   statValue: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
+    ...TYPOGRAPHY.identifier,
+    fontSize: 26,
+    lineHeight: 32,
+    letterSpacing: 0,
+  },
+  filterTrack: {
+    flexDirection: 'row',
+    padding: SPACING.xs,
+    gap: SPACING.xs,
+    borderRadius: RADIUS.md + 2,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  filterChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs + 2,
+    paddingVertical: SPACING.sm,
+    borderRadius: RADIUS.md - 2,
+  },
+  filterChipActive: {
+    backgroundColor: COLORS.primary,
+  },
+  filterLabel: {
+    ...TYPOGRAPHY.label,
+  },
+  filterLabelActive: {
+    color: COLORS.white,
+  },
+  filterCount: {
+    ...TYPOGRAPHY.caption,
     fontVariant: ['tabular-nums'],
+  },
+  filterCountActive: {
+    color: COLORS.primaryLight,
   },
   statLabel: {
     ...TYPOGRAPHY.caption,

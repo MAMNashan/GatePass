@@ -2,11 +2,12 @@ import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { BottomSheet } from '../components/bottom-sheet';
 import { CustomButton } from '../components/custom-button';
-import { CustomCard } from '../components/custom-card';
+import { GatePassWordmark } from '../components/gate-pass-logo';
+import { Icon } from '../components/icon';
 import { ListRow } from '../components/list-row';
 import { ScreenHeader } from '../components/screen-header';
-import { StatusBadge } from '../components/status-badge';
 import {
+  CARD_SHADOW,
   COLORS,
   RADIUS,
   SPACING,
@@ -43,30 +44,48 @@ export function ProfileScreen() {
       >
         <ScreenHeader title="Profile" subtitle="Your account and session" />
 
-        <CustomCard style={styles.identityCard}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initials}</Text>
+        {/* Navy identity card, matching the My Pass card */}
+        <View style={styles.identityCard}>
+          <View style={styles.identityTop}>
+            <GatePassWordmark size={20} tone="light" />
+            <View style={styles.statusPill}>
+              <View style={styles.statusDot} />
+              <Text style={styles.statusText}>{sessionLabel}</Text>
+            </View>
           </View>
-          <View style={styles.identityText}>
-            <Text style={styles.name} numberOfLines={1}>
-              {name}
-            </Text>
-            <Text style={styles.email} numberOfLines={1}>
+          <View style={styles.identityMain}>
+            <View style={styles.avatarRing}>
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>{initials}</Text>
+              </View>
+            </View>
+            <View style={styles.identityText}>
+              <Text style={styles.name} numberOfLines={1}>
+                {name}
+              </Text>
+              <Text style={styles.role} numberOfLines={1}>
+                {role} · {department}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.emailChip}>
+            <Icon name="mail" size={14} color={COLORS.brandAccent} />
+            <Text style={styles.emailText} numberOfLines={1}>
               {email}
             </Text>
           </View>
-        </CustomCard>
+        </View>
 
         <View style={styles.group}>
           <Text style={styles.groupTitle}>Work details</Text>
           <View style={styles.section}>
-            <ListRow title="Worker ID" subtitle={workerId} />
+            <ListRow icon="idCard" title="Worker ID" subtitle={workerId} />
             <View style={styles.divider} />
-            <ListRow title="Role" subtitle={role} />
+            <ListRow icon="briefcase" title="Role" subtitle={role} />
             <View style={styles.divider} />
-            <ListRow title="Department" subtitle={department} />
+            <ListRow icon="building" title="Department" subtitle={department} />
             <View style={styles.divider} />
-            <ListRow title="Site" subtitle={siteId} />
+            <ListRow icon="mapPin" title="Site" subtitle={siteId} />
           </View>
         </View>
 
@@ -74,13 +93,14 @@ export function ProfileScreen() {
           <Text style={styles.groupTitle}>Session</Text>
           <View style={styles.section}>
             <ListRow
+              icon="shield"
               title="Status"
               subtitle="Saved securely on this device"
               badge={sessionLabel}
               badgeTone={sessionTone}
             />
             <View style={styles.divider} />
-            <ListRow title="Account ID" subtitle={accountId} />
+            <ListRow icon="user" title="Account ID" subtitle={accountId} />
           </View>
         </View>
 
@@ -96,15 +116,20 @@ export function ProfileScreen() {
       <BottomSheet
         visible={isLogoutSheetOpen}
         onClose={closeLogoutSheet}
-        title="Log out of GatePass?"
         testID="logout-sheet"
       >
-        <Text style={styles.sheetText}>
-          Your saved session will be removed from this device. Attendance
-          history stays on the device.
-        </Text>
-        <View style={styles.sheetBadge}>
-          <StatusBadge label={email} tone="info" />
+        <View style={styles.sheetHeader}>
+          <View style={styles.sheetIcon}>
+            <Icon name="checkOut" size={22} color={COLORS.danger} />
+          </View>
+          <Text accessibilityRole="header" style={styles.sheetTitle}>
+            Log out of GatePass?
+          </Text>
+          <Text style={styles.sheetText}>
+            You’ll be signed out as{' '}
+            <Text style={styles.sheetEmail}>{email}</Text>. Attendance history
+            stays on this device.
+          </Text>
         </View>
         <View style={styles.sheetActions}>
           <CustomButton
@@ -137,21 +162,60 @@ const styles = StyleSheet.create({
     paddingBottom: SPACING.xxl,
   },
   identityCard: {
+    backgroundColor: COLORS.brandNavy,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.lg,
+    gap: SPACING.lg,
+    ...CARD_SHADOW,
+  },
+  identityTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.xs + 1,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.brandGreenTint,
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: COLORS.brandGreen,
+  },
+  statusText: {
+    ...TYPOGRAPHY.label,
+    fontSize: 12,
+    color: COLORS.white,
+  },
+  identityMain: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.md,
   },
-  avatar: {
-    width: 56,
-    height: 56,
+  avatarRing: {
+    padding: 3,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.brandNavy,
+    borderWidth: 1.5,
+    borderColor: COLORS.brandAccent,
+  },
+  avatar: {
+    width: 58,
+    height: 58,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.brandNavySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
     fontSize: 20,
     fontWeight: '700',
+    letterSpacing: 0.5,
     color: COLORS.white,
   },
   identityText: {
@@ -160,9 +224,30 @@ const styles = StyleSheet.create({
   },
   name: {
     ...TYPOGRAPHY.heading,
+    fontSize: 20,
+    lineHeight: 26,
+    color: COLORS.white,
   },
-  email: {
-    ...TYPOGRAPHY.body,
+  role: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 13,
+    color: COLORS.textOnDarkMuted,
+  },
+  emailChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    gap: SPACING.xs + 2,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.xs + 2,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.brandAccentTint,
+  },
+  emailText: {
+    ...TYPOGRAPHY.label,
+    flexShrink: 1,
+    color: COLORS.white,
   },
   group: {
     gap: SPACING.sm,
@@ -178,11 +263,32 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     backgroundColor: COLORS.border,
   },
+  sheetHeader: {
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  sheetIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: RADIUS.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.dangerLight,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
+    marginBottom: SPACING.xs,
+  },
+  sheetTitle: {
+    ...TYPOGRAPHY.heading,
+    textAlign: 'center',
+  },
   sheetText: {
     ...TYPOGRAPHY.body,
+    textAlign: 'center',
   },
-  sheetBadge: {
-    flexDirection: 'row',
+  sheetEmail: {
+    fontWeight: '600',
+    color: COLORS.textPrimary,
   },
   sheetActions: {
     gap: SPACING.sm,

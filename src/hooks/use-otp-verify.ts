@@ -4,6 +4,7 @@ import {
   requestOtp as requestEmailOtp,
   verifyOtp as verifyEmailOtp,
 } from '../api/services/auth-service';
+import { useErrorSheet } from './use-error-sheet';
 
 export const OTP_RESEND_INTERVAL_SECONDS = 60;
 
@@ -18,6 +19,18 @@ export function maskEmail(email: string): string {
   )}@${domain}`;
 }
 
+const ERROR_SHEET_TITLES: Record<string, string> = {
+  incomplete_otp: 'Code incomplete',
+  invalid_otp: 'Incorrect code',
+  rate_limit_exceeded: 'Too many attempts',
+  network_error: 'No connection',
+};
+
+/** Title for the OTP error bottom sheet, based on the error code. */
+export function getOtpErrorSheetTitle(error: AppApiError): string {
+  return ERROR_SHEET_TITLES[error.code] ?? 'Couldn’t verify your code';
+}
+
 export function useOtpVerify(email: string) {
   const [code, setCode] = useState('');
   const [secondsUntilResend, setSecondsUntilResend] = useState(
@@ -25,7 +38,13 @@ export function useOtpVerify(email: string) {
   );
   const [isResending, setIsResending] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [error, setError] = useState<AppApiError | null>(null);
+  const {
+    error,
+    isErrorSheetVisible,
+    showError,
+    clearError,
+    dismissErrorSheet,
+  } = useErrorSheet();
 
   useEffect(() => {
     if (secondsUntilResend <= 0) {
@@ -37,34 +56,37 @@ export function useOtpVerify(email: string) {
     return () => clearInterval(timer);
   }, [secondsUntilResend]);
 
-  const updateCode = useCallback((value: string) => {
-    setCode(value.replace(/\D/gu, '').slice(0, 6));
-    setError(null);
-  }, []);
+  const updateCode = useCallback(
+    (value: string) => {
+      setCode(value.replace(/\D/gu, '').slice(0, 6));
+      clearError();
+    },
+    [clearError],
+  );
 
   const resendOtp = useCallback(async (): Promise<boolean> => {
     if (secondsUntilResend > 0 || isResending) {
       return false;
     }
     setIsResending(true);
-    setError(null);
+    clearError();
     try {
       await requestEmailOtp({ email });
       setCode('');
       setSecondsUntilResend(OTP_RESEND_INTERVAL_SECONDS);
       return true;
     } catch (requestError) {
-      setError(mapApiError(requestError));
+      showError(mapApiError(requestError));
       return false;
     } finally {
       setIsResending(false);
     }
-  }, [email, isResending, secondsUntilResend]);
+  }, [clearError, email, isResending, secondsUntilResend, showError]);
 
   const verifyCode = useCallback(async (): Promise<boolean> => {
     if (code.length !== 6) {
-      setError({
-        code: 'invalid_otp',
+      showError({
+        code: 'incomplete_otp',
         message: 'Enter the complete 6-digit code.',
         status: 400,
         isRetryable: false,
@@ -72,17 +94,17 @@ export function useOtpVerify(email: string) {
       return false;
     }
     setIsVerifying(true);
-    setError(null);
+    clearError();
     try {
       await verifyEmailOtp({ email, otp: code });
       return true;
     } catch (verifyError) {
-      setError(mapApiError(verifyError));
+      showError(mapApiError(verifyError));
       return false;
     } finally {
       setIsVerifying(false);
     }
-  }, [code, email]);
+  }, [clearError, code, email, showError]);
 
   return {
     code,
@@ -94,5 +116,7 @@ export function useOtpVerify(email: string) {
     error,
     resendOtp,
     verifyCode,
+    isErrorSheetVisible,
+    dismissErrorSheet,
   };
 }
