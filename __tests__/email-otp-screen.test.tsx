@@ -1,7 +1,20 @@
 import React from 'react';
-import { Text } from 'react-native';
-import ReactTestRenderer from 'react-test-renderer';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
+import { AppApiError } from '../src/api/api-error';
+import { requestOtp, verifyOtp } from '../src/api/services/auth-service';
+import { VerifyOtpResponse } from '../src/types/auth';
 import { EmailOtpScreen } from '../src/screens/email-otp-screen';
+
+jest.mock('../src/api/services/auth-service', () => ({
+  requestOtp: jest.fn(),
+  verifyOtp: jest.fn(),
+}));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -17,103 +30,214 @@ jest.mock(
   () => require('react-native-safe-area-context/jest/mock').default,
 );
 
-async function renderScreen(onChangeEmail = jest.fn()) {
-  let tree!: ReactTestRenderer.ReactTestRenderer;
-  await ReactTestRenderer.act(async () => {
-    tree = ReactTestRenderer.create(
-      <EmailOtpScreen email="alex@example.com" onChangeEmail={onChangeEmail} />,
-    );
-  });
-  return tree;
-}
+jest.mock('../src/hooks/use-staggered-entrance', () => ({
+  useStaggeredEntrance: (count: number) =>
+    Array.from({ length: count }, () => ({})),
+}));
 
-function getText(tree: ReactTestRenderer.ReactTestRenderer): string {
-  return tree.root
-    .findAllByType(Text)
-    .map(node => node.props.children)
-    .flat(Infinity)
-    .join(' ');
-}
+jest.mock('../src/hooks/use-shake-animation', () => ({
+  useShakeAnimation: () => ({ shakeStyle: {}, shake: jest.fn() }),
+}));
 
-async function press(
-  tree: ReactTestRenderer.ReactTestRenderer,
-  accessibilityLabel: string,
-) {
-  const [button] = tree.root.findAllByProps({ accessibilityLabel });
-  await ReactTestRenderer.act(async () => {
-    await button.props.onPress();
-  });
-}
+jest.mock('../src/components/bottom-sheet', () => {
+  const ReactLib = require('react');
+  const { Text, View } = require('react-native');
 
-async function typeCode(
-  tree: ReactTestRenderer.ReactTestRenderer,
-  value: string,
-) {
-  const input = tree.root.findByProps({
-    accessibilityLabel: '6-digit email verification code',
-  });
-  await ReactTestRenderer.act(async () => {
-    input.props.onChangeText(value);
-  });
-}
+  return {
+    BottomSheet: ({
+      visible,
+      title,
+      children,
+      testID,
+    }: {
+      visible: boolean;
+      title?: string;
+      children: React.ReactNode;
+      testID?: string;
+    }) =>
+      visible
+        ? ReactLib.createElement(
+            View,
+            { testID },
+            title
+              ? ReactLib.createElement(
+                  Text,
+                  { accessibilityRole: 'header' },
+                  title,
+                )
+              : null,
+            children,
+          )
+        : null,
+  };
+});
 
-async function unmount(tree: ReactTestRenderer.ReactTestRenderer) {
-  await ReactTestRenderer.act(async () => {
-    tree.unmount();
-  });
-}
+const mockRequestOtp = jest.mocked(requestOtp);
+const mockVerifyOtp = jest.mocked(verifyOtp);
+const successfulVerification: VerifyOtpResponse = {
+  user: {
+    id: 'worker-1',
+    email: 'alex@example.com',
+    name: 'Alex Rivera',
+  },
+  tokens: {
+    accessToken: 'access-token',
+    refreshToken: 'refresh-token',
+    tokenType: 'Bearer',
+    expiresIn: 3600,
+  },
+};
 
 describe('EmailOtpScreen', () => {
-  test('shows the masked email and lets the user change it', async () => {
+  beforeEach(() => {
+    mockRequestOtp.mockReset();
+    mockVerifyOtp.mockReset();
+    mockVerifyOtp.mockResolvedValue(successfulVerification);
+  });
+
+  test('renders the code input, masked email, change action, and resend countdown', async () => {
     const onChangeEmail = jest.fn();
-    const tree = await renderScreen(onChangeEmail);
+    await render(
+      <EmailOtpScreen email="alex@example.com" onChangeEmail={onChangeEmail} />,
+    );
 
-    expect(getText(tree)).toContain('Check your inbox');
-    expect(getText(tree)).toContain('al•••@example.com');
+    expect(screen.getByText('Check your inbox')).toBeTruthy();
+    expect(screen.getByText('al•••@example.com')).toBeTruthy();
+    expect(
+      screen.getByLabelText('6-digit email verification code'),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Verify and continue' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Change email' })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Resend code in 01:00' }).props
+        .accessibilityState,
+    ).toEqual({ disabled: true, busy: false });
 
-    await press(tree, 'Change email');
+    await fireEvent.press(screen.getByRole('button', { name: 'Change email' }));
     expect(onChangeEmail).toHaveBeenCalledTimes(1);
-    await unmount(tree);
+    expect(mockVerifyOtp).not.toHaveBeenCalled();
   });
 
-  test('shows an error sheet for an incomplete code and keeps the inline error', async () => {
-    const tree = await renderScreen();
-    await typeCode(tree, '123');
-    await press(tree, 'Verify and continue');
+  test.each(['', '123'])(
+    'shows local validation for incomplete code "%s"',
+    async code => {
+      await render(
+        <EmailOtpScreen email="alex@example.com" onChangeEmail={jest.fn()} />,
+      );
+      if (code.length > 0) {
+        await fireEvent.changeText(
+          screen.getByLabelText('6-digit email verification code'),
+          code,
+        );
+      }
 
-    expect(getText(tree)).toContain('Code incomplete');
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Verify and continue' }),
+      );
 
-    await press(tree, 'Re-enter code');
-    const text = getText(tree);
-    expect(text).not.toContain('Code incomplete');
-    expect(text).toContain('Enter the complete 6-digit code.');
+      expect(
+        await screen.findByRole('header', { name: 'Code incomplete' }),
+      ).toBeTruthy();
+      expect(screen.getByRole('alert').props.children).toBe(
+        'Enter the complete 6-digit code.',
+      );
+      expect(mockVerifyOtp).not.toHaveBeenCalled();
 
-    // Typing again clears the error state.
-    await typeCode(tree, '1234');
-    expect(getText(tree)).not.toContain('Enter the complete 6-digit code.');
-    await unmount(tree);
-  });
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Re-enter code' }),
+      );
+      expect(
+        screen.queryByRole('header', { name: 'Code incomplete' }),
+      ).toBeNull();
+      expect(screen.getByRole('alert')).toBeTruthy();
 
-  test('shows an incorrect-code sheet when the server rejects the code', async () => {
-    const tree = await renderScreen();
-    await typeCode(tree, '000000');
-    await press(tree, 'Verify and continue');
+      await fireEvent.changeText(
+        screen.getByLabelText('6-digit email verification code'),
+        '123456',
+      );
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
 
-    expect(getText(tree)).toContain('Incorrect code');
-    expect(getText(tree)).toContain('The email code is invalid.');
-    await unmount(tree);
-  });
+  test('submits the email and six-digit code and clears the pending state on success', async () => {
+    let resolveVerification:
+      | ((response: VerifyOtpResponse) => void)
+      | undefined;
+    mockVerifyOtp.mockReturnValue(
+      new Promise(resolve => {
+        resolveVerification = resolve;
+      }),
+    );
+    await render(
+      <EmailOtpScreen email="alex@example.com" onChangeEmail={jest.fn()} />,
+    );
 
-  test('disables resend while the countdown is running', async () => {
-    const tree = await renderScreen();
-    const [resend] = tree.root.findAllByProps({
-      accessibilityLabel: 'Resend code in 01:00',
+    await fireEvent.changeText(
+      screen.getByLabelText('6-digit email verification code'),
+      '123456',
+    );
+    const verifyButton = screen.getByRole('button', {
+      name: 'Verify and continue',
+    });
+    fireEvent.press(verifyButton);
+
+    await waitFor(() => {
+      expect(mockVerifyOtp).toHaveBeenCalledWith({
+        email: 'alex@example.com',
+        otp: '123456',
+      });
+      expect(verifyButton.props.accessibilityState).toEqual({
+        disabled: true,
+        busy: true,
+      });
     });
 
-    expect(resend.props.accessibilityState).toEqual({
-      disabled: true,
-      busy: false,
+    await act(async () => {
+      resolveVerification?.(successfulVerification);
     });
-    await unmount(tree);
+    await waitFor(() => {
+      expect(verifyButton.props.accessibilityState).toEqual({
+        disabled: false,
+        busy: false,
+      });
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('header', { name: 'Incorrect code' })).toBeNull();
+  });
+
+  test('shows an error sheet and inline feedback when the service rejects a code', async () => {
+    const invalidCodeError: AppApiError = {
+      code: 'invalid_otp',
+      message: 'The email code is invalid.',
+      status: 401,
+      isRetryable: false,
+    };
+    mockVerifyOtp.mockRejectedValue(invalidCodeError);
+    await render(
+      <EmailOtpScreen email="alex@example.com" onChangeEmail={jest.fn()} />,
+    );
+
+    await fireEvent.changeText(
+      screen.getByLabelText('6-digit email verification code'),
+      '000000',
+    );
+    await act(async () => {
+      fireEvent.press(
+        screen.getByRole('button', { name: 'Verify and continue' }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(
+      await screen.findByRole('header', { name: 'Incorrect code' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('alert').props.children).toBe(
+      invalidCodeError.message,
+    );
+    expect(screen.getAllByText(/The email code is invalid/u)).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Re-enter code' })).toBeTruthy();
   });
 });

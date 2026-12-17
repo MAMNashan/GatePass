@@ -11,6 +11,8 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+const STORAGE_KEY = 'gatepass-auth-session';
+
 const user: AuthUser = {
   id: 'user-alex',
   email: 'alex@example.com',
@@ -24,55 +26,149 @@ const tokens: AuthTokens = {
   expiresIn: 900,
 };
 
-describe('auth session persistence', () => {
+const updatedTokens: AuthTokens = {
+  ...tokens,
+  accessToken: 'updated-access-token',
+  refreshToken: 'updated-refresh-token',
+  expiresIn: 1_800,
+};
+
+describe('useAuthStore session state and persistence', () => {
   beforeEach(() => {
-    useAuthStore.setState({
-      user: null,
-      tokens: null,
-      isRestoring: true,
-    });
     jest.mocked(AsyncStorage.getItem).mockReset().mockResolvedValue(null);
     jest.mocked(AsyncStorage.setItem).mockReset().mockResolvedValue(undefined);
     jest
       .mocked(AsyncStorage.removeItem)
       .mockReset()
       .mockResolvedValue(undefined);
+    useAuthStore.setState({
+      user: null,
+      tokens: null,
+      isRestoring: true,
+    });
+    jest.mocked(AsyncStorage.setItem).mockClear();
   });
 
-  test('persists user and tokens after OTP login', () => {
+  test('starts signed out and waiting for explicit session restoration', () => {
+    expect(useAuthStore.getState()).toMatchObject({
+      user: null,
+      tokens: null,
+      isRestoring: true,
+    });
+    expect(AsyncStorage.getItem).not.toHaveBeenCalled();
+  });
+
+  test('setSession updates and persists both user and tokens', () => {
     useAuthStore.getState().setSession(user, tokens);
 
-    const savedValue = jest.mocked(AsyncStorage.setItem).mock.calls.at(-1)?.[1];
-    expect(savedValue).toBeDefined();
-    expect(JSON.parse(savedValue ?? '{}')).toMatchObject({
-      state: { user, tokens },
-    });
-  });
-
-  test('restores a saved session from AsyncStorage', async () => {
-    jest.mocked(AsyncStorage.getItem).mockResolvedValue(
+    expect(useAuthStore.getState()).toMatchObject({ user, tokens });
+    expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+    expect(AsyncStorage.setItem).toHaveBeenCalledWith(
+      STORAGE_KEY,
       JSON.stringify({
         state: { user, tokens },
         version: 0,
       }),
     );
-
-    await useAuthStore.getState().restoreSession();
-
-    expect(useAuthStore.getState().user).toEqual(user);
-    expect(useAuthStore.getState().tokens).toEqual(tokens);
-    expect(useAuthStore.getState().isRestoring).toBe(false);
   });
 
-  test('clears and persists a cleared session on logout', () => {
+  test('setTokens replaces only tokens and persists the updated session', () => {
+    useAuthStore.getState().setSession(user, tokens);
+    useAuthStore.getState().setTokens(updatedTokens);
+
+    expect(useAuthStore.getState().user).toEqual(user);
+    expect(useAuthStore.getState().tokens).toEqual(updatedTokens);
+    const savedValue = jest.mocked(AsyncStorage.setItem).mock.calls.at(-1)?.[1];
+    expect(savedValue).toBe(
+      JSON.stringify({
+        state: { user, tokens: updatedTokens },
+        version: 0,
+      }),
+    );
+  });
+
+  test('clearSession clears and persists both session fields', () => {
     useAuthStore.getState().setSession(user, tokens);
     useAuthStore.getState().clearSession();
 
     expect(useAuthStore.getState().user).toBeNull();
     expect(useAuthStore.getState().tokens).toBeNull();
     const savedValue = jest.mocked(AsyncStorage.setItem).mock.calls.at(-1)?.[1];
-    expect(JSON.parse(savedValue ?? '{}')).toMatchObject({
-      state: { user: null, tokens: null },
+    expect(savedValue).toBe(
+      JSON.stringify({
+        state: { user: null, tokens: null },
+        version: 0,
+      }),
+    );
+  });
+
+  test('restoreSession loads persisted data and completes the restoring transition', async () => {
+    jest.mocked(AsyncStorage.getItem).mockResolvedValue(
+      JSON.stringify({
+        state: { user, tokens },
+        version: 0,
+      }),
+    );
+    useAuthStore.setState({ isRestoring: false });
+
+    const restore = useAuthStore.getState().restoreSession();
+    expect(useAuthStore.getState().isRestoring).toBe(true);
+
+    await restore;
+
+    expect(AsyncStorage.getItem).toHaveBeenCalledWith(STORAGE_KEY);
+    expect(useAuthStore.getState()).toMatchObject({
+      user,
+      tokens,
+      isRestoring: false,
+    });
+  });
+
+  test('coalesces concurrent restoration requests into one storage read', async () => {
+    let resolveRead!: (value: string | null) => void;
+    jest.mocked(AsyncStorage.getItem).mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveRead = resolve;
+        }),
+    );
+
+    const firstRestore = useAuthStore.getState().restoreSession();
+    const secondRestore = useAuthStore.getState().restoreSession();
+
+    expect(secondRestore).toBe(firstRestore);
+    expect(AsyncStorage.getItem).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().isRestoring).toBe(true);
+
+    resolveRead(
+      JSON.stringify({
+        state: { user, tokens },
+        version: 0,
+      }),
+    );
+    await Promise.all([firstRestore, secondRestore]);
+
+    expect(useAuthStore.getState()).toMatchObject({
+      user,
+      tokens,
+      isRestoring: false,
+    });
+  });
+
+  test('clears a stale session and completes restoration after a storage read error', async () => {
+    useAuthStore.getState().setSession(user, tokens);
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockRejectedValueOnce(new Error('Session read failed'));
+
+    await expect(
+      useAuthStore.getState().restoreSession(),
+    ).resolves.toBeUndefined();
+
+    expect(useAuthStore.getState()).toMatchObject({
+      user: null,
+      tokens: null,
+      isRestoring: false,
     });
   });
 });

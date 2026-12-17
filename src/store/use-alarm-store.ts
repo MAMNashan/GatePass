@@ -156,6 +156,7 @@ export const useAlarmStore = create<AlarmState>((set, get) => ({
       activeAlarm: null,
       markSafeStatus: 'idle',
       markSafeError: null,
+      lastSafeConfirmedAt: null,
     });
   },
 

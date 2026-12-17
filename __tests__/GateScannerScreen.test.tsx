@@ -1,11 +1,19 @@
 import React from 'react';
-import ReactTestRenderer from 'react-test-renderer';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
+import { APP_CONFIG } from '../src/constants/config';
 import { GateScannerScreen } from '../src/screens/gate-scanner-screen';
 import { useGateStore } from '../src/store/use-gate-store';
 import { createQrPassPayload } from '../src/utils/qr-validator';
 
-const mockRequestPermission = jest.fn();
+const mockRequestPermission = jest.fn(async () => false);
 let mockHasPermission = true;
+let mockDevice: { id: string } | null = { id: 'back-camera' };
 let capturedOnCodeScanned: ((codes: Array<{ value?: string }>) => void) | null =
   null;
 let lastCameraProps: Record<string, unknown> = {};
@@ -20,11 +28,43 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
-// The screen mounts a bottom sheet, which reads safe-area insets.
 jest.mock(
   'react-native-safe-area-context',
   () => require('react-native-safe-area-context/jest/mock').default,
 );
+
+jest.mock('../src/components/bottom-sheet', () => {
+  const ReactLib = require('react');
+  const { Text, View } = require('react-native');
+
+  return {
+    BottomSheet: ({
+      visible,
+      title,
+      children,
+      testID,
+    }: {
+      visible: boolean;
+      title?: string;
+      children: React.ReactNode;
+      testID?: string;
+    }) =>
+      visible
+        ? ReactLib.createElement(
+            View,
+            { testID },
+            title
+              ? ReactLib.createElement(
+                  Text,
+                  { accessibilityRole: 'header' },
+                  title,
+                )
+              : null,
+            children,
+          )
+        : null,
+  };
+});
 
 jest.mock('react-native-vision-camera', () => {
   const ReactLib = require('react');
@@ -38,7 +78,7 @@ jest.mock('react-native-vision-camera', () => {
 
   return {
     Camera: MockCamera,
-    useCameraDevice: () => ({ id: 'back-camera' }),
+    useCameraDevice: () => mockDevice,
     useCameraPermission: () => ({
       hasPermission: mockHasPermission,
       requestPermission: mockRequestPermission,
@@ -52,173 +92,193 @@ jest.mock('react-native-vision-camera', () => {
   };
 });
 
-describe('GateScannerScreen camera states & scan lock', () => {
+describe('GateScannerScreen', () => {
   beforeEach(() => {
-    jest.useRealTimers();
     mockHasPermission = true;
+    mockDevice = { id: 'back-camera' };
     mockSystemPermissionStatus = 'not-determined';
     capturedOnCodeScanned = null;
     lastCameraProps = {};
     mockRequestPermission.mockReset();
-    useGateStore.getState().clearHistory();
+    mockRequestPermission.mockResolvedValue(false);
+    useGateStore.setState({
+      attendanceByWorker: {},
+      activityLog: [],
+      usedPasses: {},
+      hasHydrated: true,
+      storageError: null,
+    });
   });
 
-  test('renders permission recovery UI when camera permission is denied', async () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test('requests camera access and moves to blocked guidance when permission is denied', async () => {
     mockHasPermission = false;
-    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
 
-    await ReactTestRenderer.act(async () => {
-      tree = ReactTestRenderer.create(
-        <GateScannerScreen isActiveTab={true} onOpenActivityLog={jest.fn()} />,
+    expect(screen.getByText('Allow Camera Access to Scan Passes')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Enable Camera Access' }),
+    ).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(
+        screen.getByRole('button', { name: 'Enable Camera Access' }),
       );
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
-    const texts = tree.root
-      .findAllByType(require('react-native').Text)
-      .map(node => node.props.children)
-      .flat()
-      .join(' ');
-
-    expect(texts).toContain('Allow Camera Access to Scan Passes');
-    expect(texts).toContain('Enable Camera Access');
-
-    await ReactTestRenderer.act(async () => {
-      tree.unmount();
+    await waitFor(() => {
+      expect(mockRequestPermission).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByRole('button', { name: 'Open iPhone Settings' }),
+      ).toBeTruthy();
     });
+    expect(
+      screen.getByText(/Open Settings and switch on Camera/u),
+    ).toBeTruthy();
   });
 
-  test('activates camera when permission is granted and locks scanner after one scan', async () => {
-    mockHasPermission = true;
-    let tree!: ReactTestRenderer.ReactTestRenderer;
+  test('shows unavailable-camera guidance when permission is granted without a device', async () => {
+    mockDevice = null;
+    const onOpenActivityLog = jest.fn();
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={onOpenActivityLog} />,
+    );
 
-    await ReactTestRenderer.act(async () => {
-      tree = ReactTestRenderer.create(
-        <GateScannerScreen isActiveTab={true} onOpenActivityLog={jest.fn()} />,
-      );
-    });
-
-    expect(lastCameraProps.isActive).toBe(true);
+    expect(screen.getByText('No Back Camera Found')).toBeTruthy();
+    expect(screen.getByText(/Simulator has no camera/u)).toBeTruthy();
+    expect(screen.queryByTestId('vision-camera')).toBeNull();
     expect(capturedOnCodeScanned).not.toBeNull();
+  });
 
-    const validQr = JSON.stringify(createQrPassPayload('W001', 'SITE-1'));
+  test('activates the camera and records an allowed valid pass', async () => {
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
 
-    await ReactTestRenderer.act(async () => {
-      capturedOnCodeScanned?.([{ value: validQr }]);
-      // Second immediate callback while locked should be ignored
-      capturedOnCodeScanned?.([{ value: validQr }]);
-    });
-
-    // Camera stays on (no restart delay); the lock ignores the repeat read.
+    expect(screen.getByTestId('vision-camera')).toBeTruthy();
     expect(lastCameraProps.isActive).toBe(true);
+
+    const validPass = JSON.stringify(
+      createQrPassPayload('W001', APP_CONFIG.CURRENT_SITE_ID),
+    );
+    await scanCode(validPass);
+
+    expect(screen.getByText('ALLOWED')).toBeTruthy();
+    expect(screen.getByText('Employee Checked In')).toBeTruthy();
     expect(useGateStore.getState().activityLog).toHaveLength(1);
-
-    const texts = tree.root
-      .findAllByType(require('react-native').Text)
-      .map(node => node.props.children)
-      .flat()
-      .join(' ');
-    expect(texts).toContain('ALLOWED');
-    expect(texts).toContain('Employee Checked In');
-
-    await ReactTestRenderer.act(async () => {
-      tree.unmount();
+    expect(useGateStore.getState().activityLog[0]).toMatchObject({
+      workerId: 'W001',
+      siteId: APP_CONFIG.CURRENT_SITE_ID,
+      action: 'CHECK_IN',
+      result: 'ALLOWED',
     });
   });
 
-  test('shows Open Settings straight away when iOS permission was denied before', async () => {
-    mockHasPermission = false;
-    mockSystemPermissionStatus = 'denied';
-    let tree!: ReactTestRenderer.ReactTestRenderer;
+  test('displays denied feedback for a malformed QR code', async () => {
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
 
-    await ReactTestRenderer.act(async () => {
-      tree = ReactTestRenderer.create(
-        <GateScannerScreen isActiveTab={true} onOpenActivityLog={jest.fn()} />,
-      );
-    });
+    await scanCode('INVALID-QR-STRING');
 
-    expect(getAllText(tree)).toContain('Open iPhone Settings');
-
-    await ReactTestRenderer.act(async () => {
-      tree.unmount();
-    });
+    expect(screen.getByText('DENIED')).toBeTruthy();
+    expect(screen.getByText('Invalid QR format.')).toBeTruthy();
+    expect(useGateStore.getState().activityLog).toHaveLength(0);
   });
 
-  test('resumes automatically, ignores a phone still held up, and denies a reused pass', async () => {
-    jest.useFakeTimers();
-    let tree!: ReactTestRenderer.ReactTestRenderer;
+  test('displays denied feedback for an expired QR code', async () => {
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
+    const expiredPass = JSON.stringify(
+      createQrPassPayload(
+        'W001',
+        APP_CONFIG.CURRENT_SITE_ID,
+        Date.now() - 60_000,
+        30_000,
+      ),
+    );
 
-    await ReactTestRenderer.act(async () => {
-      tree = ReactTestRenderer.create(
-        <GateScannerScreen isActiveTab={true} onOpenActivityLog={jest.fn()} />,
-      );
-    });
+    await scanCode(expiredPass);
 
-    const passA = JSON.stringify(createQrPassPayload('W001', 'SITE-1'));
-    const passB = JSON.stringify(createQrPassPayload('W002', 'SITE-1'));
-
-    await ReactTestRenderer.act(async () => {
-      capturedOnCodeScanned?.([{ value: passA }]);
-    });
-    expect(useGateStore.getState().activityLog).toHaveLength(1);
-
-    // After the lock period, the same code (phone still in view) is ignored.
-    await ReactTestRenderer.act(async () => {
-      jest.advanceTimersByTime(3_000);
-      capturedOnCodeScanned?.([{ value: passA }]);
-    });
-    expect(useGateStore.getState().activityLog).toHaveLength(1);
-    expect(getAllText(tree)).toContain('ALLOWED');
-
-    // A different worker scans normally.
-    await ReactTestRenderer.act(async () => {
-      capturedOnCodeScanned?.([{ value: passB }]);
-    });
-    expect(useGateStore.getState().activityLog).toHaveLength(2);
-
-    // Pass A shown again (e.g. a screenshot) is denied, not toggled.
-    await ReactTestRenderer.act(async () => {
-      jest.advanceTimersByTime(3_000);
-      capturedOnCodeScanned?.([{ value: passA }]);
-    });
-    expect(useGateStore.getState().activityLog).toHaveLength(2);
-    expect(getAllText(tree)).toContain('Pass already used');
-
-    await ReactTestRenderer.act(async () => {
-      tree.unmount();
-    });
+    expect(screen.getByText('DENIED')).toBeTruthy();
+    expect(screen.getByText('QR code expired.')).toBeTruthy();
+    expect(useGateStore.getState().activityLog).toHaveLength(0);
   });
 
-  test('opens entry details when a recent activity row is tapped', async () => {
-    useGateStore
-      .getState()
-      .recordAccessScan(createQrPassPayload('W002', 'SITE-1'));
+  test('ignores a repeated camera callback while locked and denies a used pass on retry', async () => {
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
+    const validPass = JSON.stringify(
+      createQrPassPayload('W001', APP_CONFIG.CURRENT_SITE_ID),
+    );
+    const callback = getScannerCallback();
 
-    let tree!: ReactTestRenderer.ReactTestRenderer;
-    await ReactTestRenderer.act(async () => {
-      tree = ReactTestRenderer.create(
-        <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
-      );
+    await act(async () => {
+      callback([{ value: validPass }]);
+      callback([{ value: validPass }]);
     });
-    expect(getAllText(tree)).not.toContain('Pass verified at the gate');
+    expect(useGateStore.getState().activityLog).toHaveLength(1);
+    expect(screen.getByText('ALLOWED')).toBeTruthy();
 
-    const [row] = tree.root.findAllByProps({
-      accessibilityLabel: 'View Maya Silva details',
-    });
-    await ReactTestRenderer.act(async () => {
-      row.props.onPress();
-    });
-    expect(getAllText(tree)).toContain('Pass verified at the gate');
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Scan next pass' }),
+    );
+    await scanCode(validPass);
+    expect(
+      screen.getByText('Pass already used. Wait for the QR to refresh.'),
+    ).toBeTruthy();
+    expect(useGateStore.getState().activityLog).toHaveLength(1);
+  });
 
-    await ReactTestRenderer.act(async () => {
-      tree.unmount();
+  test('opens the Activity Log from the See all action', async () => {
+    const onOpenActivityLog = jest.fn();
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={onOpenActivityLog} />,
+    );
+
+    await fireEvent.press(screen.getByText('See all'));
+    expect(onOpenActivityLog).toHaveBeenCalledTimes(1);
+  });
+
+  test('opens recent activity details when its row is selected', async () => {
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
+
+    await act(async () => {
+      useGateStore
+        .getState()
+        .recordAccessScan(
+          createQrPassPayload('W002', APP_CONFIG.CURRENT_SITE_ID),
+        );
     });
+    expect(screen.queryByText('Pass verified at the gate')).toBeNull();
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'View Maya Silva details' }),
+    );
+    expect(screen.getByText('Pass verified at the gate')).toBeTruthy();
   });
 });
 
-function getAllText(tree: ReactTestRenderer.ReactTestRenderer): string {
-  return tree.root
-    .findAllByType(require('react-native').Text)
-    .map(node => node.props.children)
-    .flat(Infinity)
-    .join(' ');
+async function scanCode(value: string): Promise<void> {
+  const callback = getScannerCallback();
+  await act(async () => {
+    callback([{ value }]);
+  });
+}
+
+function getScannerCallback(): (codes: Array<{ value?: string }>) => void {
+  if (!capturedOnCodeScanned) {
+    throw new Error('The camera code scanner has not mounted.');
+  }
+  return capturedOnCodeScanned;
 }

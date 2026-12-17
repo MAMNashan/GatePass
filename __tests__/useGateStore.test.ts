@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SAMPLE_CURRENT_WORKER } from '../src/constants/config';
 import {
   MAX_ACTIVITY_LOG_ENTRIES,
   useGateStore,
 } from '../src/store/use-gate-store';
-import { createQrPassPayload, validateQrCode } from '../src/utils/qr-validator';
+import { createQrPassPayload } from '../src/utils/qr-validator';
 
 jest.mock('@react-native-async-storage/async-storage', () => {
   let store: Record<string, string> = {};
@@ -24,122 +25,188 @@ jest.mock('@react-native-async-storage/async-storage', () => {
   };
 });
 
-describe('useGateStore attendance and persistence', () => {
+const STORAGE_KEY = 'gatepass-gate-storage';
+const NOW = 1_700_000_000_000;
+
+describe('useGateStore', () => {
   beforeEach(async () => {
     await AsyncStorage.clear();
-    useGateStore.getState().clearHistory();
+    useGateStore.setState({
+      currentWorker: SAMPLE_CURRENT_WORKER,
+      attendanceByWorker: {},
+      activityLog: [],
+      usedPasses: {},
+      hasHydrated: false,
+      storageError: null,
+    });
+    jest.mocked(AsyncStorage.getItem).mockClear();
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    jest.mocked(AsyncStorage.removeItem).mockClear();
   });
 
-  test('alternates CHECK_IN -> CHECK_OUT -> CHECK_IN across valid scans', () => {
-    const now = 1_700_000_000_000;
-    const payload = createQrPassPayload('W001', 'SITE-1', now, 30_000);
-
-    const first = useGateStore
-      .getState()
-      .recordAccessScan(payload, now + 1_000);
-    expect(first.action).toBe('CHECK_IN');
-    expect(useGateStore.getState().getWorkerStatus('W001')).toBe('CHECKED_IN');
-
-    const second = useGateStore
-      .getState()
-      .recordAccessScan(payload, now + 2_000);
-    expect(second.action).toBe('CHECK_OUT');
+  test('starts with clean attendance state and finishes hydration after storage loads', async () => {
+    expect(useGateStore.getState()).toMatchObject({
+      currentWorker: SAMPLE_CURRENT_WORKER,
+      attendanceByWorker: {},
+      activityLog: [],
+      usedPasses: {},
+      hasHydrated: false,
+      storageError: null,
+    });
     expect(useGateStore.getState().getWorkerStatus('W001')).toBe('CHECKED_OUT');
 
-    const third = useGateStore
-      .getState()
-      .recordAccessScan(payload, now + 3_000);
-    expect(third.action).toBe('CHECK_IN');
-    expect(useGateStore.getState().getWorkerStatus('W001')).toBe('CHECKED_IN');
-
-    // Latest entry first
-    const log = useGateStore.getState().activityLog;
-    expect(log).toHaveLength(3);
-    expect(log[0].action).toBe('CHECK_IN');
-    expect(log[1].action).toBe('CHECK_OUT');
-    expect(log[2].action).toBe('CHECK_IN');
-  });
-
-  test('denied QR validation never updates attendance or activity log', () => {
-    const now = 1_700_000_000_000;
-    const expiredPayload = createQrPassPayload(
-      'W001',
-      'SITE-1',
-      now - 60_000,
-      30_000,
-    );
-    const result = validateQrCode(
-      JSON.stringify(expiredPayload),
-      'SITE-1',
-      now,
-    );
-
-    expect(result.valid).toBe(false);
-    if (result.valid) {
-      useGateStore.getState().recordAccessScan(result.payload, now);
-    }
-
-    expect(useGateStore.getState().getWorkerStatus('W001')).toBe('CHECKED_OUT');
-    expect(useGateStore.getState().activityLog).toHaveLength(0);
-  });
-
-  test('persists attendance history to AsyncStorage and rehydrates it', async () => {
-    const now = 1_700_000_000_000;
-    const payload = createQrPassPayload('W002', 'SITE-1', now, 30_000);
-
-    useGateStore.getState().recordAccessScan(payload, now + 500);
-    // Wait for async storage write to flush
-    await Promise.resolve();
-
-    const savedSnapshot = await AsyncStorage.getItem('gatepass-gate-storage');
-    expect(savedSnapshot).not.toBeNull();
-
-    // Clear store in memory, restore saved snapshot to storage, then rehydrate
-    useGateStore.getState().clearHistory();
-    expect(useGateStore.getState().activityLog).toHaveLength(0);
-
-    await AsyncStorage.setItem(
-      'gatepass-gate-storage',
-      savedSnapshot as string,
-    );
     await useGateStore.persist.rehydrate();
 
-    expect(useGateStore.getState().getWorkerStatus('W002')).toBe('CHECKED_IN');
-    expect(useGateStore.getState().activityLog).toHaveLength(1);
-    expect(useGateStore.getState().activityLog[0].workerId).toBe('W002');
+    expect(useGateStore.getState().hasHydrated).toBe(true);
+    expect(useGateStore.getState().storageError).toBeNull();
+    expect(AsyncStorage.getItem).toHaveBeenCalledWith(STORAGE_KEY);
   });
 
-  test('remembers accepted passes and forgets them once expired', () => {
-    const now = 1_700_000_000_000;
-    const pass = createQrPassPayload('W001', 'SITE-1', now, 30_000);
-    const store = useGateStore.getState();
+  test('records independent worker attendance and keeps newest activity first', () => {
+    const first = useGateStore
+      .getState()
+      .recordAccessScan(
+        createQrPassPayload('W001', 'SITE-1', NOW, 30_000),
+        NOW + 1_000,
+      );
+    const second = useGateStore
+      .getState()
+      .recordAccessScan(
+        createQrPassPayload('W002', 'SITE-1', NOW + 1_000, 30_000),
+        NOW + 2_000,
+      );
+    const third = useGateStore
+      .getState()
+      .recordAccessScan(
+        createQrPassPayload('W001', 'SITE-1', NOW + 2_000, 30_000),
+        NOW + 3_000,
+      );
+    const state = useGateStore.getState();
 
-    expect(store.isPassAlreadyUsed(pass)).toBe(false);
-    store.recordAccessScan(pass, now + 1_000);
+    expect(first).toMatchObject({
+      workerId: 'W001',
+      workerName: 'Alex Perera (Sample)',
+      siteId: 'SITE-1',
+      action: 'CHECK_IN',
+      timestamp: NOW + 1_000,
+      result: 'ALLOWED',
+    });
+    expect(first.id).toMatch(/^W001-1700000001000-[a-z0-9]*$/u);
+    expect(second).toMatchObject({
+      workerId: 'W002',
+      workerName: 'Maya Silva (Sample)',
+      action: 'CHECK_IN',
+    });
+    expect(third.action).toBe('CHECK_OUT');
+    expect(state.attendanceByWorker).toEqual({
+      W001: 'CHECKED_OUT',
+      W002: 'CHECKED_IN',
+    });
+    expect(state.getWorkerStatus('W003')).toBe('CHECKED_OUT');
+    expect(state.activityLog).toEqual([third, second, first]);
+  });
+
+  test('tracks accepted passes and prunes them only after their expiry', () => {
+    const pass = createQrPassPayload('W001', 'SITE-1', NOW, 30_000);
+    const atExpiry = createQrPassPayload(
+      'W002',
+      'SITE-1',
+      pass.expiresAt,
+      30_000,
+    );
+    const afterExpiry = createQrPassPayload(
+      'W003',
+      'SITE-1',
+      pass.expiresAt + 1,
+      30_000,
+    );
+
+    expect(useGateStore.getState().isPassAlreadyUsed(pass)).toBe(false);
+    useGateStore.getState().recordAccessScan(pass, NOW);
     expect(useGateStore.getState().isPassAlreadyUsed(pass)).toBe(true);
 
-    // A later scan (after pass expiry) prunes the old entry
-    const later = createQrPassPayload('W002', 'SITE-1', now + 60_000, 30_000);
-    useGateStore.getState().recordAccessScan(later, now + 60_000);
+    useGateStore.getState().recordAccessScan(atExpiry, pass.expiresAt);
+    expect(useGateStore.getState().isPassAlreadyUsed(pass)).toBe(true);
+
+    useGateStore.getState().recordAccessScan(afterExpiry, pass.expiresAt + 1);
+    expect(useGateStore.getState().isPassAlreadyUsed(pass)).toBe(false);
+    expect(useGateStore.getState().isPassAlreadyUsed(afterExpiry)).toBe(true);
+  });
+
+  test('clearHistory clears attendance, activities, used passes, and storage errors', () => {
+    const pass = createQrPassPayload('W001', 'SITE-1', NOW, 30_000);
+    useGateStore.getState().recordAccessScan(pass, NOW);
+    useGateStore.getState().setStorageError('Read failed');
+    useGateStore.getState().clearHistory();
+
+    expect(useGateStore.getState()).toMatchObject({
+      attendanceByWorker: {},
+      activityLog: [],
+      usedPasses: {},
+      storageError: null,
+    });
+    expect(useGateStore.getState().getWorkerStatus('W001')).toBe('CHECKED_OUT');
     expect(useGateStore.getState().isPassAlreadyUsed(pass)).toBe(false);
   });
 
-  test('caps the saved activity log size', () => {
-    const now = 1_700_000_000_000;
-    for (let i = 0; i < MAX_ACTIVITY_LOG_ENTRIES + 5; i++) {
-      const pass = createQrPassPayload('W001', 'SITE-1', now + i, 30_000);
-      useGateStore.getState().recordAccessScan(pass, now + i);
+  test('persists only attendance and activity history, then restores them', async () => {
+    const pass = createQrPassPayload('W002', 'SITE-1', NOW, 30_000);
+    useGateStore.getState().recordAccessScan(pass, NOW + 500);
+
+    const savedSnapshot = await AsyncStorage.getItem(STORAGE_KEY);
+    expect(savedSnapshot).not.toBeNull();
+    if (savedSnapshot === null) {
+      throw new Error('Expected the gate store snapshot to be saved.');
     }
-    expect(useGateStore.getState().activityLog).toHaveLength(
-      MAX_ACTIVITY_LOG_ENTRIES,
-    );
+
+    const savedState = JSON.parse(savedSnapshot) as {
+      state: {
+        attendanceByWorker: Record<string, string>;
+        activityLog: ReturnType<typeof useGateStore.getState>['activityLog'];
+      };
+      version: number;
+    };
+    expect(savedState).toStrictEqual({
+      state: {
+        attendanceByWorker: { W002: 'CHECKED_IN' },
+        activityLog: useGateStore.getState().activityLog,
+      },
+      version: 0,
+    });
+
+    useGateStore.getState().clearHistory();
+    await AsyncStorage.setItem(STORAGE_KEY, savedSnapshot);
+    await useGateStore.persist.rehydrate();
+
+    expect(useGateStore.getState().attendanceByWorker).toEqual({
+      W002: 'CHECKED_IN',
+    });
+    expect(useGateStore.getState().activityLog).toHaveLength(1);
+    expect(useGateStore.getState().activityLog[0]).toMatchObject({
+      workerId: 'W002',
+      timestamp: NOW + 500,
+    });
+    expect(useGateStore.getState().usedPasses).toEqual({});
+    expect(useGateStore.getState().hasHydrated).toBe(true);
   });
 
-  test('stops the loading state even when saved data cannot be read', async () => {
-    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(
-      new Error('Disk read failed'),
-    );
-    useGateStore.setState({ hasHydrated: false, storageError: null });
+  test('caps history at the configured maximum and retains the newest entries', () => {
+    for (let index = 0; index < MAX_ACTIVITY_LOG_ENTRIES + 5; index += 1) {
+      const timestamp = NOW + index;
+      const pass = createQrPassPayload('W001', 'SITE-1', timestamp, 30_000);
+      useGateStore.getState().recordAccessScan(pass, timestamp);
+    }
+
+    const activityLog = useGateStore.getState().activityLog;
+    expect(activityLog).toHaveLength(MAX_ACTIVITY_LOG_ENTRIES);
+    expect(activityLog[0].timestamp).toBe(NOW + MAX_ACTIVITY_LOG_ENTRIES + 4);
+    expect(activityLog.at(-1)?.timestamp).toBe(NOW + 5);
+  });
+
+  test('records storage read failures and leaves hydration complete', async () => {
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockRejectedValueOnce(new Error('Disk read failed'));
 
     await useGateStore.persist.rehydrate();
 
