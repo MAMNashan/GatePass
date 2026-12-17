@@ -8,13 +8,11 @@ import {
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import Svg, { Circle } from 'react-native-svg';
-import { AppButton } from '../components/app-button';
 import { CustomButton } from '../components/custom-button';
 import { CustomCard } from '../components/custom-card';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import { ScreenHeader } from '../components/screen-header';
-import { StatusBadge } from '../components/status-badge';
 import {
   CARD_SHADOW,
   COLORS,
@@ -42,9 +40,7 @@ export function WorkerPassScreen() {
     ringColor,
     initials,
     isCheckedIn,
-    safety,
     regeneratePass,
-    logout,
   } = useWorkerPass();
   const qrSize = Math.min(Math.max(width - 140, 180), 250);
 
@@ -54,21 +50,7 @@ export function WorkerPassScreen() {
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      <ScreenHeader
-        title="My Pass"
-        subtitle="Show this at the site gate"
-        right={
-          <View style={styles.headerActions}>
-            <StatusBadge label={safety.label} tone={safety.tone} />
-            <AppButton
-              label="Log out"
-              onPress={logout}
-              variant="ghost"
-              size="sm"
-            />
-          </View>
-        }
-      />
+      <ScreenHeader title="My Pass" subtitle="Show this at the site gate" />
 
       <View style={styles.passCard}>
         {/* Navy identity section */}
@@ -219,10 +201,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
-  },
-  headerActions: {
-    alignItems: 'flex-end',
-    gap: SPACING.xs,
   },
   content: {
     padding: SPACING.lg,

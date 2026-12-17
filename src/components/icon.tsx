@@ -1,5 +1,6 @@
 import React from 'react';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { COLORS } from '../constants/theme';
 
 /**
  * Small line-icon set drawn with react-native-svg (already a dependency),
@@ -142,7 +143,7 @@ interface IconProps {
 export function Icon({
   name,
   size = 22,
-  color = '#0B1B3A',
+  color = COLORS.textPrimary,
   strokeWidth = 2,
 }: IconProps) {
   const shape: IconShape = ICONS[name];

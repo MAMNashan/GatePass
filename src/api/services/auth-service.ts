@@ -1,4 +1,5 @@
 import { apiClient } from '../mocks/mock-api';
+import { useAlarmStore } from '../../store/use-alarm-store';
 import { useAuthStore } from '../../store/use-auth-store';
 import {
   RequestOtpRequest,
@@ -32,4 +33,14 @@ export async function verifyOtp(
 export async function getCurrentWorker(): Promise<WorkerResponse> {
   const { data } = await apiClient.get<WorkerResponse>('/workers/me');
   return data;
+}
+
+/**
+ * Ends the signed-in session: clears user/tokens, removes the persisted
+ * session and resets alarm state. On-device attendance history is kept.
+ */
+export async function logout(): Promise<void> {
+  useAuthStore.getState().clearSession();
+  useAlarmStore.getState().resetAlarms();
+  await useAuthStore.persist.clearStorage();
 }

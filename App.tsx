@@ -20,6 +20,7 @@ import { BottomTabNavigator } from './src/navigation/bottom-tab-navigator';
 import { ActivityLogScreen } from './src/screens/activity-log-screen';
 import { EmergencyScreen } from './src/screens/emergency-screen';
 import { GateScannerScreen } from './src/screens/gate-scanner-screen';
+import { ProfileScreen } from './src/screens/profile-screen';
 import { WorkerPassScreen } from './src/screens/worker-pass-screen';
 import {
   connectMQTT,
@@ -138,7 +139,9 @@ export function App() {
                   />
                 ) : null}
                 {activeTab === 'Activity' ? <ActivityLogScreen /> : null}
+                {/* Alerts tab is hidden for Demo 1; screen kept for the alarm milestones. */}
                 {activeTab === 'Emergency' ? <EmergencyScreen /> : null}
+                {activeTab === 'Profile' ? <ProfileScreen /> : null}
               </View>
 
               <BottomTabNavigator

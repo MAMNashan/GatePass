@@ -54,7 +54,7 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     ...TYPOGRAPHY.caption,
-    marginTop: 1,
+    marginTop: 2,
     color: COLORS.textMuted,
   },
   right: {

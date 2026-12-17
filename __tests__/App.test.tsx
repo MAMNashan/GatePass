@@ -245,9 +245,21 @@ test('completes onboarding, email OTP login, and logout navigation', async () =>
   });
   await pressButton('Verify and continue');
   expect(getAllText(tree)).toContain('My Pass');
-  expect(getAllText(tree)).toContain('Alerts');
+
+  // Alerts is hidden from navigation; Profile takes its place.
+  const tabLabels = tree.root
+    .findAllByProps({ accessibilityRole: 'tab' })
+    .map(tab => tab.props.accessibilityLabel);
+  expect(tabLabels).toContain('Profile');
+  expect(tabLabels).not.toContain('Alerts');
+
+  await pressButton('Profile');
+  expect(getAllText(tree)).toContain('alex@example.com');
 
   await pressButton('Log out');
+  expect(getAllText(tree)).toContain('Log out of GatePass?');
+
+  await pressButton('Confirm log out');
   expect(getAllText(tree)).toContain('Continue with email');
 
   await ReactTestRenderer.act(async () => {

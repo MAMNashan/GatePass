@@ -3,10 +3,26 @@ import { Text } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { ActivityLogScreen } from '../src/screens/activity-log-screen';
 import { useActivityLog } from '../src/hooks/use-activity-log';
+import { ActivityLogEntry } from '../src/types/gatepass';
 
 jest.mock('../src/hooks/use-activity-log', () => ({
   useActivityLog: jest.fn(),
 }));
+
+jest.mock(
+  'react-native-safe-area-context',
+  () => require('react-native-safe-area-context/jest/mock').default,
+);
+
+const entry: ActivityLogEntry = {
+  id: 'W002-1',
+  workerId: 'W002',
+  workerName: 'Maya Silva (Sample)',
+  siteId: 'SITE-1',
+  action: 'CHECK_IN',
+  timestamp: Date.now(),
+  result: 'ALLOWED',
+};
 
 function createActivityLogState(
   overrides: Partial<ReturnType<typeof useActivityLog>> = {},
@@ -21,6 +37,9 @@ function createActivityLogState(
     refreshing: false,
     handleRefresh: jest.fn(),
     handleConfirmClear: jest.fn(),
+    selectedEntry: null,
+    selectEntry: jest.fn(),
+    closeEntry: jest.fn(),
     ...overrides,
   };
 }
@@ -87,6 +106,57 @@ describe('ActivityLogScreen states', () => {
       retryButton.props.onPress();
     });
     expect(handleRefresh).toHaveBeenCalledTimes(1);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('opens entry details when an activity row is pressed', async () => {
+    const selectEntry = jest.fn();
+    jest.mocked(useActivityLog).mockReturnValue(
+      createActivityLogState({
+        activityLog: [entry],
+        sections: [{ title: 'Today', data: [entry] }],
+        selectEntry,
+      }),
+    );
+
+    const tree = await renderScreen();
+    const row = tree.root.findByProps({
+      accessibilityLabel: 'View Maya Silva details',
+    });
+    await ReactTestRenderer.act(async () => {
+      row.props.onPress();
+    });
+    expect(selectEntry).toHaveBeenCalledWith(entry);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('shows the detail sheet for the selected entry and closes it', async () => {
+    const closeEntry = jest.fn();
+    jest.mocked(useActivityLog).mockReturnValue(
+      createActivityLogState({
+        activityLog: [entry],
+        sections: [{ title: 'Today', data: [entry] }],
+        selectedEntry: entry,
+        closeEntry,
+      }),
+    );
+
+    const tree = await renderScreen();
+    const text = getText(tree);
+    expect(text).toContain('Worker ID');
+    expect(text).toContain('Pass verified at the gate');
+
+    const doneButton = tree.root.findByProps({ accessibilityLabel: 'Done' });
+    await ReactTestRenderer.act(async () => {
+      doneButton.props.onPress();
+    });
+    expect(closeEntry).toHaveBeenCalledTimes(1);
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();

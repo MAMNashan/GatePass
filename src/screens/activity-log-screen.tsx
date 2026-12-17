@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { ActivityDetailSheet } from '../components/activity-detail-sheet';
 import { ActivityRow } from '../components/activity-row';
 import { CustomCard } from '../components/custom-card';
 import { Icon, IconName } from '../components/icon';
@@ -14,10 +15,10 @@ import { LoadingIndicator } from '../components/loading-indicator';
 import { ScreenHeader } from '../components/screen-header';
 import { StatusBanner } from '../components/status-banner';
 import {
-  CARD_SHADOW,
   COLORS,
   RADIUS,
   SPACING,
+  SURFACES,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useActivityLog } from '../hooks/use-activity-log';
@@ -33,6 +34,9 @@ export function ActivityLogScreen() {
     refreshing,
     handleRefresh,
     handleConfirmClear,
+    selectedEntry,
+    selectEntry,
+    closeEntry,
   } = useActivityLog();
 
   if (!hasHydrated) {
@@ -69,7 +73,11 @@ export function ActivityLogScreen() {
             index === section.data.length - 1 && styles.rowLast,
           ]}
         >
-          <ActivityRow entry={item} isFirst={index === 0} />
+          <ActivityRow
+            entry={item}
+            isFirst={index === 0}
+            onPress={() => selectEntry(item)}
+          />
         </View>
       )}
       ListHeaderComponent={
@@ -137,6 +145,10 @@ export function ActivityLogScreen() {
           </Text>
         </CustomCard>
       }
+      ListFooterComponent={
+        // The sheet is a Modal, so it renders above the list wherever it mounts.
+        <ActivityDetailSheet entry={selectedEntry} onClose={closeEntry} />
+      }
     />
   );
 }
@@ -194,12 +206,10 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   statTile: {
+    ...SURFACES.card,
     flex: 1,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
     padding: SPACING.md,
     gap: 4,
-    ...CARD_SHADOW,
   },
   statValue: {
     fontSize: 24,
@@ -219,12 +229,17 @@ const styles = StyleSheet.create({
   rowWrap: {
     backgroundColor: COLORS.surface,
     paddingHorizontal: SPACING.lg,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: COLORS.border,
   },
   rowFirst: {
+    borderTopWidth: 1,
     borderTopLeftRadius: RADIUS.lg,
     borderTopRightRadius: RADIUS.lg,
   },
   rowLast: {
+    borderBottomWidth: 1,
     borderBottomLeftRadius: RADIUS.lg,
     borderBottomRightRadius: RADIUS.lg,
   },

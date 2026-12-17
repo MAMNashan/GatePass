@@ -95,7 +95,7 @@ export function CustomButton({
 
 const styles = StyleSheet.create({
   base: {
-    borderRadius: RADIUS.md + 2,
+    borderRadius: RADIUS.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -126,22 +126,22 @@ const sizeStyles = StyleSheet.create({
     borderRadius: RADIUS.md,
   },
   md: {
-    minHeight: 50,
+    minHeight: 48,
     paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.md,
   },
   lg: {
-    minHeight: 60,
+    minHeight: 56,
     paddingHorizontal: SPACING.xl,
     paddingVertical: SPACING.lg,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.md,
   },
 });
 
 const textSizeStyles = StyleSheet.create({
   sm: { fontSize: 13 },
   md: { fontSize: 15 },
-  lg: { fontSize: 18, fontWeight: '800', letterSpacing: 0.4 },
+  lg: { fontSize: 17, fontWeight: '700', letterSpacing: 0.2 },
 });
 
 const variantStyles = StyleSheet.create({

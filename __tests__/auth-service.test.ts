@@ -5,8 +5,16 @@ import {
   MOCK_ERROR_REFRESH_TOKEN,
   mockApiAdapter,
 } from '../src/api/mocks/mock-api';
-import { getCurrentWorker, verifyOtp } from '../src/api/services/auth-service';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  getCurrentWorker,
+  logout,
+  verifyOtp,
+} from '../src/api/services/auth-service';
+import { useAlarmStore } from '../src/store/use-alarm-store';
 import { useAuthStore } from '../src/store/use-auth-store';
+import { useGateStore } from '../src/store/use-gate-store';
+import { ActivityLogEntry } from '../src/types/gatepass';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -138,5 +146,34 @@ describe('Axios auth interceptors', () => {
         isRetryable: true,
       },
     );
+  });
+});
+
+describe('logout', () => {
+  const savedEntry: ActivityLogEntry = {
+    id: 'W001-1',
+    workerId: 'W001',
+    siteId: 'SITE-1',
+    action: 'CHECK_IN',
+    timestamp: 1_700_000_000_000,
+    result: 'ALLOWED',
+  };
+
+  test('clears the session and alarms but keeps attendance history', async () => {
+    setSession('access-token', 'refresh-token');
+    useAlarmStore.getState().receiveAlarm({ alarmId: 'ALARM001' });
+    useGateStore.setState({ activityLog: [savedEntry] });
+    expect(useAlarmStore.getState().activeAlarm).not.toBeNull();
+    jest.mocked(AsyncStorage.removeItem).mockClear();
+
+    await logout();
+
+    expect(useAuthStore.getState().user).toBeNull();
+    expect(useAuthStore.getState().tokens).toBeNull();
+    expect(useAlarmStore.getState().activeAlarm).toBeNull();
+    expect(AsyncStorage.removeItem).toHaveBeenCalledWith(
+      'gatepass-auth-session',
+    );
+    expect(useGateStore.getState().activityLog).toEqual([savedEntry]);
   });
 });

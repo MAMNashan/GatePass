@@ -36,6 +36,9 @@ export function useActivityLog() {
   const clearHistory = useGateStore(state => state.clearHistory);
   const setStorageError = useGateStore(state => state.setStorageError);
   const [refreshing, setRefreshing] = useState(false);
+  const [selectedEntry, setSelectedEntry] = useState<ActivityLogEntry | null>(
+    null,
+  );
 
   const sections = useMemo(() => groupByDay(activityLog), [activityLog]);
   const checkedInCount = Object.values(attendanceByWorker).filter(
@@ -71,6 +74,14 @@ export function useActivityLog() {
     );
   }, [clearHistory]);
 
+  const selectEntry = useCallback((entry: ActivityLogEntry) => {
+    setSelectedEntry(entry);
+  }, []);
+
+  const closeEntry = useCallback(() => {
+    setSelectedEntry(null);
+  }, []);
+
   return {
     activityLog,
     sections,
@@ -81,5 +92,8 @@ export function useActivityLog() {
     refreshing,
     handleRefresh,
     handleConfirmClear,
+    selectedEntry,
+    selectEntry,
+    closeEntry,
   };
 }

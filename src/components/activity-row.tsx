@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { ActivityLogEntry } from '../types/gatepass';
 import { formatDate, formatTime } from '../utils/date-formatter';
@@ -9,6 +9,8 @@ interface ActivityRowProps {
   entry: ActivityLogEntry;
   showDate?: boolean;
   isFirst?: boolean;
+  /** When set, the row becomes pressable (e.g. to open entry details). */
+  onPress?: () => void;
 }
 
 /** One check-in / check-out line, shared by the Scanner and Activity screens. */
@@ -16,13 +18,14 @@ export function ActivityRow({
   entry,
   showDate = false,
   isFirst = false,
+  onPress,
 }: ActivityRowProps) {
   const isCheckIn = entry.action === 'CHECK_IN';
   const tint = isCheckIn ? COLORS.success : COLORS.primary;
   const displayName =
     entry.workerName?.replace(' (Sample)', '') ?? entry.workerId;
 
-  return (
+  const content = (
     <View style={[styles.row, !isFirst && styles.divider]}>
       <View
         style={[
@@ -60,6 +63,21 @@ export function ActivityRow({
         </Text>
       </View>
     </View>
+  );
+
+  if (!onPress) {
+    return content;
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`View ${displayName} details`}
+      onPress={onPress}
+      style={({ pressed }) => pressed && styles.pressed}
+    >
+      {content}
+    </Pressable>
   );
 }
 
@@ -103,5 +121,8 @@ const styles = StyleSheet.create({
   time: {
     ...TYPOGRAPHY.caption,
     fontVariant: ['tabular-nums'],
+  },
+  pressed: {
+    opacity: 0.6,
   },
 });

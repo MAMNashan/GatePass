@@ -1,6 +1,6 @@
 import React, { ReactNode } from 'react';
 import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
-import { CARD_SHADOW, COLORS, RADIUS, SPACING } from '../constants/theme';
+import { SURFACES } from '../constants/theme';
 
 interface CustomCardProps {
   children: ReactNode;
@@ -13,11 +13,6 @@ export function CustomCard({ children, style }: CustomCardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.border,
-    ...CARD_SHADOW,
+    ...SURFACES.card,
   },
 });

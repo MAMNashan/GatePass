@@ -2,11 +2,17 @@ import React from 'react';
 import { ActivityIndicator, Text } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { AppButton } from '../src/components/app-button';
+import { BottomSheet } from '../src/components/bottom-sheet';
 import { ListRow } from '../src/components/list-row';
 import {
   StatusBanner,
   StatusBannerVariant,
 } from '../src/components/status-banner';
+
+jest.mock(
+  'react-native-safe-area-context',
+  () => require('react-native-safe-area-context/jest/mock').default,
+);
 
 async function render(element: React.ReactElement) {
   let tree!: ReactTestRenderer.ReactTestRenderer;
@@ -144,6 +150,35 @@ describe('ListRow', () => {
     expect(() =>
       tree.root.findByProps({ accessibilityRole: 'button' }),
     ).toThrow();
+    await unmount(tree);
+  });
+});
+
+describe('BottomSheet', () => {
+  test('renders its title and content and closes from the scrim', async () => {
+    const onClose = jest.fn();
+    const tree = await render(
+      <BottomSheet visible title="Entry details" onClose={onClose}>
+        <Text>Sheet body</Text>
+      </BottomSheet>,
+    );
+
+    expect(getText(tree)).toContain('Entry details');
+    expect(getText(tree)).toContain('Sheet body');
+    const scrim = tree.root.findByProps({ accessibilityLabel: 'Close sheet' });
+    await ReactTestRenderer.act(async () => scrim.props.onPress());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await unmount(tree);
+  });
+
+  test('renders no content while hidden', async () => {
+    const tree = await render(
+      <BottomSheet visible={false} title="Entry details" onClose={jest.fn()}>
+        <Text>Sheet body</Text>
+      </BottomSheet>,
+    );
+
+    expect(getText(tree)).not.toContain('Sheet body');
     await unmount(tree);
   });
 });

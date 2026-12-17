@@ -1,0 +1,122 @@
+import React from 'react';
+import { Text } from 'react-native';
+import ReactTestRenderer from 'react-test-renderer';
+import { ProfileViewModel, useProfile } from '../src/hooks/use-profile';
+import { ProfileScreen } from '../src/screens/profile-screen';
+
+jest.mock('../src/hooks/use-profile', () => ({
+  useProfile: jest.fn(),
+}));
+
+jest.mock(
+  'react-native-safe-area-context',
+  () => require('react-native-safe-area-context/jest/mock').default,
+);
+
+function createProfileState(
+  overrides: Partial<ProfileViewModel> = {},
+): ProfileViewModel {
+  return {
+    initials: 'AP',
+    name: 'Alex Perera',
+    email: 'alex@example.com',
+    accountId: 'user-alex',
+    workerId: 'W001',
+    role: 'Field Engineer',
+    department: 'Site Operations',
+    siteId: 'SITE-1',
+    sessionLabel: 'Signed in',
+    sessionTone: 'success',
+    isLogoutSheetOpen: false,
+    isLoggingOut: false,
+    openLogoutSheet: jest.fn(),
+    closeLogoutSheet: jest.fn(),
+    confirmLogout: jest.fn(async () => undefined),
+    ...overrides,
+  };
+}
+
+function getText(tree: ReactTestRenderer.ReactTestRenderer): string {
+  return tree.root
+    .findAllByType(Text)
+    .map(node => node.props.children)
+    .flat(Infinity)
+    .join(' ');
+}
+
+async function renderScreen() {
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    tree = ReactTestRenderer.create(<ProfileScreen />);
+  });
+  return tree;
+}
+
+async function press(
+  tree: ReactTestRenderer.ReactTestRenderer,
+  accessibilityLabel: string,
+) {
+  const button = tree.root.findByProps({ accessibilityLabel });
+  await ReactTestRenderer.act(async () => {
+    await button.props.onPress();
+  });
+}
+
+describe('ProfileScreen', () => {
+  test('shows user, work and session details', async () => {
+    jest.mocked(useProfile).mockReturnValue(createProfileState());
+
+    const tree = await renderScreen();
+    const text = getText(tree);
+    expect(text).toContain('Alex Perera');
+    expect(text).toContain('alex@example.com');
+    expect(text).toContain('W001');
+    expect(text).toContain('Field Engineer');
+    expect(text).toContain('Signed in');
+    expect(text).not.toContain('Log out of GatePass?');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('opens the logout confirmation from the Log out button', async () => {
+    const openLogoutSheet = jest.fn();
+    jest
+      .mocked(useProfile)
+      .mockReturnValue(createProfileState({ openLogoutSheet }));
+
+    const tree = await renderScreen();
+    await press(tree, 'Log out');
+    expect(openLogoutSheet).toHaveBeenCalledTimes(1);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('confirms or cancels logout from the confirmation sheet', async () => {
+    const confirmLogout = jest.fn(async () => undefined);
+    const closeLogoutSheet = jest.fn();
+    jest.mocked(useProfile).mockReturnValue(
+      createProfileState({
+        isLogoutSheetOpen: true,
+        confirmLogout,
+        closeLogoutSheet,
+      }),
+    );
+
+    const tree = await renderScreen();
+    expect(getText(tree)).toContain('Log out of GatePass?');
+
+    await press(tree, 'Cancel');
+    expect(closeLogoutSheet).toHaveBeenCalledTimes(1);
+
+    await press(tree, 'Confirm log out');
+    expect(confirmLogout).toHaveBeenCalledTimes(1);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+});

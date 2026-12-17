@@ -47,7 +47,7 @@ const toneContainerStyles = StyleSheet.create({
   },
   info: {
     backgroundColor: COLORS.primaryLight,
-    borderColor: '#BFD3FE',
+    borderColor: COLORS.primaryBorder,
   },
   success: {
     backgroundColor: COLORS.successLight,

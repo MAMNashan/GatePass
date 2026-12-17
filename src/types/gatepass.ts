@@ -79,4 +79,9 @@ export interface MarkSafePayload {
   time: number;
 }
 
-export type RootTab = 'WorkerPass' | 'GateScanner' | 'Activity' | 'Emergency';
+export type RootTab =
+  | 'WorkerPass'
+  | 'GateScanner'
+  | 'Activity'
+  | 'Emergency'
+  | 'Profile';

@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text } from 'react-native';
-import { COLORS } from '../constants/theme';
+import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { GatePassLogo } from './gate-pass-logo';
 
 /** Must match the logo size in ios/GatePass/LaunchScreen.storyboard. */
 export const SPLASH_LOGO_SIZE = 112;
+const PROGRESS_WIDTH = 72;
 
 interface AnimatedSplashScreenProps {
   /** True once the app is ready (saved data loaded). */
@@ -116,6 +117,23 @@ export function AnimatedSplashScreen({
           GATE<Text style={styles.nameAccent}>PASS</Text>
         </Text>
         <Text style={styles.tagline}>SMART SITE ACCESS</Text>
+        <View style={styles.progressTrack}>
+          <Animated.View
+            style={[
+              styles.progressFill,
+              {
+                transform: [
+                  {
+                    translateX: textIn.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-PROGRESS_WIDTH, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          />
+        </View>
       </Animated.View>
     </Animated.View>
   );
@@ -134,22 +152,35 @@ const styles = StyleSheet.create({
     top: '50%',
     marginTop: SPLASH_LOGO_SIZE / 2 + 20,
     alignItems: 'center',
-    gap: 6,
+    gap: SPACING.sm,
   },
   name: {
-    fontSize: 34,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-    color: COLORS.white,
+    ...TYPOGRAPHY.display,
+    fontSize: 32,
+    letterSpacing: 1.4,
+    color: COLORS.textOnDark,
   },
   nameAccent: {
     color: COLORS.brandCyan,
   },
   tagline: {
-    fontSize: 13,
-    fontWeight: '600',
-    letterSpacing: 2,
-    textTransform: 'uppercase',
+    ...TYPOGRAPHY.overline,
+    fontSize: 12,
+    letterSpacing: 2.4,
     color: COLORS.textOnDarkMuted,
+  },
+  progressTrack: {
+    width: PROGRESS_WIDTH,
+    height: 3,
+    marginTop: SPACING.md,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    width: PROGRESS_WIDTH,
+    height: 3,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.brandCyan,
   },
 });

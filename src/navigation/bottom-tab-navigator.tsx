@@ -16,7 +16,16 @@ const TABS: TabItem[] = [
   { key: 'GateScanner', label: 'Scanner', icon: 'scan' },
   { key: 'Activity', label: 'Activity', icon: 'activity' },
   { key: 'Emergency', label: 'Alerts', icon: 'siren' },
+  { key: 'Profile', label: 'Profile', icon: 'user' },
 ];
+
+/**
+ * Tabs kept in code but hidden from navigation. Alerts returns with the
+ * alarm milestones; the emergency overlay still shows live alarms meanwhile.
+ */
+const HIDDEN_TABS: ReadonlySet<RootTab> = new Set<RootTab>(['Emergency']);
+
+const VISIBLE_TABS = TABS.filter(tab => !HIDDEN_TABS.has(tab.key));
 
 interface BottomTabNavigatorProps {
   activeTab: RootTab;
@@ -39,7 +48,7 @@ export function BottomTabNavigator({
         { paddingBottom: Math.max(insets.bottom, SPACING.sm) },
       ]}
     >
-      {TABS.map(tab => {
+      {VISIBLE_TABS.map(tab => {
         const isActive = tab.key === activeTab;
         const showBadge = tab.key === 'Emergency' && emergencyBadgeCount > 0;
         const tint = isActive ? COLORS.primary : COLORS.textMuted;
@@ -112,9 +121,10 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 11,
     fontWeight: '600',
+    letterSpacing: 0.1,
   },
   labelActive: {
-    fontWeight: '800',
+    fontWeight: '700',
   },
   badge: {
     position: 'absolute',
