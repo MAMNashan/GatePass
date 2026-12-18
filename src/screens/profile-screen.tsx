@@ -5,6 +5,7 @@ import { CustomButton } from '../components/custom-button';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import { ListRow } from '../components/list-row';
+import { MockProfileAvatar } from '../components/mock-profile-avatar';
 import { ScreenHeader } from '../components/screen-header';
 import {
   CARD_SHADOW,
@@ -18,7 +19,6 @@ import { useProfile } from '../hooks/use-profile';
 
 export function ProfileScreen() {
   const {
-    initials,
     name,
     email,
     accountId,
@@ -56,7 +56,7 @@ export function ProfileScreen() {
           <View style={styles.identityMain}>
             <View style={styles.avatarRing}>
               <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{initials}</Text>
+                <MockProfileAvatar size={58} name={name} />
               </View>
             </View>
             <View style={styles.identityText}>
@@ -208,15 +208,7 @@ const styles = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.brandNavySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: {
-    fontSize: 20,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    color: COLORS.white,
+    overflow: 'hidden',
   },
   identityText: {
     flex: 1,

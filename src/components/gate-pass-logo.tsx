@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Path, Rect } from 'react-native-svg';
 import { COLORS } from '../constants/theme';
 
 /**
@@ -30,24 +30,13 @@ export function GatePassLogo({
 
   return (
     <Svg width={size} height={size} viewBox="0 0 100 100">
-      <Defs>
-        <LinearGradient id="gpShield" x1="0" y1="0" x2="0.6" y2="1">
-          <Stop offset="0" stopColor="#4F8BFF" />
-          <Stop offset="1" stopColor="#1E40AF" />
-        </LinearGradient>
-        <LinearGradient id="gpTile" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor={COLORS.brandNavySoft} />
-          <Stop offset="1" stopColor={COLORS.brandNavy} />
-        </LinearGradient>
-      </Defs>
-
       {isTile ? (
-        <Rect width={100} height={100} rx={24} fill="url(#gpTile)" />
+        <Rect width={100} height={100} rx={24} fill={COLORS.brandNavy} />
       ) : null}
 
       <Path
         d={LOGO_PATHS.shield}
-        fill="url(#gpShield)"
+        fill={COLORS.brandBlue}
         transform={isTile ? 'translate(14 14) scale(0.72)' : undefined}
       />
       <Path

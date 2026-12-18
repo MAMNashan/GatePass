@@ -13,6 +13,7 @@ import { CustomButton } from '../components/custom-button';
 import { CustomCard } from '../components/custom-card';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
+import { MockProfileAvatar } from '../components/mock-profile-avatar';
 import { QrPassSheet } from '../components/qr-pass-sheet';
 import { ScreenHeader } from '../components/screen-header';
 import {
@@ -40,7 +41,6 @@ export function WorkerPassScreen() {
     progress,
     isExpiringSoon,
     ringColor,
-    initials,
     isCheckedIn,
     displayName,
     regeneratePass,
@@ -72,7 +72,7 @@ export function WorkerPassScreen() {
 
             <View style={styles.profileRow}>
               <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{initials || 'GP'}</Text>
+                <MockProfileAvatar size={52} name={displayName} />
               </View>
               <View style={styles.profileMeta}>
                 <Text style={styles.employeeName} numberOfLines={1}>
@@ -279,16 +279,9 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.brandNavySoft,
     borderWidth: 2,
     borderColor: 'rgba(255,255,255,0.18)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.white,
+    overflow: 'hidden',
   },
   profileMeta: {
     flex: 1,

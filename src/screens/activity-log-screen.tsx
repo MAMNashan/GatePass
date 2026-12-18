@@ -304,6 +304,8 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: SPACING.md,
     gap: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   statIcon: {
     width: 30,
@@ -355,6 +357,7 @@ const styles = StyleSheet.create({
   },
   statLabel: {
     ...TYPOGRAPHY.caption,
+    textAlign: 'center',
   },
   sectionTitle: {
     ...TYPOGRAPHY.overline,

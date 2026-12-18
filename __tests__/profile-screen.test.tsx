@@ -74,6 +74,10 @@ describe('ProfileScreen', () => {
     expect(text).toContain('Field Engineer');
     expect(text).toContain('Signed in');
     expect(text).not.toContain('Log out of GatePass?');
+    expect(
+      tree.root.findByProps({ testID: 'mock-profile-avatar' }).props
+        .accessibilityLabel,
+    ).toBe('Profile photo of Alex Perera');
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();

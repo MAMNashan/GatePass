@@ -53,6 +53,10 @@ describe('WorkerPassScreen', () => {
     expect(getText(tree)).not.toContain('(Sample)');
     expect(getText(tree)).toContain('W001');
     expect(
+      tree.root.findByProps({ testID: 'mock-profile-avatar' }).props
+        .accessibilityLabel,
+    ).toBe('Profile photo of Alex Perera');
+    expect(
       tree.root.findAllByProps({
         accessibilityLabel: 'Enlarged worker access QR code',
       }),

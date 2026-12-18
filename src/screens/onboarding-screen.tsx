@@ -1,7 +1,7 @@
 import React from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { AppButton } from '../components/app-button';
-import { GatePassWordmark } from '../components/gate-pass-logo';
+import { GatePassLogo, GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import {
   CARD_SHADOW,
@@ -40,12 +40,7 @@ export function OnboardingScreen({ onContinue }: OnboardingScreenProps) {
           <View style={styles.halo}>
             <View style={styles.ring}>
               <View style={styles.core}>
-                <Icon
-                  name="shield"
-                  size={56}
-                  color={COLORS.primary}
-                  strokeWidth={1.8}
-                />
+                <GatePassLogo size={56} />
               </View>
             </View>
           </View>
@@ -187,7 +182,6 @@ const styles = StyleSheet.create({
   continueButton: {
     width: '100%',
     borderRadius: RADIUS.lg,
-    ...CARD_SHADOW,
   },
   copy: {
     width: '100%',

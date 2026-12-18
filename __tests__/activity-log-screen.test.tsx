@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { ActivityLogScreen } from '../src/screens/activity-log-screen';
 import { useActivityLog } from '../src/hooks/use-activity-log';
@@ -88,6 +88,23 @@ describe('ActivityLogScreen states', () => {
   test('shows an empty state when there are no activity entries', async () => {
     const tree = await renderScreen();
     expect(getText(tree)).toContain('No Attendance History Yet');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('centers each activity summary card to use its full width', async () => {
+    const tree = await renderScreen();
+
+    for (const label of ['On site now', 'Today', 'All events']) {
+      const labelNode = tree.root.findByProps({ children: label });
+      const tileStyle = StyleSheet.flatten(labelNode.parent?.props.style);
+      const labelStyle = StyleSheet.flatten(labelNode.props.style);
+
+      expect(tileStyle.alignItems).toBe('center');
+      expect(labelStyle.textAlign).toBe('center');
+    }
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();

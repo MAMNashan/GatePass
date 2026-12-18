@@ -1,6 +1,7 @@
 import React from 'react';
 import { ActivityIndicator, Text } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
+import Svg from 'react-native-svg';
 import { AppButton } from '../src/components/app-button';
 import { BottomSheet } from '../src/components/bottom-sheet';
 import { ListRow } from '../src/components/list-row';
@@ -37,6 +38,15 @@ function getText(tree: ReactTestRenderer.ReactTestRenderer): string {
 }
 
 describe('AppButton', () => {
+  test('uses the clean primary style by default instead of glass decoration', async () => {
+    const tree = await render(
+      <AppButton label="Continue" onPress={jest.fn()} />,
+    );
+
+    expect(tree.root.findAllByType(Svg)).toHaveLength(0);
+    await unmount(tree);
+  });
+
   test.each(['glass', 'primary', 'secondary', 'outline'] as const)(
     'supports the %s variant and press action',
     async variant => {

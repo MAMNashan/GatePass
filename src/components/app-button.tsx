@@ -18,7 +18,7 @@ export function AppButton({
   onPress,
   loading = false,
   disabled = false,
-  variant = 'glass',
+  variant = 'primary',
   size = 'lg',
   style,
   accessibilityLabel,
