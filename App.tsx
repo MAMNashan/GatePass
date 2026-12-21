@@ -26,11 +26,13 @@ import {
   connectMQTT,
   disconnectMQTT,
   reconnectMQTT,
+  triggerManagerEvacuation,
 } from './src/api/services/mqtt-service';
 import { useAlarmStore } from './src/store/use-alarm-store';
 import { useAuthStore } from './src/store/use-auth-store';
 import { useGateStore } from './src/store/use-gate-store';
 import { RootTab } from './src/types/gatepass';
+import { registerEvacuationDevMenu } from './src/utils/evacuation-dev-tools';
 
 type AuthStep = 'onboarding' | 'email-login' | 'email-otp';
 
@@ -59,6 +61,12 @@ export function App() {
   const receiveAlarm = useAlarmStore(state => state.receiveAlarm);
 
   useEffect(() => {
+    if (__DEV__) {
+      registerEvacuationDevMenu();
+    }
+  }, []);
+
+  useEffect(() => {
     restoreSession().catch(error => {
       console.error('Unable to restore the saved GatePass session.', error);
     });
@@ -85,18 +93,21 @@ export function App() {
     }
 
     connectMQTT({
+      clientIdSeed: authUser?.id,
       onStatusChange: (status, error) => {
         setMqttStatus(status, error ?? null);
       },
       onEvacuationMessage: payload => {
         receiveAlarm(payload);
       },
+    }).catch(error => {
+      console.error('Unable to initialize MQTT connection.', error);
     });
 
     return () => {
       disconnectMQTT();
     };
-  }, [isAuthenticated, receiveAlarm, setMqttStatus]);
+  }, [authUser?.id, isAuthenticated, receiveAlarm, setMqttStatus]);
 
   // When the phone comes back online, reconnect immediately.
   useEffect(() => {
@@ -110,6 +121,32 @@ export function App() {
   }, [isAuthenticated, isOnline, mqttStatus]);
 
   const hideSplash = useCallback(() => setShowSplash(false), []);
+
+  const handleManagerTriggerEvacuation = useCallback(async () => {
+    const triggeredBy = authUser?.email ?? 'manager';
+    const lastSequence = useAlarmStore.getState().lastProcessedSequence;
+
+    try {
+      await triggerManagerEvacuation({
+        triggeredBy,
+        lastSequence,
+      });
+    } catch (error) {
+      if (__DEV__) {
+        console.warn(
+          '[MQTT][publish] Could not publish evacuation trigger (opening scanner):',
+          error instanceof Error ? error.message : error,
+        );
+      }
+    } finally {
+      setActiveTab('GateScanner');
+    }
+  }, [authUser?.email]);
+
+  const isSelfTriggeredManagerAlarm =
+    isManager &&
+    activeAlarm?.triggeredBy !== undefined &&
+    activeAlarm.triggeredBy === authUser?.email;
 
   const emergencyBadgeCount = (activeAlarm ? 1 : 0) + alarmQueue.length;
 
@@ -145,7 +182,7 @@ export function App() {
                 {activeTab === 'WorkerPass' ? (
                   <WorkerPassScreen
                     isManager={isManager}
-                    onTriggerEvacuation={() => setActiveTab('GateScanner')}
+                    onTriggerEvacuation={handleManagerTriggerEvacuation}
                   />
                 ) : null}
                 {isManager && activeTab === 'GateScanner' ? (
@@ -203,8 +240,10 @@ export function App() {
           />
         ) : null}
 
-        {/* Alarms always win, even over the splash screen. */}
-        {isAuthenticated ? <EmergencyOverlay /> : null}
+        {/* Alarms always win on worker devices, even over the splash screen. */}
+        {isAuthenticated && !isSelfTriggeredManagerAlarm ? (
+          <EmergencyOverlay />
+        ) : null}
       </View>
     </SafeAreaProvider>
   );

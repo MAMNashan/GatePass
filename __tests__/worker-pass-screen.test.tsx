@@ -12,6 +12,13 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+jest.mock('mqtt', () => ({
+  __esModule: true,
+  default: {
+    connect: jest.fn(),
+  },
+}));
+
 jest.mock(
   'react-native-safe-area-context',
   () => require('react-native-safe-area-context/jest/mock').default,

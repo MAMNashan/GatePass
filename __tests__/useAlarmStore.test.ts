@@ -1,9 +1,20 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import mqtt from 'mqtt';
 import { createMarkSafePayload } from '../src/api/services/mqtt-service';
 import {
+  ALARM_STORAGE_KEY,
   DEFAULT_ALARM_MESSAGE,
   useAlarmStore,
 } from '../src/store/use-alarm-store';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async () => null),
+    setItem: jest.fn(async () => undefined),
+    removeItem: jest.fn(async () => undefined),
+  },
+}));
 
 jest.mock('mqtt', () => ({
   __esModule: true,
@@ -17,6 +28,9 @@ const initialState = {
   alarmQueue: [],
   seenAlarmIds: [],
   confirmedAlarms: [],
+  lastProcessedSequence: null,
+  lastProcessedIssuedAt: null,
+  lastClearedAt: null,
   mqttStatus: 'disconnected' as const,
   mqttError: null,
   markSafeStatus: 'idle' as const,
@@ -26,7 +40,10 @@ const initialState = {
 
 describe('useAlarmStore', () => {
   beforeEach(() => {
+    jest.mocked(AsyncStorage.getItem).mockReset().mockResolvedValue(null);
+    jest.mocked(AsyncStorage.setItem).mockReset().mockResolvedValue(undefined);
     useAlarmStore.setState(initialState);
+    jest.mocked(AsyncStorage.setItem).mockClear();
     jest.mocked(mqtt.connect).mockReset();
   });
 
@@ -212,5 +229,146 @@ describe('useAlarmStore', () => {
       workerId: 'W001',
       time: 1_700_000_000_000,
     });
+  });
+
+  test('rejects out-of-order / stale alarms using sequence numbers', () => {
+    const store = useAlarmStore.getState();
+    expect(
+      store.receiveAlarm(
+        { alarmId: 'ALARM-10', message: 'Current', sequence: 10, issuedAt: 5_000 },
+        5_000,
+      ),
+    ).toBe('activated');
+
+    // Older sequence and equal sequence with different alarmId must be rejected.
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        { alarmId: 'ALARM-09', message: 'Older', sequence: 9, issuedAt: 6_000 },
+        6_000,
+      ),
+    ).toBe('stale');
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        { alarmId: 'ALARM-10B', message: 'Same seq', sequence: 10, issuedAt: 6_000 },
+        6_000,
+      ),
+    ).toBe('stale');
+
+    expect(useAlarmStore.getState().activeAlarm?.alarmId).toBe('ALARM-10');
+    expect(useAlarmStore.getState().alarmQueue).toEqual([]);
+
+    // Strictly newer sequence is accepted and queued.
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        { alarmId: 'ALARM-11', message: 'Newer', sequence: 11, issuedAt: 7_000 },
+        7_000,
+      ),
+    ).toBe('queued');
+    expect(useAlarmStore.getState().lastProcessedSequence).toBe(11);
+  });
+
+  test('rejects older issuedAt timestamps and prevents reopening a cleared evacuation', () => {
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        { alarmId: 'ALARM-A', message: 'First', issuedAt: 10_000 },
+        10_000,
+      ),
+    ).toBe('activated');
+
+    // Older timestamp than active alarm is rejected.
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        { alarmId: 'ALARM-OLD', message: 'Delayed', issuedAt: 9_000 },
+        10_500,
+      ),
+    ).toBe('stale');
+    expect(useAlarmStore.getState().alarmQueue).toEqual([]);
+
+    // Clear the evacuation at t=12_000 via incoming CLEARED event.
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        { alarmId: 'ALARM-A', status: 'CLEARED', issuedAt: 12_000 },
+        12_000,
+      ),
+    ).toBe('cleared');
+    expect(useAlarmStore.getState().activeAlarm).toBeNull();
+    expect(useAlarmStore.getState().lastClearedAt).toBe(12_000);
+
+    // A stale active alarm issued before or at clear time cannot reopen it.
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        { alarmId: 'ALARM-REPLAY', message: 'Old', issuedAt: 11_500 },
+        13_000,
+      ),
+    ).toBe('stale');
+    expect(useAlarmStore.getState().activeAlarm).toBeNull();
+
+    // A genuinely newer alarm after clear activates normally.
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        { alarmId: 'ALARM-NEW', message: 'New emergency', issuedAt: 15_000 },
+        15_000,
+      ),
+    ).toBe('activated');
+    expect(useAlarmStore.getState().activeAlarm?.alarmId).toBe('ALARM-NEW');
+  });
+
+  test('persists active/seen alarm state in AsyncStorage and deduplicates after rehydration', async () => {
+    useAlarmStore.getState().receiveAlarm(
+      {
+        alarmId: 'ALARM-PERSIST',
+        message: 'Persisted alarm',
+        sequence: 3,
+        issuedAt: 20_000,
+      },
+      20_000,
+    );
+
+    expect(AsyncStorage.setItem).toHaveBeenCalledWith(
+      ALARM_STORAGE_KEY,
+      expect.stringContaining('ALARM-PERSIST'),
+    );
+    const savedPayload = jest
+      .mocked(AsyncStorage.setItem)
+      .mock.calls.at(-1)?.[1];
+    expect(savedPayload).toBeTruthy();
+
+    // Simulate app restart: wipe in-memory state, then rehydrate from AsyncStorage.
+    useAlarmStore.setState(initialState);
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockResolvedValueOnce(savedPayload ?? null);
+
+    await useAlarmStore.persist.rehydrate();
+
+    expect(useAlarmStore.getState().activeAlarm?.alarmId).toBe('ALARM-PERSIST');
+    expect(useAlarmStore.getState().seenAlarmIds).toContain('ALARM-PERSIST');
+    expect(useAlarmStore.getState().lastProcessedSequence).toBe(3);
+
+    // Retained redelivery after restart is ignored as duplicate.
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        {
+          alarmId: 'ALARM-PERSIST',
+          message: 'Persisted alarm',
+          sequence: 3,
+          issuedAt: 20_000,
+        },
+        25_000,
+      ),
+    ).toBe('duplicate');
+
+    // Older sequence after restart is rejected as stale.
+    expect(
+      useAlarmStore.getState().receiveAlarm(
+        {
+          alarmId: 'ALARM-OLD-SEQ',
+          message: 'Old seq',
+          sequence: 2,
+          issuedAt: 25_000,
+        },
+        25_000,
+      ),
+    ).toBe('stale');
   });
 });

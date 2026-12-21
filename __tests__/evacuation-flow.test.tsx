@@ -1,0 +1,256 @@
+import React from 'react';
+import { Text } from 'react-native';
+import ReactTestRenderer from 'react-test-renderer';
+import { Buffer } from 'buffer';
+import mqtt, { MqttClient } from 'mqtt';
+import {
+  connectMQTT,
+  resetMqttServiceForTests,
+  triggerManagerEvacuation,
+} from '../src/api/services/mqtt-service';
+import { EmergencyOverlay } from '../src/components/emergency-overlay';
+import { MQTT_TOPICS } from '../src/constants/config';
+import { useAlarmStore } from '../src/store/use-alarm-store';
+import { WorkerPassScreen } from '../src/screens/worker-pass-screen';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async () => null),
+    setItem: jest.fn(async () => undefined),
+    removeItem: jest.fn(async () => undefined),
+  },
+}));
+
+jest.mock(
+  'react-native-safe-area-context',
+  () => require('react-native-safe-area-context/jest/mock').default,
+);
+
+jest.mock('react-native-qrcode-svg', () => {
+  const ReactLib = require('react');
+  const { View } = require('react-native');
+  return (props: Record<string, unknown>) =>
+    ReactLib.createElement(View, { testID: 'qr-code', ...props });
+});
+
+jest.mock('mqtt', () => ({
+  __esModule: true,
+  default: {
+    connect: jest.fn(),
+  },
+}));
+
+type EventHandler = (...args: unknown[]) => void;
+
+interface BrokerBackedClient {
+  connected: boolean;
+  reconnecting: boolean;
+  on: jest.Mock;
+  subscribe: jest.Mock;
+  publish: jest.Mock;
+  reconnect: jest.Mock;
+  removeAllListeners: jest.Mock;
+  end: jest.Mock;
+  emit: (event: string, ...args: unknown[]) => void;
+}
+
+function createBrokerBackedClient(): {
+  client: BrokerBackedClient;
+  published: Array<{
+    topic: string;
+    payload: string;
+    options: { qos: number; retain?: boolean };
+  }>;
+} {
+  const listeners = new Map<string, EventHandler[]>();
+  const published: Array<{
+    topic: string;
+    payload: string;
+    options: { qos: number; retain?: boolean };
+  }> = [];
+
+  const client: BrokerBackedClient = {
+    connected: false,
+    reconnecting: false,
+    on: jest.fn((event: string, handler: EventHandler) => {
+      const existing = listeners.get(event) ?? [];
+      listeners.set(event, [...existing, handler]);
+      return client;
+    }),
+    subscribe: jest.fn((_topic, _opts, cb) => {
+      cb?.(null);
+      return client;
+    }),
+    publish: jest.fn((topic, payload, options, cb) => {
+      published.push({ topic, payload, options });
+      cb?.(null);
+      // Echo broker delivery to subscribers on the same topic.
+      if (topic === MQTT_TOPICS.evacuation) {
+        const handlers = listeners.get('message') ?? [];
+        handlers.forEach(handler =>
+          handler(topic, Buffer.from(payload, 'utf8'), {
+            retain: Boolean(options?.retain),
+          }),
+        );
+      }
+      return client;
+    }),
+    reconnect: jest.fn(() => client),
+    removeAllListeners: jest.fn(() => {
+      listeners.clear();
+      return client;
+    }),
+    end: jest.fn(() => {
+      client.connected = false;
+      return client;
+    }),
+    emit: (event: string, ...args: unknown[]) => {
+      const handlers = listeners.get(event) ?? [];
+      handlers.forEach(handler => handler(...args));
+    },
+  };
+
+  return { client, published };
+}
+
+function getAllText(tree: ReactTestRenderer.ReactTestRenderer): string {
+  return tree.root
+    .findAllByType(Text)
+    .map(node => node.props.children)
+    .flat(Infinity)
+    .join(' ');
+}
+
+describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', () => {
+  beforeEach(() => {
+    resetMqttServiceForTests();
+    useAlarmStore.getState().resetAlarms();
+    jest.mocked(mqtt.connect).mockReset();
+  });
+
+  afterEach(() => {
+    resetMqttServiceForTests();
+    useAlarmStore.getState().resetAlarms();
+  });
+
+  test('Trigger Evacuation publishes retained QoS 1 alert + gate unlock and wakes EmergencyOverlay on Worker', async () => {
+    const { client, published } = createBrokerBackedClient();
+    jest
+      .mocked(mqtt.connect)
+      .mockReturnValue(client as unknown as MqttClient);
+
+    // Worker connects and subscribes to evacuation topic.
+    await connectMQTT({
+      clientIdSeed: 'user-worker',
+      onStatusChange: (status, err) =>
+        useAlarmStore.getState().setMqttStatus(status, err ?? null),
+      onEvacuationMessage: payload => {
+        useAlarmStore.getState().receiveAlarm(payload);
+      },
+    });
+    client.connected = true;
+    client.emit('connect');
+
+    let overlayTree!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      overlayTree = ReactTestRenderer.create(<EmergencyOverlay />);
+    });
+    expect(getAllText(overlayTree)).toBe('');
+
+    // Manager taps Trigger Evacuation from WorkerPassScreen.
+    const navigateToScanner = jest.fn();
+    let managerPassTree!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      managerPassTree = ReactTestRenderer.create(
+        <WorkerPassScreen
+          isManager
+          onTriggerEvacuation={async () => {
+            await triggerManagerEvacuation({
+              triggeredBy: 'manager@example.com',
+              lastSequence: useAlarmStore.getState().lastProcessedSequence,
+              issuedAt: 1_797_855_000_000,
+            });
+            navigateToScanner();
+          }}
+        />,
+      );
+    });
+
+    const [triggerButton] = managerPassTree.root.findAllByProps({
+      accessibilityLabel: 'Trigger Evacuation',
+    });
+
+    await ReactTestRenderer.act(async () => {
+      triggerButton.props.onPress();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(navigateToScanner).toHaveBeenCalledTimes(1);
+
+    const evacPub = published.find(
+      item => item.topic === MQTT_TOPICS.evacuation,
+    );
+    const unlockPub = published.find(
+      item => item.topic === MQTT_TOPICS.gateUnlock,
+    );
+
+    expect(evacPub).toBeDefined();
+    expect(evacPub?.options).toEqual({ qos: 1, retain: true });
+    const evacBody = JSON.parse(evacPub?.payload ?? '{}') as {
+      alarmId: string;
+      sequence: number;
+      issuedAt: number;
+      status: string;
+      triggeredBy: string;
+    };
+    expect(evacBody.alarmId).toMatch(/^EVAC-/u);
+    expect(evacBody.status).toBe('ACTIVE');
+    expect(evacBody.sequence).toBeGreaterThanOrEqual(1_797_855_000);
+    expect(evacBody.issuedAt).toBe(1_797_855_000_000);
+    expect(evacBody.triggeredBy).toBe('manager@example.com');
+
+    expect(unlockPub).toBeDefined();
+    expect(unlockPub?.options).toEqual({ qos: 1, retain: false });
+
+    // Worker's EmergencyOverlay immediately displays the evacuation alert.
+    const overlayText = getAllText(overlayTree);
+    expect(overlayText).toContain('EMERGENCY EVACUATION');
+    expect(overlayText).toContain('Evacuate now');
+    expect(overlayText).toContain(evacBody.alarmId);
+
+    // Re-delivering the same retained alarm is ignored as duplicate.
+    client.emit(
+      'message',
+      MQTT_TOPICS.evacuation,
+      Buffer.from(evacPub?.payload ?? '', 'utf8'),
+      { retain: true },
+    );
+    expect(useAlarmStore.getState().alarmQueue).toEqual([]);
+
+    // After clearing, a fresh Manager trigger wakes the Worker overlay again.
+    await ReactTestRenderer.act(async () => {
+      useAlarmStore.getState().clearEvacuation(1_797_855_010_000);
+    });
+    expect(getAllText(overlayTree)).toBe('');
+
+    await ReactTestRenderer.act(async () => {
+      await triggerManagerEvacuation({
+        triggeredBy: 'manager@example.com',
+        lastSequence: useAlarmStore.getState().lastProcessedSequence,
+        issuedAt: 1_797_855_020_000,
+      });
+    });
+
+    expect(getAllText(overlayTree)).toContain('Evacuate now');
+    expect(useAlarmStore.getState().activeAlarm?.alarmId).not.toBe(
+      evacBody.alarmId,
+    );
+
+    await ReactTestRenderer.act(async () => {
+      managerPassTree.unmount();
+      overlayTree.unmount();
+    });
+  });
+});

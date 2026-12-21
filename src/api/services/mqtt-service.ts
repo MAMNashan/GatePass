@@ -1,17 +1,53 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Buffer } from 'buffer';
 import mqtt, { MqttClient } from 'mqtt';
-import { APP_CONFIG, MQTT_TOPICS } from '../../constants/config';
-import { MarkSafePayload, MqttConnectionStatus } from '../../types/gatepass';
+import {
+  APP_CONFIG,
+  getPresenceTopic,
+  MQTT_TOPICS,
+} from '../../constants/config';
+import {
+  EvacuationPublishPayload,
+  GateUnlockPayload,
+  MarkSafePayload,
+  MqttConnectionStatus,
+  MqttIndicatorState,
+  PresencePayload,
+  RawEvacuationPayload,
+} from '../../types/gatepass';
 
 export interface MqttCallbacks {
   onStatusChange: (status: MqttConnectionStatus, error?: string | null) => void;
-  onEvacuationMessage: (payload: {
-    alarmId?: unknown;
-    message?: unknown;
-  }) => void;
+  onEvacuationMessage: (payload: RawEvacuationPayload) => void;
+  /** Optional stable seed (e.g. authenticated user ID) for deterministic clientId generation. */
+  clientIdSeed?: string;
 }
 
+const MIN_RECONNECT_DELAY_MS = 250;
+const SUBSCRIBED_TOPICS: readonly string[] = [MQTT_TOPICS.evacuation];
+
 let clientInstance: MqttClient | null = null;
+let connectInFlight: Promise<MqttClient | null> | null = null;
 let currentCallbacks: MqttCallbacks | null = null;
+const cachedClientIds = new Map<string, string>();
+let activeClientId: string | null = null;
+let connectionGeneration = 0;
+let reconnectAttempt = 0;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let isManualDisconnect = false;
+let isSubscribing = false;
+
+export function getMqttIndicatorState(
+  status: MqttConnectionStatus,
+): MqttIndicatorState {
+  if (status === 'connected') {
+    return 'connected';
+  }
+  if (status === 'connecting' || status === 'reconnecting') {
+    return 'reconnecting';
+  }
+  return 'offline';
+}
 
 export function createMarkSafePayload(
   workerId: string,
@@ -23,113 +59,354 @@ export function createMarkSafePayload(
   };
 }
 
-export function subscribeToEvacuation(
-  client: MqttClient | null = clientInstance,
-): void {
-  if (!client || !client.connected) {
+export function createPresencePayload(
+  clientId: string,
+  status: PresencePayload['status'],
+  reason: PresencePayload['reason'],
+  timestamp: number = Date.now(),
+): PresencePayload {
+  return {
+    clientId,
+    status,
+    reason,
+    timestamp,
+  };
+}
+
+/**
+ * Bounded exponential backoff with symmetric jitter for fluctuating networks.
+ * Attempt 1 starts near MQTT_RECONNECT_BASE_MS and doubles up to MQTT_RECONNECT_MAX_MS.
+ */
+export function computeReconnectDelayMs(
+  attempt: number,
+  randomValue: number = Math.random(),
+): number {
+  const safeAttempt = Math.max(1, Math.floor(attempt));
+  const clampedRandom = Math.min(1, Math.max(0, randomValue));
+  const exponential = Math.min(
+    APP_CONFIG.MQTT_RECONNECT_BASE_MS * 2 ** (safeAttempt - 1),
+    APP_CONFIG.MQTT_RECONNECT_MAX_MS,
+  );
+  const jitterOffset =
+    (clampedRandom * 2 - 1) *
+    exponential *
+    APP_CONFIG.MQTT_RECONNECT_JITTER_RATIO;
+
+  return Math.max(
+    MIN_RECONNECT_DELAY_MS,
+    Math.min(
+      APP_CONFIG.MQTT_RECONNECT_MAX_MS,
+      Math.round(exponential + jitterOffset),
+    ),
+  );
+}
+
+function sanitizeClientIdSeed(seed: string): string {
+  const cleaned = seed
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/gu, '-');
+  return cleaned.slice(0, 24) || 'device';
+}
+
+function getClientIdStorageKey(seed?: string): string {
+  if (!seed) {
+    return APP_CONFIG.MQTT_CLIENT_ID_STORAGE_KEY;
+  }
+  return `${APP_CONFIG.MQTT_CLIENT_ID_STORAGE_KEY}:${sanitizeClientIdSeed(
+    seed,
+  )}`;
+}
+
+function buildStableClientId(seed?: string): string {
+  const suffix = seed
+    ? sanitizeClientIdSeed(seed)
+    : `${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
+  return `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}-${suffix}`;
+}
+
+/**
+ * Returns a stable persisted clientId so MQTT `clean: false` sessions survive
+ * app restarts and reconnects while isolating distinct user accounts.
+ */
+export async function getOrCreateMqttClientId(seed?: string): Promise<string> {
+  const storageKey = getClientIdStorageKey(seed);
+  const cached = cachedClientIds.get(storageKey);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = await AsyncStorage.getItem(storageKey);
+    if (stored && stored.trim().length > 0) {
+      const normalized = stored.trim();
+      cachedClientIds.set(storageKey, normalized);
+      return normalized;
+    }
+  } catch {
+    // Fall back to generating a deterministic/in-memory ID if storage read fails.
+  }
+
+  const nextId = buildStableClientId(seed);
+  cachedClientIds.set(storageKey, nextId);
+
+  try {
+    await AsyncStorage.setItem(storageKey, nextId);
+  } catch {
+    // Keep in-memory clientId if storage write fails.
+  }
+
+  return nextId;
+}
+
+function clearReconnectTimer(): void {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect(): void {
+  if (isManualDisconnect || !clientInstance || reconnectTimer !== null) {
     return;
   }
 
-  client.subscribe(MQTT_TOPICS.evacuation, { qos: 1 }, err => {
-    if (err) {
-      currentCallbacks?.onStatusChange(
-        'error',
-        `Subscription failed: ${err.message}`,
-      );
-    }
-  });
-}
+  reconnectAttempt += 1;
+  const delayMs = computeReconnectDelayMs(reconnectAttempt);
+  const targetClient = clientInstance;
 
-export function connectMQTT(callbacks: MqttCallbacks): MqttClient {
-  currentCallbacks = callbacks;
-
-  // Prevent duplicate simultaneous MQTT clients
-  if (clientInstance) {
-    if (clientInstance.connected) {
-      callbacks.onStatusChange('connected', null);
-      subscribeToEvacuation(clientInstance);
-    }
-    return clientInstance;
-  }
-
-  callbacks.onStatusChange('connecting', null);
-
-  const clientId = `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}-${Math.random()
-    .toString(16)
-    .slice(2, 8)}`;
-
-  const client = mqtt.connect(APP_CONFIG.MQTT_BROKER_URL, {
-    clientId,
-    // Persistent session: while we are briefly offline, the broker keeps
-    // QoS 1 evacuation messages for this clientId and delivers them when we
-    // reconnect. Any redelivered copy is dropped by the alarmId check.
-    clean: false,
-    reconnectPeriod: APP_CONFIG.MQTT_RECONNECT_PERIOD_MS,
-    connectTimeout: APP_CONFIG.MQTT_CONNECT_TIMEOUT_MS,
-    keepalive: 30,
-  });
-
-  client.on('connect', () => {
-    currentCallbacks?.onStatusChange('connected', null);
-    subscribeToEvacuation(client);
-  });
-
-  client.on('reconnect', () => {
-    currentCallbacks?.onStatusChange('reconnecting', null);
-  });
-
-  client.on('offline', () => {
-    currentCallbacks?.onStatusChange(
-      'reconnecting',
-      'MQTT client offline. Reconnecting...',
-    );
-  });
-
-  client.on('close', () => {
-    if (clientInstance) {
-      currentCallbacks?.onStatusChange('reconnecting', null);
-    } else {
-      currentCallbacks?.onStatusChange('disconnected', null);
-    }
-  });
-
-  client.on('error', err => {
-    currentCallbacks?.onStatusChange(
-      'error',
-      err?.message ?? 'MQTT connection error',
-    );
-  });
-
-  client.on('message', (topic, messageBuffer) => {
-    if (topic !== MQTT_TOPICS.evacuation) {
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (
+      isManualDisconnect ||
+      clientInstance !== targetClient ||
+      targetClient.connected
+    ) {
       return;
     }
 
-    try {
-      const rawText = messageBuffer.toString();
-      const parsed: unknown = JSON.parse(rawText);
-      if (
-        typeof parsed === 'object' &&
-        parsed !== null &&
-        !Array.isArray(parsed)
-      ) {
-        currentCallbacks?.onEvacuationMessage(
-          parsed as { alarmId?: unknown; message?: unknown },
+    currentCallbacks?.onStatusChange('reconnecting', null);
+    targetClient.reconnect();
+  }, delayMs);
+}
+
+export function subscribeToEvacuation(
+  client: MqttClient | null = clientInstance,
+): void {
+  if (!client || !client.connected || isSubscribing) {
+    return;
+  }
+
+  isSubscribing = true;
+  let pending = SUBSCRIBED_TOPICS.length;
+
+  SUBSCRIBED_TOPICS.forEach(topic => {
+    client.subscribe(topic, { qos: 1 }, err => {
+      pending -= 1;
+      if (pending <= 0) {
+        isSubscribing = false;
+      }
+      if (err) {
+        currentCallbacks?.onStatusChange(
+          'error',
+          `Subscription failed: ${err.message}`,
         );
       }
-    } catch {
-      // Ignore malformed JSON payloads on the public practice topic
+    });
+  });
+}
+
+function publishOnlinePresence(client: MqttClient, clientId: string): void {
+  if (!client.connected) {
+    return;
+  }
+
+  const presenceTopic = getPresenceTopic(clientId);
+  const payload = JSON.stringify(
+    createPresencePayload(clientId, 'online', 'connected'),
+  );
+  client.publish(presenceTopic, payload, { qos: 1, retain: true });
+}
+
+function getClientInstance(): MqttClient | null {
+  return clientInstance;
+}
+
+export function connectMQTT(
+  callbacks: MqttCallbacks,
+): Promise<MqttClient | null> {
+  currentCallbacks = callbacks;
+  isManualDisconnect = false;
+
+  // Prevent duplicate simultaneous MQTT clients.
+  const existing = getClientInstance();
+  if (existing) {
+    if (existing.connected) {
+      callbacks.onStatusChange('connected', null);
+      subscribeToEvacuation(existing);
+    }
+    return Promise.resolve(existing);
+  }
+
+  if (connectInFlight) {
+    return connectInFlight;
+  }
+
+  const generation = ++connectionGeneration;
+  callbacks.onStatusChange('connecting', null);
+
+  const pendingConnect = (async (): Promise<MqttClient | null> => {
+    const clientId = await getOrCreateMqttClientId(callbacks.clientIdSeed);
+    if (generation !== connectionGeneration || isManualDisconnect) {
+      return null;
+    }
+
+    const concurrentClient = getClientInstance();
+    if (concurrentClient) {
+      if (concurrentClient.connected) {
+        currentCallbacks?.onStatusChange('connected', null);
+        subscribeToEvacuation(concurrentClient);
+      }
+      return concurrentClient;
+    }
+
+    activeClientId = clientId;
+    const presenceTopic = getPresenceTopic(clientId);
+    const willPayload = JSON.stringify(
+      createPresencePayload(clientId, 'offline', 'unexpected_disconnect'),
+    );
+
+    const client = mqtt.connect(APP_CONFIG.MQTT_BROKER_URL, {
+      clientId,
+      protocolVersion: 4,
+      // Persistent session with stable clientId: broker queues QoS 1 messages
+      // while offline and replays them on reconnect.
+      clean: false,
+      // Managed by computeReconnectDelayMs exponential backoff + jitter.
+      reconnectPeriod: 0,
+      connectTimeout: APP_CONFIG.MQTT_CONNECT_TIMEOUT_MS,
+      keepalive: 30,
+      will: {
+        topic: presenceTopic,
+        payload: Buffer.from(willPayload, 'utf8'),
+        qos: 1,
+        retain: true,
+      },
+    });
+
+    client.on('connect', () => {
+      if (clientInstance !== client) {
+        return;
+      }
+      reconnectAttempt = 0;
+      clearReconnectTimer();
+      isSubscribing = false;
+      currentCallbacks?.onStatusChange('connected', null);
+      subscribeToEvacuation(client);
+      publishOnlinePresence(client, clientId);
+    });
+
+    client.on('reconnect', () => {
+      if (clientInstance !== client) {
+        return;
+      }
+      currentCallbacks?.onStatusChange('reconnecting', null);
+    });
+
+    client.on('offline', () => {
+      if (clientInstance !== client || isManualDisconnect) {
+        return;
+      }
+      currentCallbacks?.onStatusChange(
+        'reconnecting',
+        'MQTT client offline. Reconnecting...',
+      );
+      scheduleReconnect();
+    });
+
+    client.on('close', () => {
+      if (clientInstance !== client) {
+        return;
+      }
+      if (isManualDisconnect) {
+        currentCallbacks?.onStatusChange('disconnected', null);
+        return;
+      }
+      currentCallbacks?.onStatusChange('reconnecting', null);
+      scheduleReconnect();
+    });
+
+    client.on('error', err => {
+      if (clientInstance !== client || isManualDisconnect) {
+        return;
+      }
+      currentCallbacks?.onStatusChange(
+        'error',
+        err?.message ?? 'MQTT connection error',
+      );
+      scheduleReconnect();
+    });
+
+    client.on('message', (topic, messageBuffer, packet) => {
+      if (topic !== MQTT_TOPICS.evacuation) {
+        return;
+      }
+
+      const rawText = messageBuffer.toString().trim();
+      // Empty payload is the MQTT convention for clearing a retained evacuation.
+      if (rawText.length === 0) {
+        if (__DEV__) {
+          console.log(
+            `[MQTT][receive] topic=${topic} alarmId=none sequence=none retain=${Boolean(
+              packet?.retain,
+            )} (retained-clear)`,
+          );
+        }
+        return;
+      }
+
+      try {
+        const parsed: unknown = JSON.parse(rawText);
+        if (
+          typeof parsed === 'object' &&
+          parsed !== null &&
+          !Array.isArray(parsed)
+        ) {
+          const payload = parsed as RawEvacuationPayload;
+          if (__DEV__) {
+            console.log(
+              `[MQTT][receive] topic=${topic} alarmId=${String(
+                payload.alarmId ?? 'none',
+              )} sequence=${String(
+                payload.sequence ?? 'none',
+              )} retain=${Boolean(packet?.retain)}`,
+            );
+          }
+          currentCallbacks?.onEvacuationMessage(payload);
+        }
+      } catch {
+        // Ignore malformed JSON payloads on the public practice topic.
+      }
+    });
+
+    clientInstance = client;
+    return client;
+  })();
+
+  connectInFlight = pendingConnect.finally(() => {
+    if (connectInFlight === pendingConnect) {
+      connectInFlight = null;
     }
   });
 
-  clientInstance = client;
-  return client;
+  return connectInFlight;
 }
 
-export function publishMarkSafe(
-  workerId: string,
-  time: number = Date.now(),
-): Promise<MarkSafePayload> {
+function publishQos1(
+  topic: string,
+  payload: string,
+  retain: boolean = false,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     if (!clientInstance || !clientInstance.connected) {
       reject(
@@ -140,24 +417,132 @@ export function publishMarkSafe(
       return;
     }
 
-    const payload = createMarkSafePayload(workerId, time);
-    const serialized = JSON.stringify(payload);
-
-    // Use QoS 1 so the promise resolves only after broker PUBACK confirmation
-    clientInstance.publish(MQTT_TOPICS.safe, serialized, { qos: 1 }, err => {
+    clientInstance.publish(topic, payload, { qos: 1, retain }, err => {
       if (err) {
         reject(err);
         return;
       }
-      resolve(payload);
+      resolve();
     });
   });
 }
 
+export async function publishMarkSafe(
+  workerId: string,
+  time: number = Date.now(),
+): Promise<MarkSafePayload> {
+  const payload = createMarkSafePayload(workerId, time);
+  await publishQos1(MQTT_TOPICS.safe, JSON.stringify(payload), false);
+  return payload;
+}
+
+export async function publishEvacuationTrigger(input: {
+  alarmId: string;
+  message: string;
+  siteId?: string;
+  sequence?: number;
+  triggeredBy?: string;
+  issuedAt?: number;
+}): Promise<EvacuationPublishPayload> {
+  const payload: EvacuationPublishPayload = {
+    alarmId: input.alarmId,
+    message: input.message,
+    siteId: input.siteId ?? APP_CONFIG.CURRENT_SITE_ID,
+    issuedAt: input.issuedAt ?? Date.now(),
+    ...(input.sequence !== undefined ? { sequence: input.sequence } : {}),
+    triggeredBy: input.triggeredBy,
+    status: 'ACTIVE',
+  };
+  if (__DEV__) {
+    console.log(
+      `[MQTT][publish] topic=${MQTT_TOPICS.evacuation} alarmId=${payload.alarmId
+      } sequence=${payload.sequence ?? 'none'} retain=true qos=1`,
+    );
+  }
+  await publishQos1(MQTT_TOPICS.evacuation, JSON.stringify(payload), true);
+  return payload;
+}
+
+/**
+ * Clears any retained evacuation alarm on the broker by publishing an empty
+ * payload with `retain: true` and `qos: 1`.
+ */
+export async function clearRetainedEvacuation(): Promise<void> {
+  if (__DEV__) {
+    console.log(
+      `[MQTT][publish] topic=${MQTT_TOPICS.evacuation} alarmId=CLEAR sequence=none retain=true qos=1`,
+    );
+  }
+  await publishQos1(MQTT_TOPICS.evacuation, '', true);
+}
+
+export async function publishGateUnlock(input: {
+  alarmId: string;
+  triggeredBy: string;
+  siteId?: string;
+  issuedAt?: number;
+}): Promise<GateUnlockPayload> {
+  const payload: GateUnlockPayload = {
+    siteId: input.siteId ?? APP_CONFIG.CURRENT_SITE_ID,
+    alarmId: input.alarmId,
+    triggeredBy: input.triggeredBy,
+    action: 'UNLOCK_ALL',
+    issuedAt: input.issuedAt ?? Date.now(),
+  };
+  await publishQos1(MQTT_TOPICS.gateUnlock, JSON.stringify(payload), false);
+  return payload;
+}
+
+/**
+ * High-level Manager evacuation trigger: generates a fresh unique alarmId and
+ * strictly incrementing monotonic sequence, publishes the retained QoS 1
+ * evacuation alert, and sends the QoS 1 gate/relay unlock signal.
+ */
+export async function triggerManagerEvacuation(input: {
+  triggeredBy: string;
+  lastSequence?: number | null;
+  message?: string;
+  siteId?: string;
+  issuedAt?: number;
+}): Promise<EvacuationPublishPayload> {
+  const issuedAt = input.issuedAt ?? Date.now();
+  const siteId = input.siteId ?? APP_CONFIG.CURRENT_SITE_ID;
+  const epochSeconds = Math.floor(issuedAt / 1_000);
+  const sequence = Math.max((input.lastSequence ?? 0) + 1, epochSeconds);
+  const randomSuffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const alarmId = `EVAC-${issuedAt.toString(36).toUpperCase()}-${randomSuffix}`;
+  const message =
+    input.message ??
+    'Emergency evacuation triggered by site manager. Proceed to your assembly point immediately.';
+
+  const published = await publishEvacuationTrigger({
+    alarmId,
+    message,
+    siteId,
+    sequence,
+    triggeredBy: input.triggeredBy,
+    issuedAt,
+  });
+
+  // Gate/relay unlock is best-effort after evacuation alert is PUBACK'd.
+  await publishGateUnlock({
+    alarmId,
+    triggeredBy: input.triggeredBy,
+    siteId,
+    issuedAt,
+  }).catch(() => undefined);
+
+  return published;
+}
+
 export function reconnectMQTT(): void {
+  isManualDisconnect = false;
+  clearReconnectTimer();
+  reconnectAttempt = 0;
+
   if (!clientInstance) {
-    if (currentCallbacks) {
-      connectMQTT(currentCallbacks);
+    if (currentCallbacks && !connectInFlight) {
+      connectMQTT(currentCallbacks).catch(() => undefined);
     }
     return;
   }
@@ -169,14 +554,63 @@ export function reconnectMQTT(): void {
 }
 
 export function disconnectMQTT(): void {
+  connectionGeneration += 1;
+  isManualDisconnect = true;
+  clearReconnectTimer();
+  reconnectAttempt = 0;
+  isSubscribing = false;
+  connectInFlight = null;
+
   const client = clientInstance;
+  const clientId = activeClientId;
+  const callbacks = currentCallbacks;
   clientInstance = null;
+  activeClientId = null;
+  currentCallbacks = null;
 
   if (client) {
-    client.removeAllListeners();
-    client.end(true);
+    let finished = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const finishDisconnect = () => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      client.removeAllListeners();
+      // Graceful end(false) sends MQTT DISCONNECT so the broker does not fire LWT.
+      client.end(false);
+    };
+
+    if (client.connected && clientId) {
+      const presenceTopic = getPresenceTopic(clientId);
+      const offlinePayload = JSON.stringify(
+        createPresencePayload(clientId, 'offline', 'graceful_disconnect'),
+      );
+      fallbackTimer = setTimeout(finishDisconnect, 500);
+      client.publish(
+        presenceTopic,
+        offlinePayload,
+        { qos: 1, retain: true },
+        () => {
+          finishDisconnect();
+        },
+      );
+    } else {
+      finishDisconnect();
+    }
   }
 
-  currentCallbacks?.onStatusChange('disconnected', null);
-  currentCallbacks = null;
+  callbacks?.onStatusChange('disconnected', null);
+}
+
+/**
+ * Resets cached clientIds in unit tests without affecting production runtime.
+ */
+export function resetMqttServiceForTests(): void {
+  disconnectMQTT();
+  cachedClientIds.clear();
 }

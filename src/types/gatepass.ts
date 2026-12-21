@@ -59,10 +59,25 @@ export interface ActivityLogEntry {
   result: 'ALLOWED';
 }
 
+export type EvacuationEventStatus = 'ACTIVE' | 'CLEARED';
+
 export interface EmergencyAlarm {
   alarmId: string;
   message: string;
   receivedAt: number;
+  sequence?: number;
+  issuedAt?: number;
+  status?: EvacuationEventStatus;
+  triggeredBy?: string;
+}
+
+export interface RawEvacuationPayload {
+  alarmId?: unknown;
+  message?: unknown;
+  sequence?: unknown;
+  issuedAt?: unknown;
+  status?: unknown;
+  triggeredBy?: unknown;
 }
 
 export type MqttConnectionStatus =
@@ -72,11 +87,38 @@ export type MqttConnectionStatus =
   | 'reconnecting'
   | 'error';
 
+export type MqttIndicatorState = 'connected' | 'reconnecting' | 'offline';
+
 export type MarkSafeStatus = 'idle' | 'publishing' | 'confirmed' | 'failed';
 
 export interface MarkSafePayload {
   workerId: string;
   time: number;
+}
+
+export interface EvacuationPublishPayload {
+  alarmId: string;
+  message: string;
+  siteId: string;
+  issuedAt: number;
+  sequence?: number;
+  triggeredBy?: string;
+  status: 'ACTIVE';
+}
+
+export interface GateUnlockPayload {
+  siteId: string;
+  alarmId: string;
+  triggeredBy: string;
+  action: 'UNLOCK_ALL';
+  issuedAt: number;
+}
+
+export interface PresencePayload {
+  clientId: string;
+  status: 'online' | 'offline';
+  reason: 'connected' | 'graceful_disconnect' | 'unexpected_disconnect';
+  timestamp: number;
 }
 
 export type RootTab =

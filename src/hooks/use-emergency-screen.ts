@@ -1,9 +1,15 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { IconName } from '../components/icon';
 import { COLORS } from '../constants/theme';
 import { reconnectMQTT } from '../api/services/mqtt-service';
 import { useAlarmStore } from '../store/use-alarm-store';
 import { MqttConnectionStatus } from '../types/gatepass';
+import {
+  clearDevEvacuationState,
+  fireDevDuplicateAlarm,
+  fireDevEvacuationAlarm,
+  fireDevStaleAlarm,
+} from '../utils/evacuation-dev-tools';
 
 interface ConnectionView {
   title: string;
@@ -58,31 +64,34 @@ export function useEmergencyScreen() {
   const alarmQueue = useAlarmStore(state => state.alarmQueue);
   const seenAlarmIds = useAlarmStore(state => state.seenAlarmIds);
   const confirmedAlarms = useAlarmStore(state => state.confirmedAlarms);
-  const receiveAlarm = useAlarmStore(state => state.receiveAlarm);
+  const [devStatusNote, setDevStatusNote] = useState<string | null>(null);
 
   const isConnected = mqttStatus === 'connected';
   const connectionView = getConnectionView(mqttStatus);
+
   const simulateAlarm = useCallback(() => {
-    receiveAlarm({
-      alarmId: `ALARM-DEMO-${Date.now().toString().slice(-4)}`,
-      message: 'Simulated practice evacuation on Site 1.',
-    });
-  }, [receiveAlarm]);
-  const simulateDuplicateAndQueuedAlarms = useCallback(() => {
-    const suffix = Date.now().toString().slice(-4);
-    receiveAlarm({
-      alarmId: `ALARM-Q1-${suffix}`,
-      message: 'First evacuation alarm (North Gate).',
-    });
-    receiveAlarm({
-      alarmId: `ALARM-Q1-${suffix}`,
-      message: 'Duplicate alarm should be ignored.',
-    });
-    receiveAlarm({
-      alarmId: `ALARM-Q2-${suffix}`,
-      message: 'Second evacuation alarm (Power Room).',
-    });
-  }, [receiveAlarm]);
+    const result = fireDevEvacuationAlarm();
+    setDevStatusNote(`Fired ${result.alarmId} (${result.outcome})`);
+  }, []);
+
+  const simulateDuplicateAlarm = useCallback(() => {
+    const result = fireDevDuplicateAlarm();
+    setDevStatusNote(`Duplicate ${result.alarmId} → ${result.outcome}`);
+  }, []);
+
+  const simulateStaleAlarm = useCallback(() => {
+    const result = fireDevStaleAlarm();
+    setDevStatusNote(`Stale ${result.alarmId} → ${result.outcome}`);
+  }, []);
+
+  const clearEvacuationState = useCallback(async () => {
+    const result = await clearDevEvacuationState();
+    setDevStatusNote(
+      result.clearedRetained
+        ? 'Cleared local & broker retained evacuation state'
+        : 'Cleared local evacuation state (broker offline)',
+    );
+  }, []);
 
   return {
     mqttStatus,
@@ -93,8 +102,11 @@ export function useEmergencyScreen() {
     confirmedAlarms,
     isConnected,
     connectionView,
+    devStatusNote,
     reconnect: reconnectMQTT,
     simulateAlarm,
-    simulateDuplicateAndQueuedAlarms,
+    simulateDuplicateAlarm,
+    simulateStaleAlarm,
+    clearEvacuationState,
   };
 }

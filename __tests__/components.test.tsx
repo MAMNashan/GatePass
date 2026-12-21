@@ -5,10 +5,27 @@ import Svg from 'react-native-svg';
 import { AppButton } from '../src/components/app-button';
 import { BottomSheet } from '../src/components/bottom-sheet';
 import { ListRow } from '../src/components/list-row';
+import { MqttStatusIndicator } from '../src/components/mqtt-status-indicator';
 import {
   StatusBanner,
   StatusBannerVariant,
 } from '../src/components/status-banner';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async () => null),
+    setItem: jest.fn(async () => undefined),
+    removeItem: jest.fn(async () => undefined),
+  },
+}));
+
+jest.mock('mqtt', () => ({
+  __esModule: true,
+  default: {
+    connect: jest.fn(),
+  },
+}));
 
 jest.mock(
   'react-native-safe-area-context',
@@ -223,4 +240,26 @@ describe('BottomSheet', () => {
     expect(getText(tree)).not.toContain('Sheet body');
     await unmount(tree);
   });
+});
+
+describe('MqttStatusIndicator', () => {
+  test.each([
+    ['connected', 'Connected'],
+    ['connecting', 'Reconnecting'],
+    ['reconnecting', 'Reconnecting'],
+    ['disconnected', 'Offline'],
+    ['error', 'Offline'],
+  ] as const)(
+    'renders %s status as %s indicator',
+    async (status, expectedLabel) => {
+      const tree = await render(<MqttStatusIndicator status={status} />);
+
+      expect(getText(tree)).toContain(expectedLabel);
+      expect(
+        tree.root.findByProps({ testID: 'mqtt-status-indicator' }).props
+          .accessibilityLabel,
+      ).toBe(`MQTT ${expectedLabel}`);
+      await unmount(tree);
+    },
+  );
 });

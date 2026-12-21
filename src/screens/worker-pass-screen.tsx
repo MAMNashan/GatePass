@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -14,6 +14,7 @@ import { CustomCard } from '../components/custom-card';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import { MockProfileAvatar } from '../components/mock-profile-avatar';
+import { MqttStatusIndicator } from '../components/mqtt-status-indicator';
 import { QrPassSheet } from '../components/qr-pass-sheet';
 import { ScreenHeader } from '../components/screen-header';
 import {
@@ -34,7 +35,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 interface WorkerPassScreenProps {
   isManager?: boolean;
-  onTriggerEvacuation?: () => void;
+  onTriggerEvacuation?: () => Promise<void> | void;
 }
 
 export function WorkerPassScreen({
@@ -42,10 +43,23 @@ export function WorkerPassScreen({
   onTriggerEvacuation,
 }: WorkerPassScreenProps = {}) {
   const { width } = useWindowDimensions();
+  const [isTriggering, setIsTriggering] = useState(false);
   const storedRole = useAuthStore(
     state => state.role ?? state.user?.role ?? 'worker',
   );
   const showManagerControls = isManager ?? storedRole === 'manager';
+
+  const handleTriggerEvacuation = useCallback(async () => {
+    if (!onTriggerEvacuation || isTriggering) {
+      return;
+    }
+    setIsTriggering(true);
+    try {
+      await onTriggerEvacuation();
+    } finally {
+      setIsTriggering(false);
+    }
+  }, [isTriggering, onTriggerEvacuation]);
   const {
     currentWorker,
     payload,
@@ -70,7 +84,11 @@ export function WorkerPassScreen({
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        <ScreenHeader title="My Pass" subtitle="Show this at the site gate" />
+        <ScreenHeader
+          title="My Pass"
+          subtitle="Show this at the site gate"
+          right={<MqttStatusIndicator />}
+        />
 
         <View style={styles.passCard}>
           {/* Navy identity section */}
@@ -233,7 +251,11 @@ export function WorkerPassScreen({
               icon="siren"
               variant="danger"
               size="md"
-              onPress={() => onTriggerEvacuation?.()}
+              loading={isTriggering}
+              disabled={isTriggering}
+              onPress={() => {
+                handleTriggerEvacuation().catch(() => undefined);
+              }}
             />
           </CustomCard>
         ) : null}

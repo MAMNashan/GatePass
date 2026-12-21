@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { BottomSheet } from '../components/bottom-sheet';
 import { AppButton } from '../components/app-button';
+import { BottomSheet } from '../components/bottom-sheet';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import { ListRow } from '../components/list-row';
@@ -16,6 +16,12 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useProfile } from '../hooks/use-profile';
+import {
+  clearDevEvacuationState,
+  fireDevDuplicateAlarm,
+  fireDevEvacuationAlarm,
+  fireDevStaleAlarm,
+} from '../utils/evacuation-dev-tools';
 
 export function ProfileScreen() {
   const {
@@ -35,6 +41,8 @@ export function ProfileScreen() {
     closeLogoutSheet,
     confirmLogout,
   } = useProfile();
+  const [isDevSheetOpen, setIsDevSheetOpen] = useState(false);
+  const [devFeedback, setDevFeedback] = useState<string | null>(null);
 
   return (
     <>
@@ -117,6 +125,19 @@ export function ProfileScreen() {
           </View>
         </View>
 
+        {__DEV__ ? (
+          <View style={styles.group}>
+            <Text style={styles.groupTitle}>Developer tools</Text>
+            <AppButton
+              label="Evacuation dev tools"
+              icon="flask"
+              variant="outline"
+              size="md"
+              onPress={() => setIsDevSheetOpen(true)}
+            />
+          </View>
+        ) : null}
+
         <AppButton
           label="Log out"
           icon="checkOut"
@@ -126,6 +147,71 @@ export function ProfileScreen() {
           onPress={openLogoutSheet}
         />
       </ScrollView>
+
+      {__DEV__ ? (
+        <BottomSheet
+          visible={isDevSheetOpen}
+          onClose={() => setIsDevSheetOpen(false)}
+          title="Evacuation dev tools"
+          testID="evacuation-dev-sheet"
+        >
+          <Text style={styles.sheetText}>
+            Fire local test alarms to verify deduplication, stale rejection, and
+            clear/reset behavior.
+          </Text>
+          {devFeedback ? (
+            <Text style={styles.devFeedback}>{devFeedback}</Text>
+          ) : null}
+          <View style={styles.sheetActions}>
+            <AppButton
+              label="Fire test evacuation alarm"
+              icon="siren"
+              variant="danger"
+              size="md"
+              onPress={() => {
+                const res = fireDevEvacuationAlarm();
+                setDevFeedback(`Fired ${res.alarmId} (${res.outcome})`);
+                setIsDevSheetOpen(false);
+              }}
+            />
+            <AppButton
+              label="Fire duplicate alarmId"
+              variant="outline"
+              size="md"
+              onPress={() => {
+                const res = fireDevDuplicateAlarm();
+                setDevFeedback(`Duplicate ${res.alarmId} → ${res.outcome}`);
+              }}
+            />
+            <AppButton
+              label="Fire stale / out-of-order alarm"
+              variant="outline"
+              size="md"
+              onPress={() => {
+                const res = fireDevStaleAlarm();
+                setDevFeedback(`Stale ${res.alarmId} → ${res.outcome}`);
+              }}
+            />
+            <AppButton
+              label="Clear / reset evacuation state"
+              icon="trash"
+              variant="ghost"
+              size="md"
+              onPress={() => {
+                clearDevEvacuationState()
+                  .then(res => {
+                    setDevFeedback(
+                      res.clearedRetained
+                        ? 'Cleared local & broker retained state'
+                        : 'Cleared local evacuation state',
+                    );
+                  })
+                  .catch(() => undefined);
+              }}
+            />
+          </View>
+        </BottomSheet>
+      ) : null}
 
       <BottomSheet
         visible={isLogoutSheetOpen}
@@ -301,5 +387,11 @@ const styles = StyleSheet.create({
   sheetActions: {
     gap: SPACING.sm,
     marginTop: SPACING.xs,
+  },
+  devFeedback: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primary,
+    fontWeight: '600',
+    textAlign: 'center',
   },
 });

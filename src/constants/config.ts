@@ -18,14 +18,23 @@ export const APP_CONFIG = {
   MQTT_PROJECT_ID: 'nashan',
   MQTT_BROKER_URL: 'wss://broker.hivemq.com:8884/mqtt',
   MQTT_SITE_SEGMENT: 'site-1',
-  MQTT_RECONNECT_PERIOD_MS: 4_000,
+  MQTT_CLIENT_ID_STORAGE_KEY: 'gatepass-mqtt-client-id',
+  MQTT_RECONNECT_BASE_MS: 1_000,
+  MQTT_RECONNECT_MAX_MS: 30_000,
+  MQTT_RECONNECT_JITTER_RATIO: 0.25,
   MQTT_CONNECT_TIMEOUT_MS: 10_000,
 } as const;
 
 export const MQTT_TOPICS = {
   evacuation: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/evacuation`,
   safe: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/safe`,
+  gateUnlock: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/gate/unlock`,
+  presencePrefix: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/presence`,
 } as const;
+
+export function getPresenceTopic(clientId: string): string {
+  return `${MQTT_TOPICS.presencePrefix}/${clientId}`;
+}
 
 /**
  * Sample development employee records (non-production placeholder data).

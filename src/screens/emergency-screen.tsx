@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AppButton } from '../components/app-button';
 import { CustomCard } from '../components/custom-card';
 import { Icon } from '../components/icon';
+import { MqttStatusIndicator } from '../components/mqtt-status-indicator';
 import { ScreenHeader } from '../components/screen-header';
 import { StatusBadge } from '../components/status-badge';
 import { APP_CONFIG, MQTT_TOPICS } from '../constants/config';
@@ -26,9 +27,12 @@ export function EmergencyScreen() {
     confirmedAlarms,
     isConnected,
     connectionView: view,
+    devStatusNote,
     reconnect,
     simulateAlarm,
-    simulateDuplicateAndQueuedAlarms,
+    simulateDuplicateAlarm,
+    simulateStaleAlarm,
+    clearEvacuationState,
   } = useEmergencyScreen();
 
   return (
@@ -40,6 +44,7 @@ export function EmergencyScreen() {
       <ScreenHeader
         title="Safety Alerts"
         subtitle={`Evacuation channel · ${APP_CONFIG.MQTT_SITE_SEGMENT}`}
+        right={<MqttStatusIndicator />}
       />
 
       {/* Live connection status */}
@@ -152,18 +157,36 @@ export function EmergencyScreen() {
 
         {__DEV__ ? (
           <View style={styles.devButtons}>
+            {devStatusNote ? (
+              <Text style={styles.devNote}>{devStatusNote}</Text>
+            ) : null}
             <AppButton
-              label="Simulate alarm"
+              label="Simulate evacuation alarm"
               icon="siren"
               variant="danger"
               size="md"
               onPress={simulateAlarm}
             />
             <AppButton
-              label="Simulate duplicate + queued"
+              label="Simulate duplicate alarmId"
               variant="outline"
               size="md"
-              onPress={simulateDuplicateAndQueuedAlarms}
+              onPress={simulateDuplicateAlarm}
+            />
+            <AppButton
+              label="Simulate stale / out-of-order"
+              variant="outline"
+              size="md"
+              onPress={simulateStaleAlarm}
+            />
+            <AppButton
+              label="Clear / reset evacuation state"
+              icon="trash"
+              variant="ghost"
+              size="md"
+              onPress={() => {
+                clearEvacuationState().catch(() => undefined);
+              }}
             />
           </View>
         ) : null}
@@ -306,6 +329,11 @@ const styles = StyleSheet.create({
   },
   devButtons: {
     gap: SPACING.sm,
+  },
+  devNote: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primary,
+    fontWeight: '600',
   },
   confirmedRow: {
     flexDirection: 'row',
