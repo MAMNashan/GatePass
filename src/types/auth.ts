@@ -14,10 +14,13 @@ export interface VerifyOtpRequest {
   otp: string;
 }
 
+export type UserRole = 'worker' | 'manager';
+
 export interface AuthUser {
   id: string;
   email: string;
   name: string;
+  role: UserRole;
 }
 
 export interface AuthTokens {

@@ -246,12 +246,16 @@ test('completes onboarding, email OTP login, and logout navigation', async () =>
   await pressButton('Verify and continue');
   expect(getAllText(tree)).toContain('My Pass');
 
-  // Alerts is hidden from navigation; Profile takes its place.
-  const tabLabels = tree.root
-    .findAllByProps({ accessibilityRole: 'tab' })
-    .map(tab => tab.props.accessibilityLabel);
-  expect(tabLabels).toContain('Profile');
-  expect(tabLabels).not.toContain('Alerts');
+  // Worker role sees My Pass, Activity, and Profile (Scanner and Alerts are hidden).
+  const tabLabels = [
+    ...new Set(
+      tree.root
+        .findAllByProps({ accessibilityRole: 'tab' })
+        .map(tab => tab.props.accessibilityLabel),
+    ),
+  ];
+  expect(tabLabels).toEqual(['My Pass', 'Activity', 'Profile']);
+  expect(getAllText(tree)).not.toContain('Trigger Evacuation');
 
   await pressButton('Profile');
   expect(getAllText(tree)).toContain('alex@example.com');
@@ -261,6 +265,46 @@ test('completes onboarding, email OTP login, and logout navigation', async () =>
 
   await pressButton('Confirm log out');
   expect(getAllText(tree)).toContain('Continue with email');
+
+  // Manager login exposes Scanner and Trigger Evacuation -> Scanner navigation.
+  await pressButton('Continue with email');
+  const managerEmailInput = tree.root.findByProps({
+    accessibilityLabel: 'Work email',
+  });
+  await ReactTestRenderer.act(async () => {
+    managerEmailInput.props.onChangeText('site.manager@example.com');
+  });
+  await pressButton('Send verification code');
+
+  const managerOtpInput = tree.root.findByProps({
+    accessibilityLabel: '6-digit email verification code',
+  });
+  await ReactTestRenderer.act(async () => {
+    managerOtpInput.props.onChangeText('123456');
+  });
+  await pressButton('Verify and continue');
+
+  const managerTabLabels = [
+    ...new Set(
+      tree.root
+        .findAllByProps({ accessibilityRole: 'tab' })
+        .map(tab => tab.props.accessibilityLabel),
+    ),
+  ];
+  expect(managerTabLabels).toEqual([
+    'My Pass',
+    'Scanner',
+    'Activity',
+    'Profile',
+  ]);
+  expect(getAllText(tree)).toContain('Trigger Evacuation');
+
+  await pressButton('Trigger Evacuation');
+  expect(getAllText(tree)).toContain('Gate Scanner');
+
+  await pressButton('Profile');
+  await pressButton('Log out');
+  await pressButton('Confirm log out');
 
   await ReactTestRenderer.act(async () => {
     tree.unmount();

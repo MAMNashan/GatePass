@@ -23,6 +23,7 @@ function createProfileState(
     accountId: 'user-alex',
     workerId: 'W001',
     role: 'Field Engineer',
+    accessRole: 'worker',
     department: 'Site Operations',
     siteId: 'SITE-1',
     sessionLabel: 'Signed in',
@@ -72,6 +73,7 @@ describe('ProfileScreen', () => {
     expect(text).toContain('alex@example.com');
     expect(text).toContain('W001');
     expect(text).toContain('Field Engineer');
+    expect(text).toContain('Worker');
     expect(text).toContain('Signed in');
     expect(text).not.toContain('Log out of GatePass?');
     expect(

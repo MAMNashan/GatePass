@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import { AuthTokens, AuthUser } from '../types/auth';
+import { AuthTokens, AuthUser, UserRole } from '../types/auth';
 
 export interface AuthState {
   user: AuthUser | null;
+  role: UserRole | null;
   tokens: AuthTokens | null;
   isRestoring: boolean;
   setSession: (user: AuthUser, tokens: AuthTokens) => void;
@@ -15,15 +16,29 @@ export interface AuthState {
 
 let restorePromise: Promise<void> | null = null;
 
+function resolveRestoredRole(
+  role: UserRole | null | undefined,
+  user: AuthUser | null | undefined,
+): UserRole | null {
+  if (role === 'manager' || role === 'worker') {
+    return role;
+  }
+  if (!user) {
+    return null;
+  }
+  return user.role === 'manager' ? 'manager' : 'worker';
+}
+
 export const useAuthStore = create<AuthState>()(
   persist(
     set => ({
       user: null,
+      role: null,
       tokens: null,
       isRestoring: true,
 
       setSession: (user, tokens) => {
-        set({ user, tokens });
+        set({ user, role: user.role, tokens });
       },
 
       setTokens: tokens => {
@@ -31,7 +46,7 @@ export const useAuthStore = create<AuthState>()(
       },
 
       clearSession: () => {
-        set({ user: null, tokens: null });
+        set({ user: null, role: null, tokens: null });
       },
 
       restoreSession: () => {
@@ -57,13 +72,24 @@ export const useAuthStore = create<AuthState>()(
       skipHydration: true,
       partialize: state => ({
         user: state.user,
+        role: state.role,
         tokens: state.tokens,
       }),
-      onRehydrateStorage: () => (_state, error) => {
+      onRehydrateStorage: () => (state, error) => {
         if (error) {
-          useAuthStore.setState({ user: null, tokens: null });
+          useAuthStore.setState({
+            user: null,
+            role: null,
+            tokens: null,
+            isRestoring: false,
+          });
+          return;
         }
-        useAuthStore.setState({ isRestoring: false });
+        const restoredRole = resolveRestoredRole(state?.role, state?.user);
+        useAuthStore.setState({
+          role: restoredRole,
+          isRestoring: false,
+        });
       },
     },
   ),

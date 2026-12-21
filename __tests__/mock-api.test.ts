@@ -46,13 +46,21 @@ describe('mock API', () => {
     });
   });
 
-  test('verifies the test OTP and rejects invalid codes', async () => {
-    const success = await apiClient.post<VerifyOtpResponse>(
+  test('verifies the test OTP, assigns roles by email, and rejects invalid codes', async () => {
+    const workerSuccess = await apiClient.post<VerifyOtpResponse>(
       '/auth/verify-otp',
       { email: 'alex@example.com', otp: '123456' },
     );
-    expect(success.data.user.email).toBe('alex@example.com');
-    expect(success.data.tokens.tokenType).toBe('Bearer');
+    expect(workerSuccess.data.user.email).toBe('alex@example.com');
+    expect(workerSuccess.data.user.role).toBe('worker');
+    expect(workerSuccess.data.tokens.tokenType).toBe('Bearer');
+
+    const managerSuccess = await apiClient.post<VerifyOtpResponse>(
+      '/auth/verify-otp',
+      { email: 'Site.Manager@example.com', otp: '123456' },
+    );
+    expect(managerSuccess.data.user.email).toBe('site.manager@example.com');
+    expect(managerSuccess.data.user.role).toBe('manager');
 
     await expect(
       apiClient.post('/auth/verify-otp', {

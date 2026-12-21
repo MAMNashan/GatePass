@@ -44,6 +44,10 @@ export function App() {
     useNetworkStatus();
   const hasHydrated = useGateStore(state => state.hasHydrated);
   const authUser = useAuthStore(state => state.user);
+  const authRole = useAuthStore(
+    state => state.role ?? state.user?.role ?? 'worker',
+  );
+  const isManager = authRole === 'manager';
   const isRestoring = useAuthStore(state => state.isRestoring);
   const restoreSession = useAuthStore(state => state.restoreSession);
   const isAuthenticated = authUser !== null;
@@ -63,9 +67,16 @@ export function App() {
   useEffect(() => {
     if (wasAuthenticated.current && !isAuthenticated) {
       setAuthStep('onboarding');
+      setActiveTab('WorkerPass');
     }
     wasAuthenticated.current = isAuthenticated;
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (isAuthenticated && !isManager && activeTab === 'GateScanner') {
+      setActiveTab('WorkerPass');
+    }
+  }, [activeTab, isAuthenticated, isManager]);
 
   // Connect to the alarm broker while the authenticated app is active.
   useEffect(() => {
@@ -131,8 +142,13 @@ export function App() {
                 onRetry={reconnectMQTT}
               />
               <View style={styles.screenContainer}>
-                {activeTab === 'WorkerPass' ? <WorkerPassScreen /> : null}
-                {activeTab === 'GateScanner' ? (
+                {activeTab === 'WorkerPass' ? (
+                  <WorkerPassScreen
+                    isManager={isManager}
+                    onTriggerEvacuation={() => setActiveTab('GateScanner')}
+                  />
+                ) : null}
+                {isManager && activeTab === 'GateScanner' ? (
                   <GateScannerScreen
                     isActiveTab
                     onOpenActivityLog={() => setActiveTab('Activity')}
@@ -147,6 +163,7 @@ export function App() {
               <BottomTabNavigator
                 activeTab={activeTab}
                 onSelectTab={setActiveTab}
+                role={authRole}
                 emergencyBadgeCount={emergencyBadgeCount}
               />
             </>

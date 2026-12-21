@@ -24,6 +24,7 @@ export function ProfileScreen() {
     accountId,
     workerId,
     role,
+    accessRole,
     department,
     siteId,
     sessionLabel,
@@ -98,6 +99,18 @@ export function ProfileScreen() {
               subtitle="Saved securely on this device"
               badge={sessionLabel}
               badgeTone={sessionTone}
+            />
+            <View style={styles.divider} />
+            <ListRow
+              icon="usersRound"
+              title="Access role"
+              subtitle={
+                accessRole === 'manager'
+                  ? 'Pass, scanner, and evacuation controls'
+                  : 'Worker pass and activity history'
+              }
+              badge={accessRole === 'manager' ? 'Manager' : 'Worker'}
+              badgeTone={accessRole === 'manager' ? 'warning' : 'neutral'}
             />
             <View style={styles.divider} />
             <ListRow icon="user" title="Account ID" subtitle={accountId} />

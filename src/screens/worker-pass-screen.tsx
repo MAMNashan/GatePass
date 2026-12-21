@@ -24,6 +24,7 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useWorkerPass } from '../hooks/use-worker-pass';
+import { useAuthStore } from '../store/use-auth-store';
 import { formatTime } from '../utils/date-formatter';
 
 const RING_SIZE = 56;
@@ -31,8 +32,20 @@ const RING_STROKE = 5;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-export function WorkerPassScreen() {
+interface WorkerPassScreenProps {
+  isManager?: boolean;
+  onTriggerEvacuation?: () => void;
+}
+
+export function WorkerPassScreen({
+  isManager,
+  onTriggerEvacuation,
+}: WorkerPassScreenProps = {}) {
   const { width } = useWindowDimensions();
+  const storedRole = useAuthStore(
+    state => state.role ?? state.user?.role ?? 'worker',
+  );
+  const showManagerControls = isManager ?? storedRole === 'manager';
   const {
     currentWorker,
     payload,
@@ -197,6 +210,33 @@ export function WorkerPassScreen() {
             </View>
           </View>
         </View>
+
+        {showManagerControls ? (
+          <CustomCard style={styles.managerCard}>
+            <View style={styles.managerHeader}>
+              <View style={styles.managerIcon}>
+                <Icon name="siren" size={20} color={COLORS.danger} />
+              </View>
+              <View style={styles.managerTextBlock}>
+                <View style={styles.managerTitleRow}>
+                  <Text style={styles.managerTitle}>Site evacuation</Text>
+                  <Text style={styles.managerBadge}>MANAGER</Text>
+                </View>
+                <Text style={styles.managerSubtitle}>
+                  Trigger an evacuation alert and open the scanner to account
+                  for workers.
+                </Text>
+              </View>
+            </View>
+            <AppButton
+              label="Trigger Evacuation"
+              icon="siren"
+              variant="danger"
+              size="md"
+              onPress={() => onTriggerEvacuation?.()}
+            />
+          </CustomCard>
+        ) : null}
 
         <CustomCard style={styles.tipCard}>
           <View style={styles.tipIcon}>
@@ -444,6 +484,53 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.subheading,
   },
   tipText: {
+    ...TYPOGRAPHY.body,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  managerCard: {
+    gap: SPACING.md,
+    borderColor: COLORS.dangerBorder,
+  },
+  managerHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.md,
+  },
+  managerIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.dangerLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  managerTextBlock: {
+    flex: 1,
+    gap: 3,
+  },
+  managerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  managerTitle: {
+    ...TYPOGRAPHY.subheading,
+    color: COLORS.textPrimary,
+  },
+  managerBadge: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    color: COLORS.dangerDark,
+    backgroundColor: COLORS.dangerLight,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 3,
+    borderRadius: RADIUS.sm,
+    overflow: 'hidden',
+  },
+  managerSubtitle: {
     ...TYPOGRAPHY.body,
     fontSize: 13,
     lineHeight: 18,

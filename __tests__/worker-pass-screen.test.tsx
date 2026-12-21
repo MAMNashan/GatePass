@@ -43,15 +43,16 @@ async function press(
 }
 
 describe('WorkerPassScreen', () => {
-  test('shows a clean worker name and ID, and enlarges the QR on tap', async () => {
+  test('shows a clean worker name and ID, hides manager evacuation controls for workers, and enlarges the QR on tap', async () => {
     let tree!: ReactTestRenderer.ReactTestRenderer;
     await ReactTestRenderer.act(async () => {
-      tree = ReactTestRenderer.create(<WorkerPassScreen />);
+      tree = ReactTestRenderer.create(<WorkerPassScreen isManager={false} />);
     });
 
     expect(getText(tree)).toContain('Alex Perera');
     expect(getText(tree)).not.toContain('(Sample)');
     expect(getText(tree)).toContain('W001');
+    expect(getText(tree)).not.toContain('Trigger Evacuation');
     expect(
       tree.root.findByProps({ testID: 'mock-profile-avatar' }).props
         .accessibilityLabel,
@@ -75,6 +76,27 @@ describe('WorkerPassScreen', () => {
         accessibilityLabel: 'Enlarged worker access QR code',
       }),
     ).toHaveLength(0);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('shows Trigger Evacuation for managers and calls onTriggerEvacuation when pressed', async () => {
+    const onTriggerEvacuation = jest.fn();
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(
+        <WorkerPassScreen
+          isManager
+          onTriggerEvacuation={onTriggerEvacuation}
+        />,
+      );
+    });
+
+    expect(getText(tree)).toContain('Trigger Evacuation');
+    await press(tree, 'Trigger Evacuation');
+    expect(onTriggerEvacuation).toHaveBeenCalledTimes(1);
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();

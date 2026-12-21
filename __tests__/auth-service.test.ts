@@ -29,6 +29,7 @@ const user = {
   id: 'user-alex',
   email: 'alex@example.com',
   name: 'Alex',
+  role: 'worker' as const,
 };
 
 function setSession(accessToken: string, refreshToken: string): void {

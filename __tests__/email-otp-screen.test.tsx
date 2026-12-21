@@ -79,6 +79,7 @@ const successfulVerification: VerifyOtpResponse = {
     id: 'worker-1',
     email: 'alex@example.com',
     name: 'Alex Rivera',
+    role: 'worker',
   },
   tokens: {
     accessToken: 'access-token',

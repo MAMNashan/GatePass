@@ -3,6 +3,7 @@ import { StyleSheet } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { RADIUS } from '../src/constants/theme';
 import { BottomTabNavigator } from '../src/navigation/bottom-tab-navigator';
+import type { UserRole } from '../src/types/auth';
 import type { RootTab } from '../src/types/gatepass';
 
 jest.mock(
@@ -13,11 +14,16 @@ jest.mock(
 async function renderNavigator(
   onSelectTab = jest.fn(),
   activeTab: RootTab = 'WorkerPass',
+  role: UserRole = 'worker',
 ) {
   let tree!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(async () => {
     tree = ReactTestRenderer.create(
-      <BottomTabNavigator activeTab={activeTab} onSelectTab={onSelectTab} />,
+      <BottomTabNavigator
+        activeTab={activeTab}
+        onSelectTab={onSelectTab}
+        role={role}
+      />,
     );
   });
   return tree;
@@ -32,8 +38,18 @@ function getTabLabels(tree: ReactTestRenderer.ReactTestRenderer): string[] {
 }
 
 describe('BottomTabNavigator', () => {
-  test('shows Profile in place of the hidden Alerts tab', async () => {
-    const tree = await renderNavigator();
+  test('shows worker tabs without Scanner or hidden Alerts', async () => {
+    const tree = await renderNavigator(jest.fn(), 'WorkerPass', 'worker');
+
+    expect(getTabLabels(tree)).toEqual(['My Pass', 'Activity', 'Profile']);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('shows Scanner for manager role while keeping Alerts hidden', async () => {
+    const tree = await renderNavigator(jest.fn(), 'WorkerPass', 'manager');
 
     expect(getTabLabels(tree)).toEqual([
       'My Pass',

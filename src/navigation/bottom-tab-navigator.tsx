@@ -3,17 +3,19 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, IconName } from '../components/icon';
 import { COLORS, GLASS_SHEET, RADIUS, SPACING } from '../constants/theme';
+import { UserRole } from '../types/auth';
 import { RootTab } from '../types/gatepass';
 
 interface TabItem {
   key: RootTab;
   label: string;
   icon: IconName;
+  managerOnly?: boolean;
 }
 
 const TABS: TabItem[] = [
   { key: 'WorkerPass', label: 'My Pass', icon: 'qr' },
-  { key: 'GateScanner', label: 'Scanner', icon: 'scan' },
+  { key: 'GateScanner', label: 'Scanner', icon: 'scan', managerOnly: true },
   { key: 'Activity', label: 'Activity', icon: 'activity' },
   { key: 'Emergency', label: 'Alerts', icon: 'siren' },
   { key: 'Profile', label: 'Profile', icon: 'user' },
@@ -25,20 +27,33 @@ const TABS: TabItem[] = [
  */
 const HIDDEN_TABS: ReadonlySet<RootTab> = new Set<RootTab>(['Emergency']);
 
-const VISIBLE_TABS = TABS.filter(tab => !HIDDEN_TABS.has(tab.key));
+function getVisibleTabs(role: UserRole): TabItem[] {
+  return TABS.filter(tab => {
+    if (HIDDEN_TABS.has(tab.key)) {
+      return false;
+    }
+    if (tab.managerOnly && role !== 'manager') {
+      return false;
+    }
+    return true;
+  });
+}
 
 interface BottomTabNavigatorProps {
   activeTab: RootTab;
   onSelectTab: (tab: RootTab) => void;
+  role?: UserRole;
   emergencyBadgeCount?: number;
 }
 
 export function BottomTabNavigator({
   activeTab,
   onSelectTab,
+  role = 'worker',
   emergencyBadgeCount = 0,
 }: BottomTabNavigatorProps) {
   const insets = useSafeAreaInsets();
+  const visibleTabs = getVisibleTabs(role);
 
   return (
     <View
@@ -48,7 +63,7 @@ export function BottomTabNavigator({
       ]}
     >
       <View accessibilityRole="tablist" style={styles.container}>
-        {VISIBLE_TABS.map(tab => {
+        {visibleTabs.map(tab => {
           const isActive = tab.key === activeTab;
           const showBadge = tab.key === 'Emergency' && emergencyBadgeCount > 0;
           const tint = isActive ? COLORS.primary : COLORS.textSecondary;

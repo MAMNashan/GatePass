@@ -10,6 +10,7 @@ import {
   RefreshTokenRequest,
   RefreshTokenResponse,
   RequestOtpResponse,
+  UserRole,
   VerifyOtpResponse,
   WorkerResponse,
 } from '../../types/auth';
@@ -86,6 +87,10 @@ function createTokens(): AuthTokens {
   };
 }
 
+export function resolveUserRole(email: string): UserRole {
+  return email.toLowerCase().includes('manager') ? 'manager' : 'worker';
+}
+
 function createUser(email: string): AuthUser {
   const [localPart = 'gatepass-user'] = email.split('@');
   const name = localPart
@@ -98,6 +103,7 @@ function createUser(email: string): AuthUser {
     id: `user-${localPart.replace(/[^a-z0-9]/gu, '-')}`,
     email,
     name,
+    role: resolveUserRole(email),
   };
 }
 
