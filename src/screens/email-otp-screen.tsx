@@ -2,19 +2,23 @@ import React from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppButton } from '../components/app-button';
 import { ErrorSheet } from '../components/error-sheet';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import { OtpCodeInput } from '../components/otp-code-input';
 import {
+  CARD_SHADOW,
   COLORS,
+  GLOW_SHADOW,
   RADIUS,
   SPACING,
   SURFACES,
@@ -34,6 +38,7 @@ interface EmailOtpScreenProps {
 }
 
 export function EmailOtpScreen({ email, onChangeEmail }: EmailOtpScreenProps) {
+  const insets = useSafeAreaInsets();
   const {
     code,
     updateCode,
@@ -63,16 +68,24 @@ export function EmailOtpScreen({ email, onChangeEmail }: EmailOtpScreenProps) {
     }
   };
 
+  const bottomPadding = Math.max(insets.bottom, SPACING.md) + SPACING.sm;
+
   return (
     <>
       <ScrollView
-        contentContainerStyle={styles.container}
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.container,
+          { paddingBottom: bottomPadding },
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
+        <View pointerEvents="none" style={styles.ambientOrb} />
+
         <Animated.View style={[styles.brand, brandStyle]}>
-          <GatePassWordmark size={68} layout="stacked" />
+          <GatePassWordmark size={58} layout="stacked" />
           <Text style={styles.tagline}>Smart site access</Text>
         </Animated.View>
 
@@ -84,7 +97,7 @@ export function EmailOtpScreen({ email, onChangeEmail }: EmailOtpScreenProps) {
             </Text>
             <View style={styles.emailRow}>
               <View style={styles.emailChip}>
-                <Icon name="checkIn" size={14} color={COLORS.primary} />
+                <Icon name="mail" size={14} color={COLORS.primary} />
                 <Text style={styles.emailText} numberOfLines={1}>
                   {maskEmail(email)}
                 </Text>
@@ -94,7 +107,10 @@ export function EmailOtpScreen({ email, onChangeEmail }: EmailOtpScreenProps) {
                 accessibilityLabel="Change email"
                 onPress={onChangeEmail}
                 hitSlop={8}
-                style={({ pressed }) => pressed && styles.pressed}
+                style={({ pressed }) => [
+                  styles.changeButton,
+                  pressed && styles.pressed,
+                ]}
               >
                 <Text style={styles.linkText}>Change</Text>
               </Pressable>
@@ -111,65 +127,69 @@ export function EmailOtpScreen({ email, onChangeEmail }: EmailOtpScreenProps) {
             </Animated.View>
             <AppButton
               label="Verify and continue"
+              icon="shield"
               onPress={handleVerify}
               loading={isVerifying}
               disabled={isVerifying}
+              variant="primary"
+              size="lg"
+              style={styles.submitButton}
             />
           </Animated.View>
-
-          <Animated.View style={[styles.footer, footerStyle]}>
-            <Text style={styles.resendLabel}>Didn’t receive a code?</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                isResending
-                  ? 'Sending verification code'
-                  : canResend
-                  ? 'Resend code'
-                  : `Resend code in ${minutes}:${seconds}`
-              }
-              accessibilityHint={
-                canResend
-                  ? 'Requests a new verification code.'
-                  : 'Available when the countdown finishes.'
-              }
-              accessibilityState={{
-                disabled: !canResend || isResending,
-                busy: isResending,
-              }}
-              disabled={!canResend || isResending}
-              onPress={resendOtp}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.resendButton,
-                !canResend && styles.resendButtonDisabled,
-                pressed && !isResending && styles.pressed,
-              ]}
-            >
-              {isResending ? (
-                <ActivityIndicator size="small" color={COLORS.primary} />
-              ) : (
-                <Icon
-                  name="refresh"
-                  size={15}
-                  color={canResend ? COLORS.primary : COLORS.textMuted}
-                />
-              )}
-              <Text
-                style={[styles.resendText, !canResend && styles.resendDisabled]}
-              >
-                {isResending
-                  ? 'Sending code…'
-                  : canResend
-                  ? 'Resend code'
-                  : `Resend in ${minutes}:${seconds}`}
-              </Text>
-            </Pressable>
-            <Text style={styles.note}>
-              Check your spam folder if the email doesn’t arrive.
-            </Text>
-          </Animated.View>
         </View>
+
+        <Animated.View style={[styles.footer, footerStyle]}>
+          <Text style={styles.resendLabel}>Didn’t receive a code?</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              isResending
+                ? 'Sending verification code'
+                : canResend
+                ? 'Resend code'
+                : `Resend code in ${minutes}:${seconds}`
+            }
+            accessibilityHint={
+              canResend
+                ? 'Requests a new verification code.'
+                : 'Available when the countdown finishes.'
+            }
+            accessibilityState={{
+              disabled: !canResend || isResending,
+              busy: isResending,
+            }}
+            disabled={!canResend || isResending}
+            onPress={resendOtp}
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.resendButton,
+              !canResend && styles.resendButtonDisabled,
+              pressed && !isResending && styles.pressed,
+            ]}
+          >
+            {isResending ? (
+              <ActivityIndicator size="small" color={COLORS.primary} />
+            ) : (
+              <Icon
+                name="refresh"
+                size={15}
+                color={canResend ? COLORS.primary : COLORS.textMuted}
+              />
+            )}
+            <Text
+              style={[styles.resendText, !canResend && styles.resendDisabled]}
+            >
+              {isResending
+                ? 'Sending code…'
+                : canResend
+                ? 'Resend code'
+                : `Resend in ${minutes}:${seconds}`}
+            </Text>
+          </Pressable>
+          <Text style={styles.note}>
+            Check your spam folder if the email doesn’t arrive.
+          </Text>
+        </Animated.View>
       </ScrollView>
 
       <ErrorSheet
@@ -188,23 +208,51 @@ export function EmailOtpScreen({ email, onChangeEmail }: EmailOtpScreenProps) {
   );
 }
 
+const ELEVATED_CARD_SHADOW = Platform.select({
+  ios: {
+    shadowColor: COLORS.navy,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 18,
+  },
+  android: {
+    elevation: 4,
+  },
+  default: {},
+});
+
 const styles = StyleSheet.create({
+  scroll: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
   container: {
     flexGrow: 1,
+    justifyContent: 'space-between',
     paddingHorizontal: SPACING.xl,
-    paddingTop: SPACING.xxl,
-    paddingBottom: SPACING.xl,
+    paddingTop: SPACING.lg,
     backgroundColor: COLORS.background,
+    overflow: 'hidden',
+  },
+  ambientOrb: {
+    position: 'absolute',
+    top: -40,
+    alignSelf: 'center',
+    width: 320,
+    height: 320,
+    borderRadius: 160,
+    backgroundColor: COLORS.primaryLight,
+    opacity: 0.72,
   },
   brand: {
     alignItems: 'center',
-    gap: SPACING.xs,
+    gap: SPACING.xs + 2,
+    paddingTop: SPACING.sm,
   },
   tagline: {
     ...TYPOGRAPHY.overline,
-    letterSpacing: 2,
+    letterSpacing: 2.2,
   },
-  // Centres the form block (intro, card, footer) under the brand.
   main: {
     flex: 1,
     width: '100%',
@@ -212,59 +260,82 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     justifyContent: 'center',
     gap: SPACING.xl,
-    paddingTop: SPACING.xl,
+    paddingVertical: SPACING.xl,
   },
   intro: {
     alignItems: 'center',
-    gap: SPACING.sm,
+    gap: SPACING.sm + 2,
   },
   title: {
     ...TYPOGRAPHY.display,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.8,
+    color: COLORS.brandNavy,
     textAlign: 'center',
   },
   description: {
     ...TYPOGRAPHY.body,
+    fontSize: 15,
+    lineHeight: 22,
     textAlign: 'center',
   },
   emailRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.md,
+    justifyContent: 'center',
+    gap: SPACING.sm + 2,
     maxWidth: '100%',
+    marginTop: SPACING.xs,
   },
   emailChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.xs + 2,
     flexShrink: 1,
-    paddingVertical: SPACING.xs + 2,
+    paddingVertical: SPACING.xs + 3,
     paddingHorizontal: SPACING.md,
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
+    ...CARD_SHADOW,
   },
   emailText: {
     ...TYPOGRAPHY.label,
     color: COLORS.textPrimary,
     flexShrink: 1,
   },
+  changeButton: {
+    paddingVertical: SPACING.xs,
+    paddingHorizontal: SPACING.xs,
+  },
   linkText: {
     ...TYPOGRAPHY.label,
     color: COLORS.primary,
+    fontWeight: '700',
   },
   pressed: {
-    opacity: 0.6,
+    opacity: 0.7,
+    transform: [{ scale: 0.98 }],
   },
   formCard: {
     ...SURFACES.card,
     borderRadius: RADIUS.xl,
-    padding: SPACING.lg,
+    padding: SPACING.lg + 4,
     gap: SPACING.lg,
+    ...ELEVATED_CARD_SHADOW,
+  },
+  submitButton: {
+    width: '100%',
+    borderRadius: RADIUS.lg,
+    ...GLOW_SHADOW,
   },
   footer: {
+    width: '100%',
     alignItems: 'center',
-    gap: SPACING.md,
+    gap: SPACING.sm + 2,
+    paddingTop: SPACING.sm,
   },
   resendLabel: {
     ...TYPOGRAPHY.label,
@@ -282,10 +353,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.primaryBorder,
     backgroundColor: COLORS.primaryLight,
+    ...CARD_SHADOW,
   },
   resendButtonDisabled: {
     borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceAlt,
+    backgroundColor: COLORS.surface,
   },
   resendText: {
     ...TYPOGRAPHY.label,
@@ -299,5 +371,6 @@ const styles = StyleSheet.create({
   note: {
     ...TYPOGRAPHY.caption,
     textAlign: 'center',
+    marginTop: SPACING.xs,
   },
 });

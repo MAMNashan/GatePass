@@ -1,6 +1,6 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { CustomButton } from '../components/custom-button';
+import { AppButton } from '../components/app-button';
 import { CustomCard } from '../components/custom-card';
 import { Icon } from '../components/icon';
 import { ScreenHeader } from '../components/screen-header';
@@ -61,9 +61,10 @@ export function EmergencyScreen() {
           <Text style={styles.errorText}>{mqttError}</Text>
         ) : null}
         {!isConnected ? (
-          <CustomButton
-            title="Reconnect now"
+          <AppButton
+            label="Reconnect now"
             icon="refresh"
+            size="md"
             disabled={mqttStatus === 'connecting'}
             onPress={reconnect}
           />
@@ -151,15 +152,17 @@ export function EmergencyScreen() {
 
         {__DEV__ ? (
           <View style={styles.devButtons}>
-            <CustomButton
-              title="Simulate alarm"
+            <AppButton
+              label="Simulate alarm"
               icon="siren"
               variant="danger"
+              size="md"
               onPress={simulateAlarm}
             />
-            <CustomButton
-              title="Simulate duplicate + queued"
+            <AppButton
+              label="Simulate duplicate + queued"
               variant="outline"
+              size="md"
               onPress={simulateDuplicateAndQueuedAlarms}
             />
           </View>

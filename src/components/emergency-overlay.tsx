@@ -15,7 +15,7 @@ import { publishMarkSafe } from '../api/services/mqtt-service';
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useGateStore } from '../store/use-gate-store';
 import { formatDateTime, formatTime } from '../utils/date-formatter';
-import { CustomButton } from './custom-button';
+import { AppButton } from './app-button';
 import { Icon } from './icon';
 
 export function EmergencyOverlay() {
@@ -200,8 +200,8 @@ export function EmergencyOverlay() {
           ) : null}
 
           {!isConfirmed ? (
-            <CustomButton
-              title={isPublishing ? 'Sending…' : 'MARK SAFE'}
+            <AppButton
+              label={isPublishing ? 'Sending…' : 'MARK SAFE'}
               icon="shield"
               variant="light"
               size="lg"
@@ -210,8 +210,8 @@ export function EmergencyOverlay() {
               onPress={handleMarkSafe}
             />
           ) : (
-            <CustomButton
-              title={
+            <AppButton
+              label={
                 alarmQueue.length > 0
                   ? `Review Next Alarm (${alarmQueue.length} waiting)`
                   : 'Acknowledge & Close Alert'

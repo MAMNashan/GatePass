@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import Svg, { Circle } from 'react-native-svg';
-import { CustomButton } from '../components/custom-button';
+import { AppButton } from '../components/app-button';
 import { CustomCard } from '../components/custom-card';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
@@ -186,8 +186,8 @@ export function WorkerPassScreen() {
                 </Text>
               </View>
 
-              <CustomButton
-                title="Refresh"
+              <AppButton
+                label="Refresh"
                 icon="refresh"
                 variant="ghost"
                 size="sm"

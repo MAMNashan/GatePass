@@ -47,7 +47,15 @@ describe('AppButton', () => {
     await unmount(tree);
   });
 
-  test.each(['glass', 'primary', 'secondary', 'outline'] as const)(
+  test.each([
+    'glass',
+    'primary',
+    'secondary',
+    'danger',
+    'outline',
+    'ghost',
+    'light',
+  ] as const)(
     'supports the %s variant and press action',
     async variant => {
       const onPress = jest.fn();
@@ -65,6 +73,16 @@ describe('AppButton', () => {
       await unmount(tree);
     },
   );
+
+  test('renders an optional icon alongside the label', async () => {
+    const tree = await render(
+      <AppButton label="Continue" icon="mail" onPress={jest.fn()} />,
+    );
+
+    expect(getText(tree)).toContain('Continue');
+    expect(tree.root.findAllByType(Svg).length).toBeGreaterThan(0);
+    await unmount(tree);
+  });
 
   test('shows a spinner and disables press while loading', async () => {
     const tree = await render(

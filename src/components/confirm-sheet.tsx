@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { BottomSheet } from './bottom-sheet';
-import { CustomButton } from './custom-button';
+import { AppButton } from './app-button';
 import { Icon, IconName } from './icon';
 
 interface ConfirmSheetProps {
@@ -42,13 +42,19 @@ export function ConfirmSheet({
         <Text style={styles.message}>{message}</Text>
       </View>
       <View style={styles.actions}>
-        <CustomButton
-          title={confirmLabel}
+        <AppButton
+          label={confirmLabel}
           variant="danger"
+          size="md"
           onPress={onConfirm}
           accessibilityLabel={confirmAccessibilityLabel}
         />
-        <CustomButton title="Cancel" variant="outline" onPress={onCancel} />
+        <AppButton
+          label="Cancel"
+          variant="outline"
+          size="md"
+          onPress={onCancel}
+        />
       </View>
     </BottomSheet>
   );

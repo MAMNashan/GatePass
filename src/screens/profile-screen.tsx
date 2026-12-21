@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { BottomSheet } from '../components/bottom-sheet';
-import { CustomButton } from '../components/custom-button';
+import { AppButton } from '../components/app-button';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import { ListRow } from '../components/list-row';
@@ -104,10 +104,11 @@ export function ProfileScreen() {
           </View>
         </View>
 
-        <CustomButton
-          title="Log out"
+        <AppButton
+          label="Log out"
           icon="checkOut"
           variant="outline"
+          size="md"
           tintColor={COLORS.danger}
           onPress={openLogoutSheet}
         />
@@ -132,16 +133,18 @@ export function ProfileScreen() {
           </Text>
         </View>
         <View style={styles.sheetActions}>
-          <CustomButton
-            title="Log out"
+          <AppButton
+            label="Log out"
             variant="danger"
+            size="md"
             loading={isLoggingOut}
             onPress={confirmLogout}
             accessibilityLabel="Confirm log out"
           />
-          <CustomButton
-            title="Cancel"
+          <AppButton
+            label="Cancel"
             variant="outline"
+            size="md"
             disabled={isLoggingOut}
             onPress={closeLogoutSheet}
           />

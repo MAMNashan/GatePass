@@ -72,10 +72,9 @@ GatePass/
 ├── scripts/generate-icons.swift        # Draws app icons + launch logo
 └── src/
     ├── components/
-    │   ├── app-button.tsx              # Reusable loading-aware auth action button
+    │   ├── app-button.tsx              # Consolidated reusable action button
     │   ├── app-text-input.tsx          # Labelled input with validation feedback
     │   ├── activity-row.tsx            # Shared check-in/out row
-    │   ├── custom-button.tsx
     │   ├── custom-card.tsx
     │   ├── emergency-overlay.tsx
     │   ├── gate-pass-logo.tsx          # Logo mark + wordmark (SVG)

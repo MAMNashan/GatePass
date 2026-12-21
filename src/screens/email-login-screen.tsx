@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import {
   Animated,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppButton } from '../components/app-button';
 import { AppTextInput } from '../components/app-text-input';
 import { BottomSheet } from '../components/bottom-sheet';
@@ -14,7 +16,9 @@ import { ErrorSheet } from '../components/error-sheet';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import {
+  CARD_SHADOW,
   COLORS,
+  GLOW_SHADOW,
   RADIUS,
   SPACING,
   SURFACES,
@@ -33,6 +37,7 @@ export function EmailLoginScreen({
   initialEmail,
   onOtpRequested,
 }: EmailLoginScreenProps) {
+  const insets = useSafeAreaInsets();
   const {
     email,
     updateEmail,
@@ -56,16 +61,24 @@ export function EmailLoginScreen({
     }
   };
 
+  const bottomPadding = Math.max(insets.bottom, SPACING.md) + SPACING.sm;
+
   return (
     <>
       <ScrollView
-        contentContainerStyle={styles.container}
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.container,
+          { paddingBottom: bottomPadding },
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
+        <View pointerEvents="none" style={styles.ambientOrb} />
+
         <Animated.View style={[styles.brand, brandStyle]}>
-          <GatePassWordmark size={68} layout="stacked" />
+          <GatePassWordmark size={58} layout="stacked" />
           <Text style={styles.tagline}>Smart site access</Text>
         </Animated.View>
 
@@ -98,36 +111,39 @@ export function EmailLoginScreen({
             </Animated.View>
             <AppButton
               label="Send verification code"
+              icon="mail"
               onPress={handleContinue}
               loading={isLoading}
               disabled={isLoading}
+              variant="primary"
+              size="lg"
+              style={styles.submitButton}
             />
           </Animated.View>
-
-          <Animated.View style={[styles.footer, footerStyle]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Need help signing in"
-              accessibilityHint="Opens sign-in and site access help."
-              onPress={() => setIsHelpVisible(true)}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.helpLink,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.helpLinkText}>Need help signing in?</Text>
-              <Icon name="chevronRight" size={16} color={COLORS.primary} />
-            </Pressable>
-            <View style={styles.complianceNote}>
-              <Icon name="shield" size={14} color={COLORS.textMuted} />
-              <Text style={styles.note}>
-                By continuing, you agree to use GatePass for authorized site
-                access.
-              </Text>
-            </View>
-          </Animated.View>
         </View>
+
+        <Animated.View style={[styles.footer, footerStyle]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Need help signing in"
+            accessibilityHint="Opens sign-in and site access help."
+            onPress={() => setIsHelpVisible(true)}
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.helpLink,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.helpLinkText}>Need help signing in?</Text>
+            <Icon name="chevronRight" size={15} color={COLORS.primary} />
+          </Pressable>
+          <View style={styles.complianceNote}>
+            <Icon name="shield" size={14} color={COLORS.textMuted} />
+            <Text numberOfLines={1} style={styles.note}>
+              Authorized worksite access only
+            </Text>
+          </View>
+        </Animated.View>
       </ScrollView>
 
       <ErrorSheet
@@ -166,23 +182,51 @@ export function EmailLoginScreen({
   );
 }
 
+const ELEVATED_CARD_SHADOW = Platform.select({
+  ios: {
+    shadowColor: COLORS.navy,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 18,
+  },
+  android: {
+    elevation: 4,
+  },
+  default: {},
+});
+
 const styles = StyleSheet.create({
+  scroll: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
   container: {
     flexGrow: 1,
+    justifyContent: 'space-between',
     paddingHorizontal: SPACING.xl,
-    paddingTop: SPACING.xxl,
-    paddingBottom: SPACING.xl,
+    paddingTop: SPACING.lg,
     backgroundColor: COLORS.background,
+    overflow: 'hidden',
+  },
+  ambientOrb: {
+    position: 'absolute',
+    top: -40,
+    alignSelf: 'center',
+    width: 320,
+    height: 320,
+    borderRadius: 160,
+    backgroundColor: COLORS.primaryLight,
+    opacity: 0.72,
   },
   brand: {
     alignItems: 'center',
-    gap: SPACING.xs,
+    gap: SPACING.xs + 2,
+    paddingTop: SPACING.sm,
   },
   tagline: {
     ...TYPOGRAPHY.overline,
-    letterSpacing: 2,
+    letterSpacing: 2.2,
   },
-  // Centres the form block (intro, card, footer) under the brand.
   main: {
     flex: 1,
     width: '100%',
@@ -190,54 +234,75 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     justifyContent: 'center',
     gap: SPACING.xl,
-    paddingTop: SPACING.xl,
+    paddingVertical: SPACING.xl,
   },
   intro: {
     alignItems: 'center',
-    gap: SPACING.sm,
+    gap: SPACING.sm + 2,
   },
   title: {
     ...TYPOGRAPHY.display,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.8,
+    color: COLORS.brandNavy,
     textAlign: 'center',
   },
   description: {
     ...TYPOGRAPHY.body,
+    fontSize: 15,
+    lineHeight: 22,
     textAlign: 'center',
-    maxWidth: 320,
+    maxWidth: 312,
   },
   formCard: {
     ...SURFACES.card,
     borderRadius: RADIUS.xl,
-    padding: SPACING.lg,
+    padding: SPACING.lg + 4,
     gap: SPACING.lg,
+    ...ELEVATED_CARD_SHADOW,
+  },
+  submitButton: {
+    width: '100%',
+    borderRadius: RADIUS.lg,
+    ...GLOW_SHADOW,
   },
   footer: {
+    width: '100%',
     alignItems: 'center',
     gap: SPACING.md,
+    paddingTop: SPACING.sm,
   },
   helpLink: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: SPACING.xs,
-    paddingVertical: SPACING.xs,
+    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    ...CARD_SHADOW,
   },
   helpLinkText: {
     ...TYPOGRAPHY.label,
     color: COLORS.primary,
+    fontWeight: '700',
   },
   pressed: {
-    opacity: 0.6,
+    opacity: 0.7,
+    transform: [{ scale: 0.98 }],
   },
-  // Narrow so the shield icon sits beside the wrapped text, not far left.
   complianceNote: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: SPACING.xs + 2,
-    maxWidth: 300,
   },
   note: {
     ...TYPOGRAPHY.caption,
-    flexShrink: 1,
     textAlign: 'center',
   },
   helpDescription: {

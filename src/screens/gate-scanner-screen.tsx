@@ -11,7 +11,7 @@ import {
 import { Camera } from 'react-native-vision-camera';
 import { ActivityDetailSheet } from '../components/activity-detail-sheet';
 import { ActivityRow } from '../components/activity-row';
-import { CustomButton } from '../components/custom-button';
+import { AppButton } from '../components/app-button';
 import { CustomCard } from '../components/custom-card';
 import { Icon, IconName } from '../components/icon';
 import { ScanReticle } from '../components/scan-reticle';
@@ -92,23 +92,25 @@ export function GateScannerScreen({
                   : 'GatePass uses the camera only to read worker QR passes. No photos or videos are saved.'}
               </Text>
               {isPermissionBlocked ? (
-                <CustomButton
-                  title="Open iPhone Settings"
+                <AppButton
+                  label="Open iPhone Settings"
                   icon="external"
+                  size="md"
                   onPress={handleOpenSettings}
                   style={styles.panelButton}
                 />
               ) : (
-                <CustomButton
-                  title="Enable Camera Access"
+                <AppButton
+                  label="Enable Camera Access"
                   icon="camera"
+                  size="md"
                   onPress={handleRequestPermission}
                   style={styles.panelButton}
                 />
               )}
               {isPermissionBlocked ? (
-                <CustomButton
-                  title="Request Permission Again"
+                <AppButton
+                  label="Request Permission Again"
                   variant="ghost"
                   size="sm"
                   onPress={handleRequestPermission}
@@ -199,8 +201,8 @@ export function GateScannerScreen({
             <Text style={[styles.sectionTitle, styles.flex]}>
               Recent activity
             </Text>
-            <CustomButton
-              title="See all"
+            <AppButton
+              label="See all"
               variant="ghost"
               size="sm"
               onPress={onOpenActivityLog}
@@ -351,10 +353,11 @@ function ScanResultCard({ feedback, onScanAgain }: ScanResultCardProps) {
         />
       </View>
 
-      <CustomButton
-        title="Scan next pass"
+      <AppButton
+        label="Scan next pass"
         icon="scan"
         variant="glass"
+        size="md"
         onPress={onScanAgain}
       />
     </Animated.View>
