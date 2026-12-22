@@ -5,10 +5,15 @@ import { SURFACES } from '../constants/theme';
 interface CustomCardProps {
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
+  testID?: string;
 }
 
-export function CustomCard({ children, style }: CustomCardProps) {
-  return <View style={[styles.card, style]}>{children}</View>;
+export function CustomCard({ children, style, testID }: CustomCardProps) {
+  return (
+    <View testID={testID} style={[styles.card, style]}>
+      {children}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({

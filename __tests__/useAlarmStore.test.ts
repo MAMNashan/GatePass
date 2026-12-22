@@ -28,6 +28,8 @@ const initialState = {
   alarmQueue: [],
   seenAlarmIds: [],
   confirmedAlarms: [],
+  markedSafeWorkers: [],
+  isManagerEvacuationActive: false,
   lastProcessedSequence: null,
   lastProcessedIssuedAt: null,
   lastClearedAt: null,
@@ -370,5 +372,63 @@ describe('useAlarmStore', () => {
         25_000,
       ),
     ).toBe('stale');
+  });
+
+  test('records, deduplicates, and orders live Marked as Safe reports from MQTT', () => {
+    expect(useAlarmStore.getState().receiveSafeReport({})).toBe(false);
+    expect(useAlarmStore.getState().receiveSafeReport({ workerId: '  ' })).toBe(
+      false,
+    );
+
+    expect(
+      useAlarmStore
+        .getState()
+        .receiveSafeReport({ workerId: ' W001 ', time: 1_000 }),
+    ).toBe(true);
+    expect(
+      useAlarmStore
+        .getState()
+        .receiveSafeReport({ workerId: 'W002', time: 2_000 }),
+    ).toBe(true);
+    expect(
+      useAlarmStore.getState().receiveSafeReport({
+        workerId: 'W099',
+        workerName: 'Nadia Khan',
+        timestamp: 1_500,
+      }),
+    ).toBe(true);
+
+    expect(useAlarmStore.getState().markedSafeWorkers).toEqual([
+      { workerId: 'W002', workerName: 'Maya Silva', time: 2_000 },
+      { workerId: 'W099', workerName: 'Nadia Khan', time: 1_500 },
+      { workerId: 'W001', workerName: 'Alex Perera', time: 1_000 },
+    ]);
+
+    // Repeat report for W001 updates timestamp and moves to top without duplicating.
+    expect(
+      useAlarmStore
+        .getState()
+        .receiveSafeReport({ workerId: 'W001', time: 3_000 }),
+    ).toBe(true);
+    expect(useAlarmStore.getState().markedSafeWorkers).toEqual([
+      { workerId: 'W001', workerName: 'Alex Perera', time: 3_000 },
+      { workerId: 'W002', workerName: 'Maya Silva', time: 2_000 },
+      { workerId: 'W099', workerName: 'Nadia Khan', time: 1_500 },
+    ]);
+  });
+
+  test('tracks manager evacuation lock state and clears it along with safe reports on clearEvacuation', () => {
+    useAlarmStore.getState().startManagerEvacuation();
+    useAlarmStore
+      .getState()
+      .receiveSafeReport({ workerId: 'W001', time: 4_000 });
+    expect(useAlarmStore.getState().isManagerEvacuationActive).toBe(true);
+    expect(useAlarmStore.getState().markedSafeWorkers).toHaveLength(1);
+
+    useAlarmStore.getState().clearEvacuation(5_000);
+    expect(useAlarmStore.getState().isManagerEvacuationActive).toBe(false);
+    expect(useAlarmStore.getState().markedSafeWorkers).toEqual([]);
+    expect(useAlarmStore.getState().activeAlarm).toBeNull();
+    expect(useAlarmStore.getState().lastClearedAt).toBe(5_000);
   });
 });

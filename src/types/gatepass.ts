@@ -96,6 +96,20 @@ export interface MarkSafePayload {
   time: number;
 }
 
+export interface RawMarkSafePayload {
+  workerId?: unknown;
+  workerName?: unknown;
+  name?: unknown;
+  time?: unknown;
+  timestamp?: unknown;
+}
+
+export interface MarkedSafeEntry {
+  workerId: string;
+  workerName?: string;
+  time: number;
+}
+
 export interface EvacuationPublishPayload {
   alarmId: string;
   message: string;

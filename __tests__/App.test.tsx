@@ -299,8 +299,45 @@ test('completes onboarding, email OTP login, and logout navigation', async () =>
   ]);
   expect(getAllText(tree)).toContain('Trigger Evacuation');
 
+  // Tapping Trigger Evacuation opens the 4-digit passcode confirmation sheet.
   await pressButton('Trigger Evacuation');
+  expect(getAllText(tree)).toContain('Confirm Evacuation');
+  expect(getAllText(tree)).not.toContain('Evacuation Scanner');
+
+  const passcodeInput = tree.root.findByProps({
+    accessibilityLabel: '4-digit evacuation passcode',
+  });
+  await ReactTestRenderer.act(async () => {
+    passcodeInput.props.onChangeText('1234');
+  });
+  await pressButton('Confirm Evacuation');
+
+  // Manager is locked onto Evacuation Scanner and the Bottom Tab Bar is hidden.
+  expect(getAllText(tree)).toContain('Evacuation Scanner');
+  expect(getAllText(tree)).toContain('Marked as Safe');
+  expect(
+    tree.root.findAllByProps({ accessibilityRole: 'tab' }),
+  ).toHaveLength(0);
+
+  // Ending evacuation clears state and restores the normal Bottom Tab Bar.
+  await pressButton('End Evacuation');
+  expect(getAllText(tree)).toContain('End Evacuation?');
+  await pressButton('Confirm end evacuation');
+
   expect(getAllText(tree)).toContain('Gate Scanner');
+  const restoredTabLabels = [
+    ...new Set(
+      tree.root
+        .findAllByProps({ accessibilityRole: 'tab' })
+        .map(tab => tab.props.accessibilityLabel),
+    ),
+  ];
+  expect(restoredTabLabels).toEqual([
+    'My Pass',
+    'Scanner',
+    'Activity',
+    'Profile',
+  ]);
 
   await pressButton('Profile');
   await pressButton('Log out');

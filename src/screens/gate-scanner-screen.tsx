@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Pressable,
@@ -12,8 +12,10 @@ import { Camera } from 'react-native-vision-camera';
 import { ActivityDetailSheet } from '../components/activity-detail-sheet';
 import { ActivityRow } from '../components/activity-row';
 import { AppButton } from '../components/app-button';
+import { ConfirmSheet } from '../components/confirm-sheet';
 import { CustomCard } from '../components/custom-card';
 import { Icon, IconName } from '../components/icon';
+import { MarkedSafeList } from '../components/marked-safe-list';
 import { ScanReticle } from '../components/scan-reticle';
 import { ScreenHeader } from '../components/screen-header';
 import { StatusBadge } from '../components/status-badge';
@@ -21,20 +23,29 @@ import { APP_CONFIG } from '../constants/config';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { useGateScanner } from '../hooks/use-gate-scanner';
 import { useSelection } from '../hooks/use-selection';
+import { useAlarmStore } from '../store/use-alarm-store';
 import { ActivityLogEntry, ScanFeedback } from '../types/gatepass';
 import { formatTime } from '../utils/date-formatter';
 
 interface GateScannerScreenProps {
   isActiveTab: boolean;
   onOpenActivityLog: () => void;
+  isEvacuationActive?: boolean;
+  onEndEvacuation?: () => Promise<void> | void;
 }
 
 export function GateScannerScreen({
   isActiveTab,
   onOpenActivityLog,
+  isEvacuationActive = false,
+  onEndEvacuation,
 }: GateScannerScreenProps) {
   const { width } = useWindowDimensions();
   const viewfinderHeight = Math.min(Math.max(width - 32, 280), 380);
+  const [isEndSheetOpen, setIsEndSheetOpen] = useState(false);
+  const [isEndingEvacuation, setIsEndingEvacuation] = useState(false);
+  const activeAlarm = useAlarmStore(state => state.activeAlarm);
+  const markedSafeWorkers = useAlarmStore(state => state.markedSafeWorkers);
   const {
     hasPermission,
     device,
@@ -58,6 +69,19 @@ export function GateScannerScreen({
     clear: closeEntry,
   } = useSelection<ActivityLogEntry>();
 
+  const handleConfirmEndEvacuation = useCallback(async () => {
+    if (isEndingEvacuation) {
+      return;
+    }
+    setIsEndingEvacuation(true);
+    try {
+      await onEndEvacuation?.();
+    } finally {
+      setIsEndingEvacuation(false);
+      setIsEndSheetOpen(false);
+    }
+  }, [isEndingEvacuation, onEndEvacuation]);
+
   return (
     <>
       <ScrollView
@@ -66,15 +90,53 @@ export function GateScannerScreen({
         showsVerticalScrollIndicator={false}
       >
         <ScreenHeader
-          title="Gate Scanner"
-          subtitle={`Checkpoint · ${APP_CONFIG.CURRENT_SITE_ID}`}
+          title={isEvacuationActive ? 'Evacuation Scanner' : 'Gate Scanner'}
+          subtitle={
+            isEvacuationActive
+              ? `Active evacuation · ${APP_CONFIG.CURRENT_SITE_ID}`
+              : `Checkpoint · ${APP_CONFIG.CURRENT_SITE_ID}`
+          }
           right={
-            <StatusBadge
-              label={cameraReady ? 'Camera ready' : 'Camera off'}
-              tone={cameraReady ? 'success' : 'warning'}
-            />
+            isEvacuationActive ? (
+              <StatusBadge label="Evacuation active" tone="danger" />
+            ) : (
+              <StatusBadge
+                label={cameraReady ? 'Camera ready' : 'Camera off'}
+                tone={cameraReady ? 'success' : 'warning'}
+              />
+            )
           }
         />
+
+        {isEvacuationActive ? (
+          <CustomCard
+            style={styles.evacuationCard}
+            testID="evacuation-active-banner"
+          >
+            <View style={styles.evacuationTop}>
+              <View style={styles.evacuationIcon}>
+                <Icon name="siren" size={22} color={COLORS.danger} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.evacuationTitle}>
+                  Evacuation in progress
+                </Text>
+                <Text style={styles.evacuationSubtitle}>
+                  {activeAlarm
+                    ? `Alarm ${activeAlarm.alarmId} · Navigation is locked until the evacuation ends.`
+                    : 'Navigation is locked until the evacuation ends.'}
+                </Text>
+              </View>
+            </View>
+            <AppButton
+              label="End Evacuation"
+              icon="shield"
+              variant="danger"
+              size="md"
+              onPress={() => setIsEndSheetOpen(true)}
+            />
+          </CustomCard>
+        ) : null}
 
         {/* Viewfinder / permission panel */}
         <View style={[styles.viewfinder, { height: viewfinderHeight }]}>
@@ -149,6 +211,10 @@ export function GateScannerScreen({
           />
         ) : null}
 
+        {isEvacuationActive ? (
+          <MarkedSafeList entries={markedSafeWorkers} />
+        ) : null}
+
         {__DEV__ ? (
           <CustomCard style={styles.devCard}>
             <View style={styles.sectionHeader}>
@@ -201,12 +267,14 @@ export function GateScannerScreen({
             <Text style={[styles.sectionTitle, styles.flex]}>
               Recent activity
             </Text>
-            <AppButton
-              label="See all"
-              variant="ghost"
-              size="sm"
-              onPress={onOpenActivityLog}
-            />
+            {!isEvacuationActive ? (
+              <AppButton
+                label="See all"
+                variant="ghost"
+                size="sm"
+                onPress={onOpenActivityLog}
+              />
+            ) : null}
           </View>
           {latestEntries.length === 0 ? (
             <Text style={styles.emptyText}>
@@ -227,6 +295,23 @@ export function GateScannerScreen({
       </ScrollView>
 
       <ActivityDetailSheet entry={selectedEntry} onClose={closeEntry} />
+
+      {isEvacuationActive ? (
+        <ConfirmSheet
+          visible={isEndSheetOpen}
+          icon="shield"
+          title="End Evacuation?"
+          message="This clears the active evacuation alarm for the site and restores normal navigation."
+          confirmLabel="End Evacuation"
+          confirmAccessibilityLabel="Confirm end evacuation"
+          loading={isEndingEvacuation}
+          onConfirm={() => {
+            handleConfirmEndEvacuation().catch(() => undefined);
+          }}
+          onCancel={() => setIsEndSheetOpen(false)}
+          testID="end-evacuation-sheet"
+        />
+      ) : null}
     </>
   );
 }
@@ -562,5 +647,37 @@ const styles = StyleSheet.create({
   emptyText: {
     ...TYPOGRAPHY.body,
     marginTop: SPACING.sm,
+  },
+  evacuationCard: {
+    gap: SPACING.md,
+    backgroundColor: COLORS.dangerLight,
+    borderColor: COLORS.dangerBorder,
+  },
+  evacuationTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.md,
+  },
+  evacuationIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  evacuationTitle: {
+    ...TYPOGRAPHY.heading,
+    fontSize: 16,
+    color: COLORS.dangerDark,
+  },
+  evacuationSubtitle: {
+    ...TYPOGRAPHY.body,
+    fontSize: 13,
+    lineHeight: 18,
+    color: COLORS.dangerDeep,
+    marginTop: 2,
   },
 });

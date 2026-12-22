@@ -14,6 +14,7 @@ export const APP_CONFIG = {
   QR_VALIDITY_MS: 30_000,
   QR_REFRESH_TICK_MS: 250,
   SCAN_LOCK_DURATION_MS: 2_500,
+  EVACUATION_CONFIRM_PASSCODE: '1234',
 
   // Replace 'nashan' with your approved project identifier if instructed.
   MQTT_PROJECT_ID: 'nashan',

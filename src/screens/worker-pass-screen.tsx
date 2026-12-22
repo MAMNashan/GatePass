@@ -11,6 +11,7 @@ import QRCode from 'react-native-qrcode-svg';
 import Svg, { Circle } from 'react-native-svg';
 import { AppButton } from '../components/app-button';
 import { CustomCard } from '../components/custom-card';
+import { EvacuationConfirmSheet } from '../components/evacuation-confirm-sheet';
 import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import { MockProfileAvatar } from '../components/mock-profile-avatar';
@@ -43,23 +44,23 @@ export function WorkerPassScreen({
   onTriggerEvacuation,
 }: WorkerPassScreenProps = {}) {
   const { width } = useWindowDimensions();
-  const [isTriggering, setIsTriggering] = useState(false);
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const storedRole = useAuthStore(
     state => state.role ?? state.user?.role ?? 'worker',
   );
   const showManagerControls = isManager ?? storedRole === 'manager';
 
-  const handleTriggerEvacuation = useCallback(async () => {
-    if (!onTriggerEvacuation || isTriggering) {
+  const handleConfirmEvacuation = useCallback(async () => {
+    if (!onTriggerEvacuation) {
+      setIsConfirmOpen(false);
       return;
     }
-    setIsTriggering(true);
     try {
       await onTriggerEvacuation();
     } finally {
-      setIsTriggering(false);
+      setIsConfirmOpen(false);
     }
-  }, [isTriggering, onTriggerEvacuation]);
+  }, [onTriggerEvacuation]);
   const {
     currentWorker,
     payload,
@@ -251,11 +252,7 @@ export function WorkerPassScreen({
               icon="siren"
               variant="danger"
               size="md"
-              loading={isTriggering}
-              disabled={isTriggering}
-              onPress={() => {
-                handleTriggerEvacuation().catch(() => undefined);
-              }}
+              onPress={() => setIsConfirmOpen(true)}
             />
           </CustomCard>
         ) : null}
@@ -285,6 +282,14 @@ export function WorkerPassScreen({
         progress={progress}
         isExpiringSoon={isExpiringSoon}
       />
+
+      {showManagerControls ? (
+        <EvacuationConfirmSheet
+          visible={isConfirmOpen}
+          onConfirm={handleConfirmEvacuation}
+          onCancel={() => setIsConfirmOpen(false)}
+        />
+      ) : null}
     </>
   );
 }

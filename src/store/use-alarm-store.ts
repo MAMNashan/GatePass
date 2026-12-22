@@ -1,12 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { SAMPLE_EMPLOYEE_DIRECTORY } from '../constants/config';
 import {
   EmergencyAlarm,
   EvacuationEventStatus,
+  MarkedSafeEntry,
   MarkSafeStatus,
   MqttConnectionStatus,
   RawEvacuationPayload,
+  RawMarkSafePayload,
 } from '../types/gatepass';
 
 export const DEFAULT_ALARM_MESSAGE =
@@ -14,6 +17,7 @@ export const DEFAULT_ALARM_MESSAGE =
 
 export const ALARM_STORAGE_KEY = 'gatepass-alarm-storage';
 export const MAX_SEEN_ALARM_IDS = 200;
+export const MAX_MARKED_SAFE_WORKERS = 200;
 
 export type ReceiveAlarmOutcome =
   | 'activated'
@@ -34,6 +38,8 @@ export interface AlarmState {
   alarmQueue: EmergencyAlarm[];
   seenAlarmIds: string[];
   confirmedAlarms: SafeConfirmationRecord[];
+  markedSafeWorkers: MarkedSafeEntry[];
+  isManagerEvacuationActive: boolean;
   lastProcessedSequence: number | null;
   lastProcessedIssuedAt: number | null;
   lastClearedAt: number | null;
@@ -48,6 +54,8 @@ export interface AlarmState {
     raw: RawEvacuationPayload,
     receivedAt?: number,
   ) => ReceiveAlarmOutcome;
+  receiveSafeReport: (raw: RawMarkSafePayload, receivedAt?: number) => boolean;
+  startManagerEvacuation: () => void;
   setMqttStatus: (status: MqttConnectionStatus, error?: string | null) => void;
   setMarkSafePublishing: () => void;
   setMarkSafeConfirmed: (workerId: string, time: number) => void;
@@ -79,6 +87,19 @@ function parseOptionalString(value: unknown): string | undefined {
     return value.trim();
   }
   return undefined;
+}
+
+function resolveWorkerDisplayName(
+  workerId: string,
+  rawName?: string,
+): string | undefined {
+  if (rawName) {
+    return rawName;
+  }
+  const directoryName = SAMPLE_EMPLOYEE_DIRECTORY[workerId]?.name;
+  return directoryName
+    ? directoryName.replace(/\s*\(Sample\)/u, '')
+    : undefined;
 }
 
 function parseOptionalFiniteNumber(value: unknown): number | undefined {
@@ -156,6 +177,8 @@ export const useAlarmStore = create<AlarmState>()(
       alarmQueue: [],
       seenAlarmIds: [],
       confirmedAlarms: [],
+      markedSafeWorkers: [],
+      isManagerEvacuationActive: false,
       lastProcessedSequence: null,
       lastProcessedIssuedAt: null,
       lastClearedAt: null,
@@ -243,6 +266,10 @@ export const useAlarmStore = create<AlarmState>()(
             activeAlarm: nextActive,
             alarmQueue: finalQueue,
             seenAlarmIds: appendSeenId(seenAlarmIds, alarmId),
+            isManagerEvacuationActive:
+              nextActive === null ? false : get().isManagerEvacuationActive,
+            markedSafeWorkers:
+              nextActive === null ? [] : get().markedSafeWorkers,
             lastProcessedSequence: nextSequence,
             lastProcessedIssuedAt: nextIssuedAt,
             lastClearedAt:
@@ -298,6 +325,50 @@ export const useAlarmStore = create<AlarmState>()(
         });
         logStoreDecision(alarmId, sequence, 'queued');
         return 'queued';
+      },
+
+      receiveSafeReport: (raw, receivedAt = Date.now()) => {
+        const rawWorkerId =
+          typeof raw.workerId === 'number' && Number.isFinite(raw.workerId)
+            ? String(raw.workerId)
+            : raw.workerId;
+        if (
+          typeof rawWorkerId !== 'string' ||
+          rawWorkerId.trim().length === 0
+        ) {
+          return false;
+        }
+
+        const workerId = rawWorkerId.trim();
+        const providedName =
+          parseOptionalString(raw.workerName) ?? parseOptionalString(raw.name);
+        const workerName = resolveWorkerDisplayName(workerId, providedName);
+        const time =
+          parseOptionalFiniteNumber(raw.time) ??
+          parseOptionalFiniteNumber(raw.timestamp) ??
+          receivedAt;
+
+        const nextEntry: MarkedSafeEntry = {
+          workerId,
+          ...(workerName !== undefined ? { workerName } : {}),
+          time,
+        };
+
+        set(state => {
+          const withoutDuplicate = state.markedSafeWorkers.filter(
+            entry => entry.workerId !== workerId,
+          );
+          const merged = [nextEntry, ...withoutDuplicate]
+            .sort((a, b) => b.time - a.time)
+            .slice(0, MAX_MARKED_SAFE_WORKERS);
+          return { markedSafeWorkers: merged };
+        });
+
+        return true;
+      },
+
+      startManagerEvacuation: () => {
+        set({ isManagerEvacuationActive: true });
       },
 
       setMqttStatus: (status, error = null) => {
@@ -367,6 +438,8 @@ export const useAlarmStore = create<AlarmState>()(
         set(state => ({
           activeAlarm: null,
           alarmQueue: [],
+          isManagerEvacuationActive: false,
+          markedSafeWorkers: [],
           lastClearedAt:
             state.lastClearedAt !== null
               ? Math.max(state.lastClearedAt, clearedAt)
@@ -383,6 +456,8 @@ export const useAlarmStore = create<AlarmState>()(
           alarmQueue: [],
           seenAlarmIds: [],
           confirmedAlarms: [],
+          markedSafeWorkers: [],
+          isManagerEvacuationActive: false,
           lastProcessedSequence: null,
           lastProcessedIssuedAt: null,
           lastClearedAt: null,
@@ -400,6 +475,8 @@ export const useAlarmStore = create<AlarmState>()(
         alarmQueue: state.alarmQueue,
         seenAlarmIds: state.seenAlarmIds,
         confirmedAlarms: state.confirmedAlarms,
+        markedSafeWorkers: state.markedSafeWorkers,
+        isManagerEvacuationActive: state.isManagerEvacuationActive,
         lastProcessedSequence: state.lastProcessedSequence,
         lastProcessedIssuedAt: state.lastProcessedIssuedAt,
         lastClearedAt: state.lastClearedAt,

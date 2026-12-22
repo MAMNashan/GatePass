@@ -23,6 +23,7 @@ import { GateScannerScreen } from './src/screens/gate-scanner-screen';
 import { ProfileScreen } from './src/screens/profile-screen';
 import { WorkerPassScreen } from './src/screens/worker-pass-screen';
 import {
+  clearRetainedEvacuation,
   connectMQTT,
   disconnectMQTT,
   reconnectMQTT,
@@ -57,8 +58,24 @@ export function App() {
   const mqttStatus = useAlarmStore(state => state.mqttStatus);
   const activeAlarm = useAlarmStore(state => state.activeAlarm);
   const alarmQueue = useAlarmStore(state => state.alarmQueue);
+  const isManagerEvacuationActive = useAlarmStore(
+    state => state.isManagerEvacuationActive,
+  );
   const setMqttStatus = useAlarmStore(state => state.setMqttStatus);
   const receiveAlarm = useAlarmStore(state => state.receiveAlarm);
+  const receiveSafeReport = useAlarmStore(state => state.receiveSafeReport);
+  const startManagerEvacuation = useAlarmStore(
+    state => state.startManagerEvacuation,
+  );
+  const clearEvacuation = useAlarmStore(state => state.clearEvacuation);
+
+  const isEvacuationLockedForManager =
+    isAuthenticated &&
+    isManager &&
+    (isManagerEvacuationActive || activeAlarm !== null);
+  const effectiveTab: RootTab = isEvacuationLockedForManager
+    ? 'GateScanner'
+    : activeTab;
 
   useEffect(() => {
     if (__DEV__) {
@@ -86,6 +103,12 @@ export function App() {
     }
   }, [activeTab, isAuthenticated, isManager]);
 
+  useEffect(() => {
+    if (isEvacuationLockedForManager && activeTab !== 'GateScanner') {
+      setActiveTab('GateScanner');
+    }
+  }, [activeTab, isEvacuationLockedForManager]);
+
   // Connect to the alarm broker while the authenticated app is active.
   useEffect(() => {
     if (!isAuthenticated) {
@@ -100,6 +123,11 @@ export function App() {
       onEvacuationMessage: payload => {
         receiveAlarm(payload);
       },
+      onSafeMessage: isManager
+        ? payload => {
+            receiveSafeReport(payload);
+          }
+        : undefined,
     }).catch(error => {
       console.error('Unable to initialize MQTT connection.', error);
     });
@@ -107,7 +135,14 @@ export function App() {
     return () => {
       disconnectMQTT();
     };
-  }, [authUser?.id, isAuthenticated, receiveAlarm, setMqttStatus]);
+  }, [
+    authUser?.id,
+    isAuthenticated,
+    isManager,
+    receiveAlarm,
+    receiveSafeReport,
+    setMqttStatus,
+  ]);
 
   // When the phone comes back online, reconnect immediately.
   useEffect(() => {
@@ -122,15 +157,26 @@ export function App() {
 
   const hideSplash = useCallback(() => setShowSplash(false), []);
 
+  const handleSelectTab = useCallback(
+    (tab: RootTab) => {
+      if (isEvacuationLockedForManager && tab !== 'GateScanner') {
+        return;
+      }
+      setActiveTab(tab);
+    },
+    [isEvacuationLockedForManager],
+  );
+
   const handleManagerTriggerEvacuation = useCallback(async () => {
     const triggeredBy = authUser?.email ?? 'manager';
     const lastSequence = useAlarmStore.getState().lastProcessedSequence;
 
     try {
-      await triggerManagerEvacuation({
+      const published = await triggerManagerEvacuation({
         triggeredBy,
         lastSequence,
       });
+      receiveAlarm(published, published.issuedAt);
     } catch (error) {
       if (__DEV__) {
         console.warn(
@@ -139,14 +185,25 @@ export function App() {
         );
       }
     } finally {
+      startManagerEvacuation();
       setActiveTab('GateScanner');
     }
-  }, [authUser?.email]);
+  }, [authUser?.email, receiveAlarm, startManagerEvacuation]);
 
-  const isSelfTriggeredManagerAlarm =
-    isManager &&
-    activeAlarm?.triggeredBy !== undefined &&
-    activeAlarm.triggeredBy === authUser?.email;
+  const handleManagerEndEvacuation = useCallback(async () => {
+    try {
+      await clearRetainedEvacuation();
+    } catch (error) {
+      if (__DEV__) {
+        console.warn(
+          '[MQTT][publish] Could not clear retained evacuation on broker:',
+          error instanceof Error ? error.message : error,
+        );
+      }
+    } finally {
+      clearEvacuation();
+    }
+  }, [clearEvacuation]);
 
   const emergencyBadgeCount = (activeAlarm ? 1 : 0) + alarmQueue.length;
 
@@ -179,30 +236,34 @@ export function App() {
                 onRetry={reconnectMQTT}
               />
               <View style={styles.screenContainer}>
-                {activeTab === 'WorkerPass' ? (
+                {effectiveTab === 'WorkerPass' ? (
                   <WorkerPassScreen
                     isManager={isManager}
                     onTriggerEvacuation={handleManagerTriggerEvacuation}
                   />
                 ) : null}
-                {isManager && activeTab === 'GateScanner' ? (
+                {isManager && effectiveTab === 'GateScanner' ? (
                   <GateScannerScreen
                     isActiveTab
-                    onOpenActivityLog={() => setActiveTab('Activity')}
+                    onOpenActivityLog={() => handleSelectTab('Activity')}
+                    isEvacuationActive={isEvacuationLockedForManager}
+                    onEndEvacuation={handleManagerEndEvacuation}
                   />
                 ) : null}
-                {activeTab === 'Activity' ? <ActivityLogScreen /> : null}
+                {effectiveTab === 'Activity' ? <ActivityLogScreen /> : null}
                 {/* Alerts tab is hidden for Demo 1; screen kept for the alarm milestones. */}
-                {activeTab === 'Emergency' ? <EmergencyScreen /> : null}
-                {activeTab === 'Profile' ? <ProfileScreen /> : null}
+                {effectiveTab === 'Emergency' ? <EmergencyScreen /> : null}
+                {effectiveTab === 'Profile' ? <ProfileScreen /> : null}
               </View>
 
-              <BottomTabNavigator
-                activeTab={activeTab}
-                onSelectTab={setActiveTab}
-                role={authRole}
-                emergencyBadgeCount={emergencyBadgeCount}
-              />
+              {!isEvacuationLockedForManager ? (
+                <BottomTabNavigator
+                  activeTab={effectiveTab}
+                  onSelectTab={handleSelectTab}
+                  role={authRole}
+                  emergencyBadgeCount={emergencyBadgeCount}
+                />
+              ) : null}
             </>
           ) : (
             <KeyboardAvoidingView
@@ -241,7 +302,7 @@ export function App() {
         ) : null}
 
         {/* Alarms always win on worker devices, even over the splash screen. */}
-        {isAuthenticated && !isSelfTriggeredManagerAlarm ? (
+        {isAuthenticated && !isEvacuationLockedForManager ? (
           <EmergencyOverlay />
         ) : null}
       </View>

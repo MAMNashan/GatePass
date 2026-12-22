@@ -1,7 +1,9 @@
 import React, { ReactNode, useEffect, useId, useRef } from 'react';
 import {
   Animated,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -66,7 +68,11 @@ export function BottomSheet({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.root} testID={testID}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.root}
+        testID={testID}
+      >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close sheet"
@@ -146,7 +152,7 @@ export function BottomSheet({
           ) : null}
           {children}
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

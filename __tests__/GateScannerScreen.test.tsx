@@ -6,9 +6,11 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { APP_CONFIG } from '../src/constants/config';
+import { APP_CONFIG, MQTT_TOPICS } from '../src/constants/config';
 import { GateScannerScreen } from '../src/screens/gate-scanner-screen';
+import { useAlarmStore } from '../src/store/use-alarm-store';
 import { useGateStore } from '../src/store/use-gate-store';
+import { formatTime } from '../src/utils/date-formatter';
 import { createQrPassPayload } from '../src/utils/qr-validator';
 
 const mockRequestPermission = jest.fn(async () => false);
@@ -108,6 +110,7 @@ describe('GateScannerScreen', () => {
       hasHydrated: true,
       storageError: null,
     });
+    useAlarmStore.getState().resetAlarms();
   });
 
   afterEach(() => {
@@ -266,6 +269,68 @@ describe('GateScannerScreen', () => {
       screen.getByRole('button', { name: 'View Maya Silva details' }),
     );
     expect(screen.getByText('Pass verified at the gate')).toBeTruthy();
+  });
+
+  test('renders Evacuation Scanner mode with live Marked as Safe list and End Evacuation confirmation', async () => {
+    const onEndEvacuation = jest.fn(async () => undefined);
+    const safeTimestamp = 1_797_855_000_000;
+
+    await render(
+      <GateScannerScreen
+        isActiveTab
+        onOpenActivityLog={jest.fn()}
+        isEvacuationActive
+        onEndEvacuation={onEndEvacuation}
+      />,
+    );
+
+    expect(screen.getByText('Evacuation Scanner')).toBeTruthy();
+    expect(screen.getByText('Evacuation active')).toBeTruthy();
+    expect(screen.getByText('Evacuation in progress')).toBeTruthy();
+    expect(screen.getByText('Marked as Safe')).toBeTruthy();
+    expect(screen.getByText(`Live topic · ${MQTT_TOPICS.safe}`)).toBeTruthy();
+    expect(screen.getByText('0 safe')).toBeTruthy();
+    // Activity navigation link is hidden while locked in evacuation mode.
+    expect(screen.queryByText('See all')).toBeNull();
+
+    // Live MQTT safe report populates worker name, ID, and formatted timestamp.
+    await act(async () => {
+      useAlarmStore.getState().receiveSafeReport({
+        workerId: 'W001',
+        time: safeTimestamp,
+      });
+    });
+
+    expect(screen.getByText('1 safe')).toBeTruthy();
+    expect(screen.getByText('Alex Perera')).toBeTruthy();
+    expect(
+      screen.getByText(`W001 · ${formatTime(safeTimestamp)}`),
+    ).toBeTruthy();
+
+    // Tapping End Evacuation opens confirmation before calling onEndEvacuation.
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'End Evacuation' }),
+    );
+    expect(screen.getByText('End Evacuation?')).toBeTruthy();
+    expect(onEndEvacuation).not.toHaveBeenCalled();
+
+    // Cancelling keeps evacuation active.
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onEndEvacuation).not.toHaveBeenCalled();
+    expect(screen.queryByText('End Evacuation?')).toBeNull();
+
+    // Confirming End Evacuation invokes onEndEvacuation.
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'End Evacuation' }),
+    );
+    await act(async () => {
+      fireEvent.press(
+        screen.getByRole('button', { name: 'Confirm end evacuation' }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onEndEvacuation).toHaveBeenCalledTimes(1);
   });
 });
 

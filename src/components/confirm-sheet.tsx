@@ -13,6 +13,7 @@ interface ConfirmSheetProps {
   confirmLabel: string;
   /** Accessibility label for the confirm button, when it must differ. */
   confirmAccessibilityLabel?: string;
+  loading?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   testID?: string;
@@ -26,12 +27,17 @@ export function ConfirmSheet({
   message,
   confirmLabel,
   confirmAccessibilityLabel,
+  loading = false,
   onConfirm,
   onCancel,
   testID,
 }: ConfirmSheetProps) {
   return (
-    <BottomSheet visible={visible} onClose={onCancel} testID={testID}>
+    <BottomSheet
+      visible={visible}
+      onClose={loading ? () => undefined : onCancel}
+      testID={testID}
+    >
       <View style={styles.header}>
         <View style={styles.icon}>
           <Icon name={icon} size={22} color={COLORS.danger} />
@@ -46,6 +52,8 @@ export function ConfirmSheet({
           label={confirmLabel}
           variant="danger"
           size="md"
+          loading={loading}
+          disabled={loading}
           onPress={onConfirm}
           accessibilityLabel={confirmAccessibilityLabel}
         />
@@ -53,6 +61,7 @@ export function ConfirmSheet({
           label="Cancel"
           variant="outline"
           size="md"
+          disabled={loading}
           onPress={onCancel}
         />
       </View>

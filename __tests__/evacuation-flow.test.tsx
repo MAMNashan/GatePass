@@ -4,14 +4,18 @@ import ReactTestRenderer from 'react-test-renderer';
 import { Buffer } from 'buffer';
 import mqtt, { MqttClient } from 'mqtt';
 import {
+  clearRetainedEvacuation,
   connectMQTT,
+  publishMarkSafe,
   resetMqttServiceForTests,
   triggerManagerEvacuation,
 } from '../src/api/services/mqtt-service';
 import { EmergencyOverlay } from '../src/components/emergency-overlay';
-import { MQTT_TOPICS } from '../src/constants/config';
+import { APP_CONFIG, MQTT_TOPICS } from '../src/constants/config';
+import { GateScannerScreen } from '../src/screens/gate-scanner-screen';
 import { useAlarmStore } from '../src/store/use-alarm-store';
 import { WorkerPassScreen } from '../src/screens/worker-pass-screen';
+import { formatTime } from '../src/utils/date-formatter';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -32,6 +36,22 @@ jest.mock('react-native-qrcode-svg', () => {
   const { View } = require('react-native');
   return (props: Record<string, unknown>) =>
     ReactLib.createElement(View, { testID: 'qr-code', ...props });
+});
+
+jest.mock('react-native-vision-camera', () => {
+  const ReactLib = require('react');
+  const { View } = require('react-native');
+  const MockCamera = () => ReactLib.createElement(View, { testID: 'camera' });
+  MockCamera.getCameraPermissionStatus = () => 'granted';
+  return {
+    Camera: MockCamera,
+    useCameraDevice: () => ({ id: 'back' }),
+    useCameraPermission: () => ({
+      hasPermission: true,
+      requestPermission: jest.fn(async () => true),
+    }),
+    useCodeScanner: jest.fn(() => ({})),
+  };
 });
 
 jest.mock('mqtt', () => ({
@@ -86,7 +106,7 @@ function createBrokerBackedClient(): {
       published.push({ topic, payload, options });
       cb?.(null);
       // Echo broker delivery to subscribers on the same topic.
-      if (topic === MQTT_TOPICS.evacuation) {
+      if (topic === MQTT_TOPICS.evacuation || topic === MQTT_TOPICS.safe) {
         const handlers = listeners.get('message') ?? [];
         handlers.forEach(handler =>
           handler(topic, Buffer.from(payload, 'utf8'), {
@@ -140,13 +160,16 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
       .mocked(mqtt.connect)
       .mockReturnValue(client as unknown as MqttClient);
 
-    // Worker connects and subscribes to evacuation topic.
+    // Connect and subscribe to both evacuation and safe topics.
     await connectMQTT({
       clientIdSeed: 'user-worker',
       onStatusChange: (status, err) =>
         useAlarmStore.getState().setMqttStatus(status, err ?? null),
       onEvacuationMessage: payload => {
         useAlarmStore.getState().receiveAlarm(payload);
+      },
+      onSafeMessage: payload => {
+        useAlarmStore.getState().receiveSafeReport(payload);
       },
     });
     client.connected = true;
@@ -171,6 +194,7 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
               lastSequence: useAlarmStore.getState().lastProcessedSequence,
               issuedAt: 1_797_855_000_000,
             });
+            useAlarmStore.getState().startManagerEvacuation();
             navigateToScanner();
           }}
         />,
@@ -183,6 +207,26 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
 
     await ReactTestRenderer.act(async () => {
       triggerButton.props.onPress();
+    });
+
+    // Confirmation modal gates publishing until the 4-digit passcode is entered.
+    expect(
+      published.filter(item => item.topic === MQTT_TOPICS.evacuation),
+    ).toHaveLength(0);
+    expect(navigateToScanner).not.toHaveBeenCalled();
+
+    const passcodeInput = managerPassTree.root.findByProps({
+      accessibilityLabel: '4-digit evacuation passcode',
+    });
+    await ReactTestRenderer.act(async () => {
+      passcodeInput.props.onChangeText(APP_CONFIG.EVACUATION_CONFIRM_PASSCODE);
+    });
+
+    const [confirmButton] = managerPassTree.root.findAllByProps({
+      accessibilityLabel: 'Confirm Evacuation',
+    });
+    await ReactTestRenderer.act(async () => {
+      confirmButton.props.onPress();
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -229,10 +273,57 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
     );
     expect(useAlarmStore.getState().alarmQueue).toEqual([]);
 
-    // After clearing, a fresh Manager trigger wakes the Worker overlay again.
+    // Worker publishes Mark Safe to gatepass-nashan/site-1/safe and Manager's
+    // Evacuation Scanner displays the worker in the live Marked as Safe list.
+    const safeTime = 1_797_855_005_000;
+    let scannerTree!: ReactTestRenderer.ReactTestRenderer;
     await ReactTestRenderer.act(async () => {
-      useAlarmStore.getState().clearEvacuation(1_797_855_010_000);
+      scannerTree = ReactTestRenderer.create(
+        <GateScannerScreen
+          isActiveTab
+          onOpenActivityLog={jest.fn()}
+          isEvacuationActive
+          onEndEvacuation={async () => {
+            await clearRetainedEvacuation();
+            useAlarmStore.getState().clearEvacuation(1_797_855_010_000);
+          }}
+        />,
+      );
     });
+
+    await ReactTestRenderer.act(async () => {
+      await publishMarkSafe('W001', safeTime);
+    });
+
+    const scannerText = getAllText(scannerTree);
+    expect(scannerText).toContain('Marked as Safe');
+    expect(scannerText).toContain('Alex Perera');
+    expect(scannerText).toContain(`W001 · ${formatTime(safeTime)}`);
+
+    // Manager ends evacuation via confirmation sheet -> clears retained alarm and state.
+    const [endButton] = scannerTree.root.findAllByProps({
+      accessibilityLabel: 'End Evacuation',
+    });
+    await ReactTestRenderer.act(async () => {
+      endButton.props.onPress();
+    });
+    const [confirmEndButton] = scannerTree.root.findAllByProps({
+      accessibilityLabel: 'Confirm end evacuation',
+    });
+    await ReactTestRenderer.act(async () => {
+      confirmEndButton.props.onPress();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(published).toContainEqual({
+      topic: MQTT_TOPICS.evacuation,
+      payload: '',
+      options: { qos: 1, retain: true },
+    });
+    expect(useAlarmStore.getState().activeAlarm).toBeNull();
+    expect(useAlarmStore.getState().isManagerEvacuationActive).toBe(false);
+    expect(useAlarmStore.getState().markedSafeWorkers).toEqual([]);
     expect(getAllText(overlayTree)).toBe('');
 
     await ReactTestRenderer.act(async () => {
@@ -249,6 +340,7 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
     );
 
     await ReactTestRenderer.act(async () => {
+      scannerTree.unmount();
       managerPassTree.unmount();
       overlayTree.unmount();
     });

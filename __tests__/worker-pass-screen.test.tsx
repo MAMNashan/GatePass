@@ -89,7 +89,7 @@ describe('WorkerPassScreen', () => {
     });
   });
 
-  test('shows Trigger Evacuation for managers and calls onTriggerEvacuation when pressed', async () => {
+  test('opens 4-digit passcode confirmation before calling onTriggerEvacuation', async () => {
     const onTriggerEvacuation = jest.fn();
     let tree!: ReactTestRenderer.ReactTestRenderer;
     await ReactTestRenderer.act(async () => {
@@ -103,6 +103,40 @@ describe('WorkerPassScreen', () => {
 
     expect(getText(tree)).toContain('Trigger Evacuation');
     await press(tree, 'Trigger Evacuation');
+
+    // Sheet opens instead of triggering immediately.
+    expect(onTriggerEvacuation).not.toHaveBeenCalled();
+    expect(getText(tree)).toContain('Confirm Evacuation');
+
+    // Incorrect passcode is rejected.
+    const passcodeInput = tree.root.findByProps({
+      accessibilityLabel: '4-digit evacuation passcode',
+    });
+    await ReactTestRenderer.act(async () => {
+      passcodeInput.props.onChangeText('9999');
+    });
+    await press(tree, 'Confirm Evacuation');
+    expect(onTriggerEvacuation).not.toHaveBeenCalled();
+    expect(getText(tree)).toContain('Incorrect passcode');
+
+    // Cancelling closes the sheet without triggering.
+    await press(tree, 'Cancel');
+    expect(onTriggerEvacuation).not.toHaveBeenCalled();
+    expect(
+      tree.root.findAllByProps({
+        accessibilityLabel: '4-digit evacuation passcode',
+      }),
+    ).toHaveLength(0);
+
+    // Reopen and enter valid passcode '1234' -> triggers evacuation.
+    await press(tree, 'Trigger Evacuation');
+    const reopenedInput = tree.root.findByProps({
+      accessibilityLabel: '4-digit evacuation passcode',
+    });
+    await ReactTestRenderer.act(async () => {
+      reopenedInput.props.onChangeText('1234');
+    });
+    await press(tree, 'Confirm Evacuation');
     expect(onTriggerEvacuation).toHaveBeenCalledTimes(1);
 
     await ReactTestRenderer.act(async () => {

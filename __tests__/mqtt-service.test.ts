@@ -421,4 +421,64 @@ describe('mqtt-service (W2-03)', () => {
     expect(getMqttIndicatorState('disconnected')).toBe('offline');
     expect(getMqttIndicatorState('error')).toBe('offline');
   });
+
+  test('subscribes to safe topic at QoS 1 when onSafeMessage is provided and forwards valid payloads', async () => {
+    const onSafeMessage = jest.fn();
+    await connectMQTT({
+      clientIdSeed: 'user-manager-safe',
+      onStatusChange: jest.fn(),
+      onEvacuationMessage: jest.fn(),
+      onSafeMessage,
+    });
+
+    mockClient.connected = true;
+    mockClient.emit('connect');
+
+    expect(mockClient.subscribe).toHaveBeenCalledWith(
+      MQTT_TOPICS.evacuation,
+      { qos: 1 },
+      expect.any(Function),
+    );
+    expect(mockClient.subscribe).toHaveBeenCalledWith(
+      MQTT_TOPICS.safe,
+      { qos: 1 },
+      expect.any(Function),
+    );
+
+    mockClient.emit(
+      'message',
+      MQTT_TOPICS.safe,
+      Buffer.from(
+        JSON.stringify({ workerId: 'W001', time: 1_700_000_000_000 }),
+        'utf8',
+      ),
+    );
+    expect(onSafeMessage).toHaveBeenCalledWith({
+      workerId: 'W001',
+      time: 1_700_000_000_000,
+    });
+
+    // Empty or malformed payloads on the safe topic are ignored cleanly.
+    onSafeMessage.mockClear();
+    mockClient.emit('message', MQTT_TOPICS.safe, Buffer.from('', 'utf8'));
+    mockClient.emit(
+      'message',
+      MQTT_TOPICS.safe,
+      Buffer.from('not-json', 'utf8'),
+    );
+    expect(onSafeMessage).not.toHaveBeenCalled();
+
+    // Reconnect restores both QoS 1 subscriptions.
+    mockClient.subscribe.mockClear();
+    mockClient.connected = false;
+    mockClient.emit('offline');
+    mockClient.connected = true;
+    mockClient.emit('connect');
+    expect(mockClient.subscribe).toHaveBeenCalledTimes(2);
+    expect(mockClient.subscribe).toHaveBeenCalledWith(
+      MQTT_TOPICS.safe,
+      { qos: 1 },
+      expect.any(Function),
+    );
+  });
 });

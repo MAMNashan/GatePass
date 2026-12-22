@@ -14,11 +14,13 @@ import {
   MqttIndicatorState,
   PresencePayload,
   RawEvacuationPayload,
+  RawMarkSafePayload,
 } from '../../types/gatepass';
 
 export interface MqttCallbacks {
   onStatusChange: (status: MqttConnectionStatus, error?: string | null) => void;
   onEvacuationMessage: (payload: RawEvacuationPayload) => void;
+  onSafeMessage?: (payload: RawMarkSafePayload) => void;
   /** Optional stable seed (e.g. authenticated user ID) for deterministic clientId generation. */
   clientIdSeed?: string;
 }
@@ -230,6 +232,13 @@ function scheduleReconnect(): void {
   }, delayMs);
 }
 
+function getSubscribedTopics(): readonly string[] {
+  if (currentCallbacks?.onSafeMessage) {
+    return [MQTT_TOPICS.evacuation, MQTT_TOPICS.safe];
+  }
+  return SUBSCRIBED_TOPICS;
+}
+
 export function subscribeToEvacuation(
   client: MqttClient | null = clientInstance,
 ): void {
@@ -237,10 +246,11 @@ export function subscribeToEvacuation(
     return;
   }
 
+  const topics = getSubscribedTopics();
   isSubscribing = true;
-  let pending = SUBSCRIBED_TOPICS.length;
+  let pending = topics.length;
 
-  SUBSCRIBED_TOPICS.forEach(topic => {
+  topics.forEach(topic => {
     client.subscribe(topic, { qos: 1 }, err => {
       pending -= 1;
       if (pending <= 0) {
@@ -396,6 +406,35 @@ export function connectMQTT(
     });
 
     client.on('message', (topic, messageBuffer, packet) => {
+      if (topic === MQTT_TOPICS.safe) {
+        const rawText = messageBuffer.toString().trim();
+        if (rawText.length === 0) {
+          return;
+        }
+
+        try {
+          const parsed: unknown = JSON.parse(rawText);
+          if (
+            typeof parsed === 'object' &&
+            parsed !== null &&
+            !Array.isArray(parsed)
+          ) {
+            const payload = parsed as RawMarkSafePayload;
+            if (__DEV__) {
+              console.log(
+                `[MQTT][receive] topic=${topic} workerId=${String(
+                  payload.workerId ?? 'none',
+                )}`,
+              );
+            }
+            currentCallbacks?.onSafeMessage?.(payload);
+          }
+        } catch {
+          // Ignore malformed JSON payloads on the safe topic.
+        }
+        return;
+      }
+
       if (topic !== MQTT_TOPICS.evacuation) {
         return;
       }
