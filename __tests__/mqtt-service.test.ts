@@ -6,6 +6,7 @@ import {
   computeReconnectDelayMs,
   connectMQTT,
   disconnectMQTT,
+  getMqttErrorHint,
   getMqttIndicatorState,
   getOrCreateMqttClientId,
   publishEvacuationTrigger,
@@ -371,6 +372,46 @@ describe('mqtt-service (W2-03)', () => {
       alarmId: 'ALARM-99',
       message: 'Go',
     });
+  });
+
+  test('classifies broker errors into DNS / refused / ATS / unreachable hints', () => {
+    expect(getMqttErrorHint('getaddrinfo ENOTFOUND broker.local')).toMatch(
+      /^DNS/u,
+    );
+    expect(getMqttErrorHint('connect failed', 'ECONNREFUSED')).toMatch(
+      /^Connection refused/u,
+    );
+    expect(
+      getMqttErrorHint(
+        'The resource could not be loaded because the App Transport Security policy requires a secure connection',
+      ),
+    ).toMatch(/ATS/u);
+    expect(getMqttErrorHint('connack timeout')).toMatch(/^Unreachable/u);
+    expect(getMqttErrorHint('something odd')).toMatch(/^Unrecognized/u);
+  });
+
+  test('logs broker errors with a hint in dev and redacts credentials', async () => {
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const onStatusChange = jest.fn();
+    await connectMQTT({
+      clientIdSeed: 'user-error',
+      onStatusChange,
+      onEvacuationMessage: jest.fn(),
+    });
+
+    const error = Object.assign(
+      new Error('connect ECONNREFUSED ws://admin:secret@10.0.2.2:8000/mqtt'),
+      { code: 'ECONNREFUSED' },
+    );
+    mockClient.emit('error', error);
+
+    const line = logSpy.mock.calls
+      .map(call => String(call[0]))
+      .find(text => text.startsWith('[MQTT][error]'));
+    expect(line).toContain('code=ECONNREFUSED');
+    expect(line).toContain('hint=Connection refused');
+    expect(line).not.toContain('secret');
+    expect(onStatusChange).toHaveBeenCalledWith('error', error.message);
   });
 
   test('maps internal MQTT connection statuses to simplified UI indicator states', () => {

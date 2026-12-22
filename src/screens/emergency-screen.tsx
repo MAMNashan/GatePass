@@ -131,7 +131,7 @@ export function EmergencyScreen() {
       {/* Connection details */}
       <CustomCard style={styles.card}>
         <Text style={styles.cardTitle}>Connection details</Text>
-        <Detail label="BROKER (WSS)" value={APP_CONFIG.MQTT_BROKER_URL} />
+        <Detail label="BROKER" value={APP_CONFIG.MQTT_BROKER_URL} />
         <Detail label="LISTENS ON" value={MQTT_TOPICS.evacuation} />
         <Detail label="MARK SAFE SENDS TO" value={MQTT_TOPICS.safe} />
         <Text style={styles.securityNotice}>

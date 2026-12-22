@@ -159,6 +159,46 @@ export async function getOrCreateMqttClientId(seed?: string): Promise<string> {
   return nextId;
 }
 
+/**
+ * Maps a raw MQTT/WebSocket error to a short diagnostic hint so dev logs show
+ * whether the failure is DNS, a refused port, LAN reachability or ATS.
+ */
+export function getMqttErrorHint(
+  message: string,
+  code?: string | number,
+): string {
+  const text = `${String(code ?? '')} ${message}`.toLowerCase();
+  if (
+    /enotfound|eai_again|getaddrinfo|could not be found|unknown host/u.test(
+      text,
+    )
+  ) {
+    return 'DNS: broker host could not be resolved';
+  }
+  if (/econnrefused|refused/u.test(text)) {
+    return 'Connection refused: nothing listening on the broker port (is HiveMQ running with -p 8000:8000?)';
+  }
+  if (/app transport security|-1022|cleartext/u.test(text)) {
+    return 'Blocked by iOS ATS / Android cleartext policy for ws://';
+  }
+  if (
+    /timed out|timeout|etimedout|ehostunreach|enetunreach|unreachable/u.test(
+      text,
+    )
+  ) {
+    return 'Unreachable: check LAN_HOST, same Wi-Fi, macOS firewall and iOS Local Network permission';
+  }
+  if (/not authorized|bad user name|unauthorized/u.test(text)) {
+    return 'Broker rejected the client (authorization)';
+  }
+  return 'Unrecognized error: check HiveMQ logs';
+}
+
+/** Masks any `user:pass@` userinfo so credentials never reach logs. */
+function redactCredentials(text: string): string {
+  return text.replace(/\/\/[^/@\s]+@/gu, '//***@');
+}
+
 function clearReconnectTimer(): void {
   if (reconnectTimer !== null) {
     clearTimeout(reconnectTimer);
@@ -340,10 +380,18 @@ export function connectMQTT(
       if (clientInstance !== client || isManualDisconnect) {
         return;
       }
-      currentCallbacks?.onStatusChange(
-        'error',
-        err?.message ?? 'MQTT connection error',
-      );
+      const message = err?.message || 'MQTT connection error';
+      if (__DEV__) {
+        const code = 'code' in err ? err.code : undefined;
+        console.log(
+          `[MQTT][error] broker=${redactCredentials(
+            APP_CONFIG.MQTT_BROKER_URL,
+          )} code=${String(code ?? 'none')} message=${redactCredentials(
+            message,
+          )} hint=${getMqttErrorHint(message, code)}`,
+        );
+      }
+      currentCallbacks?.onStatusChange('error', message);
       scheduleReconnect();
     });
 
@@ -455,7 +503,8 @@ export async function publishEvacuationTrigger(input: {
   };
   if (__DEV__) {
     console.log(
-      `[MQTT][publish] topic=${MQTT_TOPICS.evacuation} alarmId=${payload.alarmId
+      `[MQTT][publish] topic=${MQTT_TOPICS.evacuation} alarmId=${
+        payload.alarmId
       } sequence=${payload.sequence ?? 'none'} retain=true qos=1`,
     );
   }
