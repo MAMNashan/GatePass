@@ -1,6 +1,14 @@
 import axios, { InternalAxiosRequestConfig } from 'axios';
 import AxiosMockAdapter from 'axios-mock-adapter';
-import { SAMPLE_CURRENT_WORKER } from '../../constants/config';
+import { APP_CONFIG } from '../../constants/config';
+import {
+  authenticationRepository,
+  cacheProfileRecord,
+  ensureDatabaseSeeded,
+  profileRepository,
+  toAuthUser,
+  toEmployeeProfile,
+} from '../../db';
 import { mapApiError } from '../api-error';
 import { useAuthStore } from '../../store/use-auth-store';
 import {
@@ -40,6 +48,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 let requestSequence = 0;
 let tokenSequence = 0;
 let refreshPromise: Promise<AuthTokens> | null = null;
+const otpRequestsByEmail = new Map<string, string>();
 
 interface RetriableRequestConfig extends InternalAxiosRequestConfig {
   _authRetried?: boolean;
@@ -91,20 +100,44 @@ export function resolveUserRole(email: string): UserRole {
   return email.toLowerCase().includes('manager') ? 'manager' : 'worker';
 }
 
-function createUser(email: string): AuthUser {
+function buildFallbackProfileInput(email: string) {
   const [localPart = 'gatepass-user'] = email.split('@');
+  const sanitized = localPart.replace(/[^a-z0-9]/gu, '-');
   const name = localPart
     .split(/[._-]/u)
     .filter(Boolean)
     .map(part => `${part[0]?.toUpperCase() ?? ''}${part.slice(1)}`)
     .join(' ');
+  const role = resolveUserRole(email);
+  const workerPrefix = role === 'manager' ? 'M' : 'W';
+  const suffix = sanitized.slice(0, 6).toUpperCase() || '999';
 
   return {
-    id: `user-${localPart.replace(/[^a-z0-9]/gu, '-')}`,
+    profileId: `user-${sanitized}`,
+    workerId: `${workerPrefix}-${suffix}`,
     email,
-    name,
-    role: resolveUserRole(email),
+    name: name || 'GatePass User',
+    role,
+    jobTitle: role === 'manager' ? 'Site Manager' : 'Site Worker',
+    department: role === 'manager' ? 'Site Management' : 'Site Operations',
+    siteId: APP_CONFIG.CURRENT_SITE_ID,
+    active: true,
   };
+}
+
+async function resolveOrCreateDbUser(email: string): Promise<AuthUser> {
+  await ensureDatabaseSeeded();
+  const existing = await profileRepository.findByEmail(email);
+  if (existing) {
+    cacheProfileRecord(existing);
+    return toAuthUser(existing);
+  }
+
+  const created = await profileRepository.upsertProfile(
+    buildFallbackProfileInput(email),
+  );
+  cacheProfileRecord(created);
+  return toAuthUser(created);
 }
 
 mockApiAdapter.onPost('/auth/request-otp').reply(config => {
@@ -127,14 +160,18 @@ mockApiAdapter.onPost('/auth/request-otp').reply(config => {
   }
 
   requestSequence += 1;
+  const requestId = `otp-${Date.now().toString(36)}-${requestSequence.toString(
+    36,
+  )}`;
+  otpRequestsByEmail.set(email, requestId);
   const response: RequestOtpResponse = {
-    requestId: `otp-${Date.now().toString(36)}-${requestSequence.toString(36)}`,
+    requestId,
     expiresIn: 300,
   };
   return [200, response];
 });
 
-mockApiAdapter.onPost('/auth/verify-otp').reply(config => {
+mockApiAdapter.onPost('/auth/verify-otp').reply(async config => {
   const body = readRequestBody(config.data);
   const email = readEmail(body);
   if (!isValidEmail(email)) {
@@ -148,14 +185,24 @@ mockApiAdapter.onPost('/auth/verify-otp').reply(config => {
     return [401, createError('invalid_otp', 'The email code is invalid.')];
   }
 
+  const user = await resolveOrCreateDbUser(email);
+  const tokens = createTokens();
+  await authenticationRepository.createSession({
+    profileId: user.id,
+    email: user.email,
+    role: user.role,
+    tokens,
+    otpRequestId: otpRequestsByEmail.get(email) ?? null,
+  });
+
   const response: VerifyOtpResponse = {
-    user: createUser(email),
-    tokens: createTokens(),
+    user,
+    tokens,
   };
   return [200, response];
 });
 
-mockApiAdapter.onPost('/auth/refresh').reply(config => {
+mockApiAdapter.onPost('/auth/refresh').reply(async config => {
   const body = readRequestBody(config.data);
   if (typeof body?.refreshToken !== 'string' || !body.refreshToken.trim()) {
     return [
@@ -178,11 +225,26 @@ mockApiAdapter.onPost('/auth/refresh').reply(config => {
   }
 
   const response: RefreshTokenResponse = createTokens();
+  await authenticationRepository.rotateTokens(body.refreshToken, response);
   return [200, response];
 });
 
-mockApiAdapter.onGet('/workers/me').reply(() => {
-  const response: WorkerResponse = SAMPLE_CURRENT_WORKER;
+mockApiAdapter.onGet('/workers/me').reply(async () => {
+  await ensureDatabaseSeeded();
+  const signedInEmail = useAuthStore.getState().user?.email;
+  const profile =
+    (signedInEmail
+      ? await profileRepository.findByEmail(signedInEmail)
+      : null) ?? (await profileRepository.findByWorkerId('W001'));
+
+  if (!profile) {
+    return [
+      404,
+      createError('validation_error', 'Worker profile not found in local DB.'),
+    ];
+  }
+
+  const response: WorkerResponse = toEmployeeProfile(profile);
   return [200, response];
 });
 

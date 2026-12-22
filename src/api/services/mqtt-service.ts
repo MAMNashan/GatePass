@@ -51,13 +51,26 @@ export function getMqttIndicatorState(
   return 'offline';
 }
 
+export interface MarkSafeMetadata {
+  alarmId?: string;
+  name?: string;
+  timestamp?: number;
+}
+
 export function createMarkSafePayload(
   workerId: string,
   time: number = Date.now(),
+  metadata?: MarkSafeMetadata,
 ): MarkSafePayload {
+  const effectiveTime = metadata?.timestamp ?? time;
+  const trimmedAlarmId = metadata?.alarmId?.trim();
+  const trimmedName = metadata?.name?.trim();
   return {
     workerId,
-    time,
+    time: effectiveTime,
+    ...(trimmedAlarmId ? { alarmId: trimmedAlarmId } : {}),
+    ...(trimmedName ? { name: trimmedName } : {}),
+    ...(metadata ? { timestamp: effectiveTime } : {}),
   };
 }
 
@@ -325,8 +338,17 @@ export function connectMQTT(
     const willPayload = JSON.stringify(
       createPresencePayload(clientId, 'offline', 'unexpected_disconnect'),
     );
+    const brokerUrl = APP_CONFIG.MQTT_BROKER_URL;
 
-    const client = mqtt.connect(APP_CONFIG.MQTT_BROKER_URL, {
+    if (__DEV__) {
+      console.log(
+        `[MQTT][connect] target=${
+          APP_CONFIG.MQTT_BROKER_TARGET
+        } broker=${redactCredentials(brokerUrl)} clientId=${clientId}`,
+      );
+    }
+
+    const client = mqtt.connect(brokerUrl, {
       clientId,
       protocolVersion: 4,
       // Persistent session with stable clientId: broker queues QoS 1 messages
@@ -351,6 +373,13 @@ export function connectMQTT(
       reconnectAttempt = 0;
       clearReconnectTimer();
       isSubscribing = false;
+      if (__DEV__) {
+        console.log(
+          `[MQTT][connected] broker=${redactCredentials(
+            brokerUrl,
+          )} clientId=${clientId}`,
+        );
+      }
       currentCallbacks?.onStatusChange('connected', null);
       subscribeToEvacuation(client);
       publishOnlinePresence(client, clientId);
@@ -395,10 +424,13 @@ export function connectMQTT(
         const code = 'code' in err ? err.code : undefined;
         console.log(
           `[MQTT][error] broker=${redactCredentials(
-            APP_CONFIG.MQTT_BROKER_URL,
-          )} code=${String(code ?? 'none')} message=${redactCredentials(
+            brokerUrl,
+          )} clientId=${clientId} code=${String(
+            code ?? 'none',
+          )} message=${redactCredentials(message)} hint=${getMqttErrorHint(
             message,
-          )} hint=${getMqttErrorHint(message, code)}`,
+            code,
+          )}`,
         );
       }
       currentCallbacks?.onStatusChange('error', message);
@@ -517,8 +549,20 @@ function publishQos1(
 export async function publishMarkSafe(
   workerId: string,
   time: number = Date.now(),
+  metadata?: MarkSafeMetadata,
 ): Promise<MarkSafePayload> {
-  const payload = createMarkSafePayload(workerId, time);
+  const payload = createMarkSafePayload(workerId, time, metadata);
+  if (__DEV__) {
+    console.log(
+      `[MQTT][publish] broker=${redactCredentials(
+        APP_CONFIG.MQTT_BROKER_URL,
+      )} clientId=${activeClientId ?? 'none'} topic=${
+        MQTT_TOPICS.safe
+      } alarmId=${payload.alarmId ?? 'none'} workerId=${
+        payload.workerId
+      } retain=false qos=1`,
+    );
+  }
   await publishQos1(MQTT_TOPICS.safe, JSON.stringify(payload), false);
   return payload;
 }
@@ -542,9 +586,13 @@ export async function publishEvacuationTrigger(input: {
   };
   if (__DEV__) {
     console.log(
-      `[MQTT][publish] topic=${MQTT_TOPICS.evacuation} alarmId=${
-        payload.alarmId
-      } sequence=${payload.sequence ?? 'none'} retain=true qos=1`,
+      `[MQTT][publish] broker=${redactCredentials(
+        APP_CONFIG.MQTT_BROKER_URL,
+      )} clientId=${activeClientId ?? 'none'} topic=${
+        MQTT_TOPICS.evacuation
+      } alarmId=${payload.alarmId} sequence=${
+        payload.sequence ?? 'none'
+      } retain=true qos=1`,
     );
   }
   await publishQos1(MQTT_TOPICS.evacuation, JSON.stringify(payload), true);
@@ -558,7 +606,11 @@ export async function publishEvacuationTrigger(input: {
 export async function clearRetainedEvacuation(): Promise<void> {
   if (__DEV__) {
     console.log(
-      `[MQTT][publish] topic=${MQTT_TOPICS.evacuation} alarmId=CLEAR sequence=none retain=true qos=1`,
+      `[MQTT][publish] broker=${redactCredentials(
+        APP_CONFIG.MQTT_BROKER_URL,
+      )} clientId=${activeClientId ?? 'none'} topic=${
+        MQTT_TOPICS.evacuation
+      } alarmId=CLEAR sequence=none retain=true qos=1`,
     );
   }
   await publishQos1(MQTT_TOPICS.evacuation, '', true);

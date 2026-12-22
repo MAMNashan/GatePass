@@ -6,12 +6,28 @@ import {
   useCameraPermission,
   useCodeScanner,
 } from 'react-native-vision-camera';
-import { APP_CONFIG, SAMPLE_EMPLOYEE_DIRECTORY } from '../constants/config';
+import {
+  parseEvacuationQrPayload,
+  verifyEvacuationQrForManagerScan,
+} from '../api/services/evacuation-qr-service';
+import { APP_CONFIG } from '../constants/config';
+import { createEvacuationQrPayload, findCachedProfileByWorkerId } from '../db';
+import { useAlarmStore } from '../store/use-alarm-store';
 import { useGateStore } from '../store/use-gate-store';
 import { ScanFeedback } from '../types/gatepass';
 import { createQrPassPayload, validateQrCode } from '../utils/qr-validator';
 
-export function useGateScanner(isActiveTab: boolean) {
+interface UseGateScannerOptions {
+  isEvacuationActive?: boolean;
+  activeAlarmId?: string;
+}
+
+export function useGateScanner(
+  isActiveTab: boolean,
+  options?: UseGateScannerOptions,
+) {
+  const isEvacuationActive = options?.isEvacuationActive ?? false;
+  const activeAlarmId = options?.activeAlarmId;
   const { hasPermission, requestPermission } = useCameraPermission();
   const device = useCameraDevice('back');
   const [permissionDeniedOnce, setPermissionDeniedOnce] = useState(false);
@@ -86,6 +102,63 @@ export function useGateScanner(isActiveTab: boolean) {
       scanLockRef.current = true;
       setIsScanLocked(true);
 
+      const scheduleUnlock = () => {
+        clearUnlockTimer();
+        unlockTimerRef.current = setTimeout(() => {
+          unlockTimerRef.current = null;
+          scanLockRef.current = false;
+          setIsScanLocked(false);
+        }, APP_CONFIG.SCAN_LOCK_DURATION_MS);
+      };
+
+      const evacuationPayload = parseEvacuationQrPayload(rawValue);
+      if (evacuationPayload) {
+        verifyEvacuationQrForManagerScan(rawValue, activeAlarmId, now)
+          .then(result => {
+            if (result.valid) {
+              useAlarmStore.getState().receiveSafeReport(
+                {
+                  alarmId: result.alarmId,
+                  workerId: result.workerId,
+                  name: result.workerName,
+                  timestamp: result.scannedAt,
+                },
+                result.scannedAt,
+              );
+              setScanFeedback({
+                id: `evac-safe-${result.workerId}-${now}`,
+                status: 'ALLOWED',
+                workerId: result.workerId,
+                workerName: result.workerName,
+                siteId: result.siteId,
+                headline: 'Marked Safe at Evacuation Point',
+                scannedAt: now,
+              });
+            } else {
+              setScanFeedback({
+                id: `evac-denied-${now}`,
+                status: 'DENIED',
+                workerId: result.workerId ?? evacuationPayload.workerId,
+                siteId: result.siteId ?? evacuationPayload.siteId,
+                reason: result.message,
+                scannedAt: now,
+              });
+            }
+          })
+          .catch(() => {
+            setScanFeedback({
+              id: `evac-denied-${now}`,
+              status: 'DENIED',
+              workerId: evacuationPayload.workerId,
+              siteId: evacuationPayload.siteId,
+              reason: 'Unable to verify evacuation QR against local database.',
+              scannedAt: now,
+            });
+          })
+          .finally(scheduleUnlock);
+        return;
+      }
+
       const validation = validateQrCode(
         rawValue,
         APP_CONFIG.CURRENT_SITE_ID,
@@ -108,7 +181,8 @@ export function useGateScanner(isActiveTab: boolean) {
           status: 'ALLOWED',
           workerId: entry.workerId,
           workerName:
-            entry.workerName ?? SAMPLE_EMPLOYEE_DIRECTORY[entry.workerId]?.name,
+            entry.workerName ??
+            findCachedProfileByWorkerId(entry.workerId)?.name,
           siteId: entry.siteId,
           action: entry.action,
           scannedAt: now,
@@ -124,14 +198,9 @@ export function useGateScanner(isActiveTab: boolean) {
         });
       }
 
-      clearUnlockTimer();
-      unlockTimerRef.current = setTimeout(() => {
-        unlockTimerRef.current = null;
-        scanLockRef.current = false;
-        setIsScanLocked(false);
-      }, APP_CONFIG.SCAN_LOCK_DURATION_MS);
+      scheduleUnlock();
     },
-    [clearUnlockTimer, isPassAlreadyUsed, recordAccessScan],
+    [activeAlarmId, clearUnlockTimer, isPassAlreadyUsed, recordAccessScan],
   );
 
   const handleResetScanner = useCallback(() => {
@@ -179,6 +248,23 @@ export function useGateScanner(isActiveTab: boolean) {
     simulateScan('INVALID-QR-STRING');
   }, [simulateScan]);
 
+  const simulateEvacuationQrScan = useCallback(() => {
+    const profile = findCachedProfileByWorkerId('W001');
+    const alarmId = activeAlarmId ?? 'EVAC-DEV';
+    simulateScan(
+      JSON.stringify(
+        createEvacuationQrPayload({
+          alarmId,
+          workerId: profile?.workerId ?? 'W001',
+          name: profile?.name ?? 'Alex Perera',
+          email: profile?.email ?? 'alex@example.com',
+          siteId: profile?.siteId ?? APP_CONFIG.CURRENT_SITE_ID,
+          issuedAt: Date.now(),
+        }),
+      ),
+    );
+  }, [activeAlarmId, simulateScan]);
+
   const codeScanner = useCodeScanner({
     codeTypes: ['qr'],
     onCodeScanned: codes => {
@@ -208,5 +294,7 @@ export function useGateScanner(isActiveTab: boolean) {
     simulateExpiredScan,
     simulateWrongSiteScan,
     simulateInvalidScan,
+    simulateEvacuationQrScan,
+    isEvacuationActive,
   };
 }

@@ -29,11 +29,17 @@ import {
   reconnectMQTT,
   triggerManagerEvacuation,
 } from './src/api/services/mqtt-service';
+import { issueSiteEvacuationQrTokens } from './src/api/services/evacuation-qr-service';
+import { ensureDatabaseSeeded } from './src/db';
 import { useAlarmStore } from './src/store/use-alarm-store';
 import { useAuthStore } from './src/store/use-auth-store';
 import { useGateStore } from './src/store/use-gate-store';
 import { RootTab } from './src/types/gatepass';
 import { registerEvacuationDevMenu } from './src/utils/evacuation-dev-tools';
+import {
+  buildDeviceScopedClientIdSeed,
+  getOrCreateMqttDeviceTag,
+} from './src/utils/mqtt-device-id';
 
 type AuthStep = 'onboarding' | 'email-login' | 'email-otp';
 
@@ -87,7 +93,24 @@ export function App() {
     restoreSession().catch(error => {
       console.error('Unable to restore the saved GatePass session.', error);
     });
+    ensureDatabaseSeeded()
+      .then(async () => {
+        await useGateStore.getState().hydrateFromDatabase();
+        await useAlarmStore.getState().hydrateFromDatabase();
+      })
+      .catch(error => {
+        console.error('Unable to initialize the local GatePass database.', error);
+      });
   }, [restoreSession]);
+
+  useEffect(() => {
+    if (isAuthenticated && authUser?.email) {
+      useGateStore
+        .getState()
+        .hydrateFromDatabase(authUser.email)
+        .catch(() => undefined);
+    }
+  }, [authUser?.email, isAuthenticated]);
 
   useEffect(() => {
     if (wasAuthenticated.current && !isAuthenticated) {
@@ -115,24 +138,41 @@ export function App() {
       return;
     }
 
-    connectMQTT({
-      clientIdSeed: authUser?.id,
-      onStatusChange: (status, error) => {
-        setMqttStatus(status, error ?? null);
-      },
-      onEvacuationMessage: payload => {
-        receiveAlarm(payload);
-      },
-      onSafeMessage: isManager
-        ? payload => {
-            receiveSafeReport(payload);
-          }
-        : undefined,
-    }).catch(error => {
+    let cancelled = false;
+
+    const initializeMqtt = async () => {
+      const deviceTag = await getOrCreateMqttDeviceTag();
+      if (cancelled) {
+        return;
+      }
+
+      const clientIdSeed = buildDeviceScopedClientIdSeed(
+        authUser?.id,
+        deviceTag,
+      );
+
+      await connectMQTT({
+        clientIdSeed,
+        onStatusChange: (status, error) => {
+          setMqttStatus(status, error ?? null);
+        },
+        onEvacuationMessage: payload => {
+          receiveAlarm(payload);
+        },
+        onSafeMessage: isManager
+          ? payload => {
+              receiveSafeReport(payload);
+            }
+          : undefined,
+      });
+    };
+
+    initializeMqtt().catch(error => {
       console.error('Unable to initialize MQTT connection.', error);
     });
 
     return () => {
+      cancelled = true;
       disconnectMQTT();
     };
   }, [
@@ -177,6 +217,11 @@ export function App() {
         lastSequence,
       });
       receiveAlarm(published, published.issuedAt);
+      issueSiteEvacuationQrTokens(
+        published.alarmId,
+        published.siteId,
+        published.issuedAt,
+      ).catch(() => undefined);
     } catch (error) {
       if (__DEV__) {
         console.warn(

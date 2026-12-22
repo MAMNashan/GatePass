@@ -67,6 +67,7 @@ export function useActivityLog() {
     setRefreshing(true);
     try {
       await useGateStore.persist.rehydrate();
+      await useGateStore.getState().hydrateFromDatabase();
       setStorageError(null);
     } catch (err) {
       setStorageError(

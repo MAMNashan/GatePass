@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { recordAccessQrTokenMetadata } from '../api/services/evacuation-qr-service';
 import { COLORS } from '../constants/theme';
 import { APP_CONFIG } from '../constants/config';
+import { useAuthStore } from '../store/use-auth-store';
 import { useGateStore } from '../store/use-gate-store';
 import { QrPassPayload } from '../types/gatepass';
 import { getRemainingSeconds } from '../utils/date-formatter';
@@ -11,6 +13,7 @@ const VALIDITY_SECONDS = Math.ceil(APP_CONFIG.QR_VALIDITY_MS / 1000);
 
 export function useWorkerPass() {
   const currentWorker = useGateStore(state => state.currentWorker);
+  const authEmail = useAuthStore(state => state.user?.email);
   const attendanceStatus = useGateStore(
     state =>
       state.attendanceByWorker[state.currentWorker.workerId] ?? 'CHECKED_OUT',
@@ -33,7 +36,16 @@ export function useWorkerPass() {
     );
     setPayload(fresh);
     setSecondsLeft(getRemainingSeconds(fresh.expiresAt, now));
-  }, [currentWorker.siteId, currentWorker.workerId]);
+    recordAccessQrTokenMetadata(fresh, {
+      name: currentWorker.name.replace(/\s*\(Sample\)/u, ''),
+      email: authEmail,
+    }).catch(() => undefined);
+  }, [
+    authEmail,
+    currentWorker.name,
+    currentWorker.siteId,
+    currentWorker.workerId,
+  ]);
 
   useEffect(() => {
     regeneratePass();

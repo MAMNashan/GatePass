@@ -85,7 +85,7 @@ describe('useGateStore', () => {
 
     expect(first).toMatchObject({
       workerId: 'W001',
-      workerName: 'Alex Perera (Sample)',
+      workerName: 'Alex Perera',
       siteId: 'SITE-1',
       action: 'CHECK_IN',
       timestamp: NOW + 1_000,
@@ -94,7 +94,7 @@ describe('useGateStore', () => {
     expect(first.id).toMatch(/^W001-1700000001000-[a-z0-9]*$/u);
     expect(second).toMatchObject({
       workerId: 'W002',
-      workerName: 'Maya Silva (Sample)',
+      workerName: 'Maya Silva',
       action: 'CHECK_IN',
     });
     expect(third.action).toBe('CHECK_OUT');

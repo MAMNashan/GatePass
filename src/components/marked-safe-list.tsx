@@ -42,7 +42,7 @@ export function MarkedSafeList({ entries }: MarkedSafeListProps) {
         <View style={styles.list}>
           {entries.map((entry, index) => (
             <View
-              key={entry.workerId}
+              key={`${entry.alarmId ?? 'active'}-${entry.workerId}`}
               style={[styles.row, index === 0 && styles.firstRow]}
             >
               <View style={styles.rowIcon}>

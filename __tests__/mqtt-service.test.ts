@@ -313,12 +313,44 @@ describe('mqtt-service (W2-03)', () => {
       expect.any(Function),
     );
 
+    await publishMarkSafe('W002', 1_700_000_000_050, {
+      alarmId: 'ALARM-99',
+      name: 'Maya Silva',
+      timestamp: 1_700_000_000_050,
+    });
+    expect(mockClient.publish).toHaveBeenCalledWith(
+      MQTT_TOPICS.safe,
+      JSON.stringify({
+        workerId: 'W002',
+        time: 1_700_000_000_050,
+        alarmId: 'ALARM-99',
+        name: 'Maya Silva',
+        timestamp: 1_700_000_000_050,
+      }),
+      { qos: 1, retain: false },
+      expect.any(Function),
+    );
+
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
     await publishEvacuationTrigger({
       alarmId: 'ALARM-99',
       message: 'Evacuate North Wing',
       triggeredBy: 'manager@example.com',
       issuedAt: 1_700_000_000_100,
     });
+    const publishLogLine = logSpy.mock.calls
+      .map(call => String(call[0]))
+      .find(text => text.startsWith('[MQTT][publish]'));
+    expect(publishLogLine).toContain(`broker=${APP_CONFIG.MQTT_BROKER_URL}`);
+    expect(publishLogLine).toContain(
+      `clientId=gatepass-${APP_CONFIG.MQTT_PROJECT_ID}-user-pub`,
+    );
+    expect(publishLogLine).toContain(`topic=${MQTT_TOPICS.evacuation}`);
+    expect(publishLogLine).toContain('alarmId=ALARM-99');
+    expect(publishLogLine).toContain('retain=true');
+    expect(publishLogLine).toContain('qos=1');
+    logSpy.mockRestore();
+
     expect(mockClient.publish).toHaveBeenCalledWith(
       MQTT_TOPICS.evacuation,
       JSON.stringify({
@@ -390,7 +422,7 @@ describe('mqtt-service (W2-03)', () => {
     expect(getMqttErrorHint('something odd')).toMatch(/^Unrecognized/u);
   });
 
-  test('logs broker errors with a hint in dev and redacts credentials', async () => {
+  test('logs resolved broker URL and clientId on connect start and errors in dev while redacting credentials', async () => {
     const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
     const onStatusChange = jest.fn();
     await connectMQTT({
@@ -398,6 +430,13 @@ describe('mqtt-service (W2-03)', () => {
       onStatusChange,
       onEvacuationMessage: jest.fn(),
     });
+
+    const expectedClientId = `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}-user-error`;
+    const connectLine = logSpy.mock.calls
+      .map(call => String(call[0]))
+      .find(text => text.startsWith('[MQTT][connect]'));
+    expect(connectLine).toContain(`broker=${APP_CONFIG.MQTT_BROKER_URL}`);
+    expect(connectLine).toContain(`clientId=${expectedClientId}`);
 
     const error = Object.assign(
       new Error('connect ECONNREFUSED ws://admin:secret@10.0.2.2:8000/mqtt'),
@@ -408,6 +447,8 @@ describe('mqtt-service (W2-03)', () => {
     const line = logSpy.mock.calls
       .map(call => String(call[0]))
       .find(text => text.startsWith('[MQTT][error]'));
+    expect(line).toContain(`broker=${APP_CONFIG.MQTT_BROKER_URL}`);
+    expect(line).toContain(`clientId=${expectedClientId}`);
     expect(line).toContain('code=ECONNREFUSED');
     expect(line).toContain('hint=Connection refused');
     expect(line).not.toContain('secret');

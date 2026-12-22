@@ -1,6 +1,13 @@
 import { apiClient } from '../mocks/mock-api';
+import {
+  authenticationRepository,
+  ensureDatabaseSeeded,
+  profileRepository,
+  toEmployeeProfile,
+} from '../../db';
 import { useAlarmStore } from '../../store/use-alarm-store';
 import { useAuthStore } from '../../store/use-auth-store';
+import { useGateStore } from '../../store/use-gate-store';
 import {
   RequestOtpRequest,
   RequestOtpResponse,
@@ -27,6 +34,11 @@ export async function verifyOtp(
     request,
   );
   useAuthStore.getState().setSession(data.user, data.tokens);
+  await ensureDatabaseSeeded();
+  const profile = await profileRepository.findByEmail(data.user.email);
+  if (profile) {
+    useGateStore.getState().setCurrentWorker(toEmployeeProfile(profile));
+  }
   return data;
 }
 
@@ -36,11 +48,18 @@ export async function getCurrentWorker(): Promise<WorkerResponse> {
 }
 
 /**
- * Ends the signed-in session: clears user/tokens, removes the persisted
- * session and resets alarm state. On-device attendance history is kept.
+ * Ends the signed-in session: revokes active local DB auth sessions, clears
+ * user/tokens, removes the persisted session and resets alarm state.
+ * On-device attendance history is kept.
  */
 export async function logout(): Promise<void> {
+  const signedInEmail = useAuthStore.getState().user?.email;
   useAuthStore.getState().clearSession();
   useAlarmStore.getState().resetAlarms();
+  if (signedInEmail) {
+    await authenticationRepository
+      .revokeByEmail(signedInEmail)
+      .catch(() => undefined);
+  }
   await useAuthStore.persist.clearStorage();
 }

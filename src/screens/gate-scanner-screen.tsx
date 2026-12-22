@@ -62,7 +62,11 @@ export function GateScannerScreen({
     simulateExpiredScan,
     simulateWrongSiteScan,
     simulateInvalidScan,
-  } = useGateScanner(isActiveTab);
+    simulateEvacuationQrScan,
+  } = useGateScanner(isActiveTab, {
+    isEvacuationActive,
+    activeAlarmId: activeAlarm?.alarmId,
+  });
   const {
     selected: selectedEntry,
     select: selectEntry,
@@ -258,6 +262,16 @@ export function GateScannerScreen({
                 tintBackground={COLORS.dangerLight}
                 onPress={simulateInvalidScan}
               />
+              {isEvacuationActive ? (
+                <PracticeTile
+                  icon="shield"
+                  label="Evac QR"
+                  caption="W001 · Active alarm"
+                  tint={COLORS.success}
+                  tintBackground={COLORS.successLight}
+                  onPress={simulateEvacuationQrScan}
+                />
+              ) : null}
             </View>
           </CustomCard>
         ) : null}
@@ -410,9 +424,10 @@ function ScanResultCard({ feedback, onScanAgain }: ScanResultCardProps) {
           </Text>
           <Text style={styles.resultHeadline}>
             {allowed
-              ? feedback.action === 'CHECK_IN'
-                ? 'Employee Checked In'
-                : 'Employee Checked Out'
+              ? feedback.headline ??
+                (feedback.action === 'CHECK_IN'
+                  ? 'Employee Checked In'
+                  : 'Employee Checked Out')
               : feedback.reason}
           </Text>
         </View>

@@ -35,6 +35,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>GatePass needs camera access to scan employee QR passes at the gate.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>GatePass uses the local network to connect to the local safety alert broker during development.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string></string>
 	<key>RCTNewArchEnabled</key>

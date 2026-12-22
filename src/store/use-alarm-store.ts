@@ -1,7 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import { SAMPLE_EMPLOYEE_DIRECTORY } from '../constants/config';
+import {
+  evacuationHistoryRepository,
+  evacuationQrTokenRepository,
+  findCachedProfileByWorkerId,
+} from '../db';
 import {
   EmergencyAlarm,
   EvacuationEventStatus,
@@ -18,6 +22,20 @@ export const DEFAULT_ALARM_MESSAGE =
 export const ALARM_STORAGE_KEY = 'gatepass-alarm-storage';
 export const MAX_SEEN_ALARM_IDS = 200;
 export const MAX_MARKED_SAFE_WORKERS = 200;
+
+let alarmDbQueue: Promise<void> = Promise.resolve();
+
+function enqueueAlarmDbWrite(task: () => Promise<unknown>): void {
+  alarmDbQueue = alarmDbQueue
+    .then(async () => {
+      await task();
+    })
+    .catch(() => undefined);
+}
+
+export async function flushAlarmDatabaseWrites(): Promise<void> {
+  await alarmDbQueue;
+}
 
 export type ReceiveAlarmOutcome =
   | 'activated'
@@ -55,6 +73,7 @@ export interface AlarmState {
     receivedAt?: number,
   ) => ReceiveAlarmOutcome;
   receiveSafeReport: (raw: RawMarkSafePayload, receivedAt?: number) => boolean;
+  hydrateFromDatabase: () => Promise<void>;
   startManagerEvacuation: () => void;
   setMqttStatus: (status: MqttConnectionStatus, error?: string | null) => void;
   setMarkSafePublishing: () => void;
@@ -96,10 +115,7 @@ function resolveWorkerDisplayName(
   if (rawName) {
     return rawName;
   }
-  const directoryName = SAMPLE_EMPLOYEE_DIRECTORY[workerId]?.name;
-  return directoryName
-    ? directoryName.replace(/\s*\(Sample\)/u, '')
-    : undefined;
+  return findCachedProfileByWorkerId(workerId)?.name;
 }
 
 function parseOptionalFiniteNumber(value: unknown): number | undefined {
@@ -111,6 +127,36 @@ function parseOptionalFiniteNumber(value: unknown): number | undefined {
 
 function parseEventStatus(value: unknown): EvacuationEventStatus {
   return value === 'CLEARED' ? 'CLEARED' : 'ACTIVE';
+}
+
+function mergeSafeEntries(
+  entries: readonly MarkedSafeEntry[],
+  activeAlarmId?: string,
+): MarkedSafeEntry[] {
+  const byKey = new Map<string, MarkedSafeEntry>();
+  for (const entry of entries) {
+    const entryAlarmId = entry.alarmId ?? activeAlarmId;
+    if (activeAlarmId && entryAlarmId && entryAlarmId !== activeAlarmId) {
+      continue;
+    }
+    const key = `${entryAlarmId ?? 'active'}:${entry.workerId}`;
+    const existing = byKey.get(key);
+    if (!existing || entry.time >= existing.time) {
+      byKey.set(key, {
+        ...(entryAlarmId !== undefined ? { alarmId: entryAlarmId } : {}),
+        workerId: entry.workerId,
+        ...(entry.workerName !== undefined
+          ? { workerName: entry.workerName }
+          : existing?.workerName !== undefined
+          ? { workerName: existing.workerName }
+          : {}),
+        time: entry.time,
+      });
+    }
+  }
+  return Array.from(byKey.values())
+    .sort((a, b) => b.time - a.time)
+    .slice(0, MAX_MARKED_SAFE_WORKERS);
 }
 
 function appendSeenId(seenIds: string[], alarmId: string): string[] {
@@ -281,6 +327,15 @@ export const useAlarmStore = create<AlarmState>()(
             lastSafeConfirmedAt: clearActive ? null : get().lastSafeConfirmedAt,
           });
           logStoreDecision(alarmId, sequence, 'cleared');
+          enqueueAlarmDbWrite(async () => {
+            await evacuationHistoryRepository.markCleared(
+              alarmId,
+              clearedTimestamp,
+            );
+            await evacuationQrTokenRepository.revokeEvacuationTokensForAlarm(
+              alarmId,
+            );
+          });
           return 'cleared';
         }
 
@@ -302,17 +357,33 @@ export const useAlarmStore = create<AlarmState>()(
 
         const updatedSeenIds = appendSeenId(seenAlarmIds, alarmId);
 
+        enqueueAlarmDbWrite(() =>
+          evacuationHistoryRepository.recordEvacuation({
+            alarmId: nextAlarm.alarmId,
+            message: nextAlarm.message,
+            status: 'ACTIVE',
+            sequence: nextAlarm.sequence,
+            triggeredBy: nextAlarm.triggeredBy,
+            issuedAt: nextAlarm.issuedAt,
+            receivedAt: nextAlarm.receivedAt,
+          }),
+        );
+
         // FIFO queue when another alarm is already displayed.
         if (activeAlarm === null) {
-          set({
+          set(state => ({
             activeAlarm: nextAlarm,
             seenAlarmIds: updatedSeenIds,
+            markedSafeWorkers: mergeSafeEntries(
+              state.markedSafeWorkers,
+              nextAlarm.alarmId,
+            ),
             lastProcessedSequence: nextSequence,
             lastProcessedIssuedAt: nextIssuedAt,
             markSafeStatus: 'idle',
             markSafeError: null,
             lastSafeConfirmedAt: null,
-          });
+          }));
           logStoreDecision(alarmId, sequence, 'activated');
           return 'activated';
         }
@@ -339,32 +410,116 @@ export const useAlarmStore = create<AlarmState>()(
           return false;
         }
 
+        const rawAlarmId =
+          typeof raw.alarmId === 'number' && Number.isFinite(raw.alarmId)
+            ? String(raw.alarmId)
+            : raw.alarmId;
+        const payloadAlarmId = parseOptionalString(rawAlarmId);
+        const activeAlarmId = get().activeAlarm?.alarmId;
+
+        // Ignore safe reports targeting a different evacuation than the active one.
+        if (
+          payloadAlarmId &&
+          activeAlarmId &&
+          payloadAlarmId !== activeAlarmId
+        ) {
+          return false;
+        }
+
+        const effectiveAlarmId = payloadAlarmId ?? activeAlarmId;
         const workerId = rawWorkerId.trim();
         const providedName =
           parseOptionalString(raw.workerName) ?? parseOptionalString(raw.name);
         const workerName = resolveWorkerDisplayName(workerId, providedName);
         const time =
-          parseOptionalFiniteNumber(raw.time) ??
           parseOptionalFiniteNumber(raw.timestamp) ??
+          parseOptionalFiniteNumber(raw.time) ??
           receivedAt;
 
         const nextEntry: MarkedSafeEntry = {
+          ...(effectiveAlarmId !== undefined
+            ? { alarmId: effectiveAlarmId }
+            : {}),
           workerId,
           ...(workerName !== undefined ? { workerName } : {}),
           time,
         };
 
-        set(state => {
-          const withoutDuplicate = state.markedSafeWorkers.filter(
-            entry => entry.workerId !== workerId,
+        set(state => ({
+          markedSafeWorkers: mergeSafeEntries(
+            [nextEntry, ...state.markedSafeWorkers],
+            activeAlarmId,
+          ),
+        }));
+
+        if (effectiveAlarmId) {
+          enqueueAlarmDbWrite(() =>
+            evacuationHistoryRepository.recordSafeWorker(
+              effectiveAlarmId,
+              nextEntry,
+            ),
           );
-          const merged = [nextEntry, ...withoutDuplicate]
-            .sort((a, b) => b.time - a.time)
-            .slice(0, MAX_MARKED_SAFE_WORKERS);
-          return { markedSafeWorkers: merged };
-        });
+        }
 
         return true;
+      },
+
+      hydrateFromDatabase: async () => {
+        try {
+          const { activeAlarm, lastClearedAt, seenAlarmIds } = get();
+          if (activeAlarm) {
+            const dbRecord = await evacuationHistoryRepository.findByAlarmId(
+              activeAlarm.alarmId,
+            );
+            if (dbRecord && dbRecord.status === 'ACTIVE') {
+              set(state => ({
+                markedSafeWorkers: mergeSafeEntries(
+                  [...state.markedSafeWorkers, ...dbRecord.safeWorkers],
+                  activeAlarm.alarmId,
+                ),
+              }));
+            }
+            return;
+          }
+
+          const latestActive =
+            await evacuationHistoryRepository.findLatestActive();
+          if (!latestActive) {
+            return;
+          }
+          if (
+            lastClearedAt !== null &&
+            latestActive.receivedAt <= lastClearedAt
+          ) {
+            return;
+          }
+
+          const restoredAlarm: EmergencyAlarm = {
+            alarmId: latestActive.alarmId,
+            message: latestActive.message,
+            receivedAt: latestActive.receivedAt,
+            ...(latestActive.sequence !== null
+              ? { sequence: latestActive.sequence }
+              : {}),
+            ...(latestActive.issuedAt !== null
+              ? { issuedAt: latestActive.issuedAt }
+              : {}),
+            ...(latestActive.triggeredBy !== null
+              ? { triggeredBy: latestActive.triggeredBy }
+              : {}),
+          };
+
+          set(state => ({
+            activeAlarm: restoredAlarm,
+            seenAlarmIds: appendSeenId(seenAlarmIds, restoredAlarm.alarmId),
+            markedSafeWorkers: mergeSafeEntries(
+              [...state.markedSafeWorkers, ...latestActive.safeWorkers],
+              restoredAlarm.alarmId,
+            ),
+          }));
+        } catch {
+          // Keep existing in-memory / AsyncStorage state if DB read fails.
+        }
       },
 
       startManagerEvacuation: () => {
@@ -435,6 +590,7 @@ export const useAlarmStore = create<AlarmState>()(
       },
 
       clearEvacuation: (clearedAt = Date.now()) => {
+        const previousAlarmId = get().activeAlarm?.alarmId;
         set(state => ({
           activeAlarm: null,
           alarmQueue: [],
@@ -448,6 +604,14 @@ export const useAlarmStore = create<AlarmState>()(
           markSafeError: null,
           lastSafeConfirmedAt: null,
         }));
+        enqueueAlarmDbWrite(async () => {
+          await evacuationHistoryRepository.markAllActiveCleared(clearedAt);
+          if (previousAlarmId) {
+            await evacuationQrTokenRepository.revokeEvacuationTokensForAlarm(
+              previousAlarmId,
+            );
+          }
+        });
       },
 
       resetAlarms: () => {

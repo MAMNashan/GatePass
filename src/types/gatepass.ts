@@ -45,6 +45,7 @@ export interface ScanFeedback {
   workerName?: string;
   siteId?: string;
   action?: AttendanceAction;
+  headline?: string;
   reason?: string;
   scannedAt: number;
 }
@@ -94,9 +95,13 @@ export type MarkSafeStatus = 'idle' | 'publishing' | 'confirmed' | 'failed';
 export interface MarkSafePayload {
   workerId: string;
   time: number;
+  alarmId?: string;
+  name?: string;
+  timestamp?: number;
 }
 
 export interface RawMarkSafePayload {
+  alarmId?: unknown;
   workerId?: unknown;
   workerName?: unknown;
   name?: unknown;
@@ -105,6 +110,7 @@ export interface RawMarkSafePayload {
 }
 
 export interface MarkedSafeEntry {
+  alarmId?: string;
   workerId: string;
   workerName?: string;
   time: number;

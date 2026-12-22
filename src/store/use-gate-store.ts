@@ -1,10 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { recordAccessQrTokenMetadata } from '../api/services/evacuation-qr-service';
+import { SAMPLE_CURRENT_WORKER } from '../constants/config';
 import {
-  SAMPLE_CURRENT_WORKER,
-  SAMPLE_EMPLOYEE_DIRECTORY,
-} from '../constants/config';
+  checkInOutHistoryRepository,
+  ensureDatabaseSeeded,
+  findCachedProfileByWorkerId,
+  profileRepository,
+  toEmployeeProfile,
+} from '../db';
 import {
   ActivityLogEntry,
   AttendanceAction,
@@ -15,6 +20,58 @@ import {
 
 /** Keep the saved log small enough for fast AsyncStorage reads. */
 export const MAX_ACTIVITY_LOG_ENTRIES = 500;
+
+interface PendingScanPersistence {
+  entry: ActivityLogEntry;
+  payload: QrPassPayload;
+  scannedAt: number;
+}
+
+let pendingScans: PendingScanPersistence[] = [];
+let pendingClear = false;
+let flushPromise: Promise<void> | null = null;
+
+function scheduleGateDbFlush(): Promise<void> {
+  if (!flushPromise) {
+    flushPromise = Promise.resolve()
+      .then(async () => {
+        while (pendingClear || pendingScans.length > 0) {
+          if (pendingClear) {
+            pendingClear = false;
+            pendingScans = [];
+            await checkInOutHistoryRepository.clearAll().catch(() => undefined);
+            continue;
+          }
+
+          const batch = pendingScans;
+          pendingScans = [];
+          await checkInOutHistoryRepository
+            .recordEntries(batch.map(item => item.entry))
+            .catch(() => undefined);
+
+          // Record access QR token consumption metadata for recent scans.
+          const latestTokenTargets = batch.slice(-10);
+          for (const item of latestTokenTargets) {
+            await recordAccessQrTokenMetadata(item.payload, {
+              name: item.entry.workerName,
+              status: 'consumed',
+              consumedAt: item.scannedAt,
+            }).catch(() => undefined);
+          }
+        }
+      })
+      .finally(() => {
+        flushPromise = null;
+      });
+  }
+  return flushPromise;
+}
+
+export async function flushGateDatabaseWrites(): Promise<void> {
+  if (flushPromise) {
+    await flushPromise;
+  }
+}
 
 /** A pass is identified by who it belongs to and when it was issued. */
 export function getPassKey(payload: QrPassPayload): string {
@@ -36,6 +93,8 @@ export interface GateState {
 
   isPassAlreadyUsed: (payload: QrPassPayload) => boolean;
 
+  setCurrentWorker: (worker: EmployeeProfile) => void;
+  hydrateFromDatabase: (workerEmail?: string) => Promise<void>;
   recordAccessScan: (payload: QrPassPayload, now?: number) => ActivityLogEntry;
   getWorkerStatus: (workerId: string) => AttendanceStatus;
   clearHistory: () => void;
@@ -61,6 +120,43 @@ export const useGateStore = create<GateState>()(
         return get().attendanceByWorker[workerId] ?? 'CHECKED_OUT';
       },
 
+      setCurrentWorker: (worker: EmployeeProfile) => {
+        set({ currentWorker: worker });
+      },
+
+      hydrateFromDatabase: async (workerEmail?: string) => {
+        try {
+          await ensureDatabaseSeeded();
+          const [entries, attendanceMap, profile] = await Promise.all([
+            checkInOutHistoryRepository.listRecent(MAX_ACTIVITY_LOG_ENTRIES),
+            checkInOutHistoryRepository.getAttendanceMap(),
+            workerEmail
+              ? profileRepository.findByEmail(workerEmail)
+              : profileRepository.findByWorkerId(get().currentWorker.workerId),
+          ]);
+
+          set({
+            ...(profile ? { currentWorker: toEmployeeProfile(profile) } : {}),
+            ...(entries.length > 0
+              ? {
+                  activityLog: entries,
+                  attendanceByWorker: attendanceMap,
+                }
+              : {}),
+            hasHydrated: true,
+            storageError: null,
+          });
+        } catch (error) {
+          set({
+            hasHydrated: true,
+            storageError:
+              error instanceof Error
+                ? error.message
+                : 'Failed to load local database history.',
+          });
+        }
+      },
+
       recordAccessScan: (payload: QrPassPayload, now: number = Date.now()) => {
         const previousStatus =
           get().attendanceByWorker[payload.workerId] ?? 'CHECKED_OUT';
@@ -73,13 +169,13 @@ export const useGateStore = create<GateState>()(
         const nextStatus: AttendanceStatus =
           action === 'CHECK_IN' ? 'CHECKED_IN' : 'CHECKED_OUT';
 
-        const knownWorker = SAMPLE_EMPLOYEE_DIRECTORY[payload.workerId];
+        const knownProfile = findCachedProfileByWorkerId(payload.workerId);
         const entry: ActivityLogEntry = {
           id: `${payload.workerId}-${now}-${Math.random()
             .toString(36)
             .slice(2, 7)}`,
           workerId: payload.workerId,
-          workerName: knownWorker?.name,
+          workerName: knownProfile?.name,
           siteId: payload.siteId,
           action,
           timestamp: now,
@@ -112,6 +208,9 @@ export const useGateStore = create<GateState>()(
           };
         });
 
+        pendingScans.push({ entry, payload, scannedAt: now });
+        scheduleGateDbFlush().catch(() => undefined);
+
         return entry;
       },
 
@@ -122,6 +221,9 @@ export const useGateStore = create<GateState>()(
           usedPasses: {},
           storageError: null,
         });
+        pendingClear = true;
+        pendingScans = [];
+        scheduleGateDbFlush().catch(() => undefined);
       },
 
       setHasHydrated: (hydrated: boolean) => {

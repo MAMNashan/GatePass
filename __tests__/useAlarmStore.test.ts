@@ -4,8 +4,13 @@ import { createMarkSafePayload } from '../src/api/services/mqtt-service';
 import {
   ALARM_STORAGE_KEY,
   DEFAULT_ALARM_MESSAGE,
+  flushAlarmDatabaseWrites,
   useAlarmStore,
 } from '../src/store/use-alarm-store';
+import {
+  evacuationHistoryRepository,
+  resetDatabaseForTests,
+} from '../src/db';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -430,5 +435,89 @@ describe('useAlarmStore', () => {
     expect(useAlarmStore.getState().markedSafeWorkers).toEqual([]);
     expect(useAlarmStore.getState().activeAlarm).toBeNull();
     expect(useAlarmStore.getState().lastClearedAt).toBe(5_000);
+  });
+
+  test('filters safe reports to active alarmId, deduplicates by alarmId + workerId, and restores from WatermelonDB across restarts', async () => {
+    await resetDatabaseForTests();
+    useAlarmStore.getState().resetAlarms();
+
+    useAlarmStore.getState().receiveAlarm(
+      { alarmId: 'EVAC-ACTIVE', message: 'Evacuate now', issuedAt: 10_000 },
+      10_000,
+    );
+
+    // Safe report for a different alarmId is rejected.
+    expect(
+      useAlarmStore.getState().receiveSafeReport({
+        alarmId: 'EVAC-STALE',
+        workerId: 'W001',
+        name: 'Alex Perera',
+        timestamp: 10_500,
+      }),
+    ).toBe(false);
+    expect(useAlarmStore.getState().markedSafeWorkers).toEqual([]);
+
+    // Safe reports for active alarmId are accepted and deduplicated by alarmId + workerId.
+    expect(
+      useAlarmStore.getState().receiveSafeReport({
+        alarmId: 'EVAC-ACTIVE',
+        workerId: 'W001',
+        name: 'Alex Perera',
+        timestamp: 11_000,
+      }),
+    ).toBe(true);
+    expect(
+      useAlarmStore.getState().receiveSafeReport({
+        alarmId: 'EVAC-ACTIVE',
+        workerId: 'W001',
+        name: 'Alex Perera',
+        timestamp: 12_000,
+      }),
+    ).toBe(true);
+    await flushAlarmDatabaseWrites();
+
+    expect(useAlarmStore.getState().markedSafeWorkers).toEqual([
+      {
+        alarmId: 'EVAC-ACTIVE',
+        workerId: 'W001',
+        workerName: 'Alex Perera',
+        time: 12_000,
+      },
+    ]);
+
+    // Simulate cold app restart (wipe in-memory alarm store, hydrate from WatermelonDB).
+    useAlarmStore.setState(initialState);
+    await useAlarmStore.getState().hydrateFromDatabase();
+
+    expect(useAlarmStore.getState().activeAlarm?.alarmId).toBe('EVAC-ACTIVE');
+    expect(useAlarmStore.getState().markedSafeWorkers).toEqual([
+      {
+        alarmId: 'EVAC-ACTIVE',
+        workerId: 'W001',
+        workerName: 'Alex Perera',
+        time: 12_000,
+      },
+    ]);
+
+    // Ending evacuation clears active state while preserving safeWorkers in DB history.
+    useAlarmStore.getState().clearEvacuation(15_000);
+    await flushAlarmDatabaseWrites();
+
+    const endedRecord = await evacuationHistoryRepository.findByAlarmId(
+      'EVAC-ACTIVE',
+    );
+    expect(endedRecord).toMatchObject({
+      alarmId: 'EVAC-ACTIVE',
+      status: 'CLEARED',
+      clearedAt: 15_000,
+      safeWorkers: [
+        {
+          alarmId: 'EVAC-ACTIVE',
+          workerId: 'W001',
+          workerName: 'Alex Perera',
+          time: 12_000,
+        },
+      ],
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { MQTT_BROKER_URL } from '../config/mqtt-config';
+import { ACTIVE_MQTT_TARGET, MQTT_BROKER_URL } from '../config/mqtt-config';
 import { EmployeeProfile } from '../types/gatepass';
 
 /**
@@ -18,10 +18,12 @@ export const APP_CONFIG = {
 
   // Replace 'nashan' with your approved project identifier if instructed.
   MQTT_PROJECT_ID: 'nashan',
-  // Selected in src/config/mqtt-config.ts (emulator / physical device / public).
+  // Selected in src/config/mqtt-config.ts (auto / physical-device / public / simulator / emulator).
+  MQTT_BROKER_TARGET: ACTIVE_MQTT_TARGET,
   MQTT_BROKER_URL,
   MQTT_SITE_SEGMENT: 'site-1',
   MQTT_CLIENT_ID_STORAGE_KEY: 'gatepass-mqtt-client-id',
+  MQTT_DEVICE_ID_STORAGE_KEY: 'gatepass-mqtt-device-id',
   MQTT_RECONNECT_BASE_MS: 1_000,
   MQTT_RECONNECT_MAX_MS: 30_000,
   MQTT_RECONNECT_JITTER_RATIO: 0.25,

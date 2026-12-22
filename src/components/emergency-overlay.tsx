@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -9,10 +9,14 @@ import {
   Text,
   View,
 } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { issueWorkerEvacuationQrToken } from '../api/services/evacuation-qr-service';
 import { publishMarkSafe } from '../api/services/mqtt-service';
+import { createEvacuationQrPayload, findCachedProfileByWorkerId } from '../db';
 import { useAlarmStore } from '../store/use-alarm-store';
+import { useAuthStore } from '../store/use-auth-store';
 import { useGateStore } from '../store/use-gate-store';
 import { formatDateTime, formatTime } from '../utils/date-formatter';
 import { AppButton } from './app-button';
@@ -35,9 +39,70 @@ export function EmergencyOverlay() {
   const advanceAlarmQueue = useAlarmStore(state => state.advanceAlarmQueue);
 
   const currentWorker = useGateStore(state => state.currentWorker);
+  const authEmail = useAuthStore(state => state.user?.email);
+  const [evacuationQrJson, setEvacuationQrJson] = useState<string | null>(null);
 
   const pulse = useRef(new Animated.Value(0)).current;
   const isConfirmed = markSafeStatus === 'confirmed';
+  const cleanWorkerName = currentWorker.name.replace(/\s*\(Sample\)/u, '');
+  const resolvedWorkerEmail =
+    authEmail ??
+    findCachedProfileByWorkerId(currentWorker.workerId)?.email ??
+    `${currentWorker.workerId.toLowerCase()}@local`;
+
+  const fallbackEvacuationQrJson = useMemo(() => {
+    if (!activeAlarm) {
+      return null;
+    }
+    return JSON.stringify(
+      createEvacuationQrPayload({
+        alarmId: activeAlarm.alarmId,
+        workerId: currentWorker.workerId,
+        name: cleanWorkerName,
+        email: resolvedWorkerEmail,
+        siteId: currentWorker.siteId,
+        issuedAt: activeAlarm.issuedAt ?? activeAlarm.receivedAt,
+      }),
+    );
+  }, [
+    activeAlarm,
+    cleanWorkerName,
+    currentWorker.siteId,
+    currentWorker.workerId,
+    resolvedWorkerEmail,
+  ]);
+
+  useEffect(() => {
+    if (!activeAlarm) {
+      setEvacuationQrJson(null);
+      return;
+    }
+    let cancelled = false;
+    issueWorkerEvacuationQrToken({
+      alarmId: activeAlarm.alarmId,
+      workerId: currentWorker.workerId,
+      name: cleanWorkerName,
+      email: resolvedWorkerEmail,
+      siteId: currentWorker.siteId,
+      issuedAt: activeAlarm.issuedAt ?? activeAlarm.receivedAt,
+    })
+      .then(token => {
+        if (!cancelled) {
+          setEvacuationQrJson(token.payloadJson);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeAlarm,
+    cleanWorkerName,
+    currentWorker.siteId,
+    currentWorker.workerId,
+    resolvedWorkerEmail,
+  ]);
 
   // Pulsing ring around the siren until the worker is marked safe.
   useEffect(() => {
@@ -65,7 +130,16 @@ export function EmergencyOverlay() {
 
     setMarkSafePublishing();
     try {
-      const confirmedPayload = await publishMarkSafe(currentWorker.workerId);
+      const now = Date.now();
+      const confirmedPayload = await publishMarkSafe(
+        currentWorker.workerId,
+        now,
+        {
+          alarmId: activeAlarm.alarmId,
+          name: cleanWorkerName,
+          timestamp: now,
+        },
+      );
       setMarkSafeConfirmed(confirmedPayload.workerId, confirmedPayload.time);
     } catch (err) {
       setMarkSafeFailed(
@@ -79,6 +153,8 @@ export function EmergencyOverlay() {
   if (!activeAlarm) {
     return null;
   }
+
+  const displayedEvacuationQr = evacuationQrJson ?? fallbackEvacuationQrJson;
 
   const isPublishing = markSafeStatus === 'publishing';
   const background = isConfirmed ? COLORS.successDark : COLORS.dangerDark;
@@ -155,7 +231,7 @@ export function EmergencyOverlay() {
           <View style={styles.infoBox}>
             <InfoRow
               label="Worker"
-              value={`${currentWorker.workerId} · ${currentWorker.name}`}
+              value={`${currentWorker.workerId} · ${cleanWorkerName}`}
             />
             <InfoRow label="Site" value={currentWorker.siteId} />
             <InfoRow
@@ -171,6 +247,31 @@ export function EmergencyOverlay() {
               }
             />
           </View>
+
+          {displayedEvacuationQr ? (
+            <View
+              style={styles.qrCard}
+              testID="evacuation-qr-card"
+              accessibilityLabel="Worker evacuation QR code"
+            >
+              <Text style={styles.qrCardTitle}>Evacuation Check-In QR</Text>
+              <Text style={styles.qrCardSubtitle}>
+                Show this code to your Site Manager at the assembly point.
+              </Text>
+              <View style={styles.qrFrame}>
+                <QRCode
+                  value={displayedEvacuationQr}
+                  size={156}
+                  backgroundColor={COLORS.white}
+                  color={COLORS.brandNavy}
+                  ecl="M"
+                />
+              </View>
+              <Text style={styles.qrCardMeta} numberOfLines={1}>
+                {currentWorker.workerId} · {activeAlarm.alarmId}
+              </Text>
+            </View>
+          ) : null}
 
           {!isConfirmed ? (
             <Text style={styles.instruction}>
@@ -388,5 +489,34 @@ const styles = StyleSheet.create({
   },
   closeButton: {
     marginTop: SPACING.xs,
+  },
+  qrCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.md,
+    alignItems: 'center',
+    gap: SPACING.xs + 2,
+  },
+  qrCardTitle: {
+    ...TYPOGRAPHY.subheading,
+    color: COLORS.brandNavy,
+  },
+  qrCardSubtitle: {
+    ...TYPOGRAPHY.caption,
+    textAlign: 'center',
+    color: COLORS.textSecondary,
+  },
+  qrFrame: {
+    padding: SPACING.sm + 2,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.white,
+    marginVertical: SPACING.xs,
+  },
+  qrCardMeta: {
+    ...TYPOGRAPHY.mono,
+    fontSize: 11,
+    color: COLORS.textMuted,
   },
 });
