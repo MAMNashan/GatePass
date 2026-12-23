@@ -36,10 +36,27 @@ export function parseEvacuationQrPayload(
     if (!isRecord(parsed) || parsed.type !== 'EVACUATION_QR') {
       return null;
     }
-    const { alarmId, workerId, name, email, siteId, issuedAt } = parsed;
+    const {
+      token,
+      evacuationId,
+      alarmId,
+      workerId,
+      name,
+      email,
+      siteId,
+      issuedAt,
+    } = parsed;
+    const rawEventId =
+      typeof alarmId === 'string' && alarmId.trim().length > 0
+        ? alarmId
+        : typeof evacuationId === 'string' && evacuationId.trim().length > 0
+        ? evacuationId
+        : null;
+
     if (
-      typeof alarmId !== 'string' ||
-      alarmId.trim().length === 0 ||
+      typeof token !== 'string' ||
+      token.trim().length === 0 ||
+      rawEventId === null ||
       typeof workerId !== 'string' ||
       workerId.trim().length === 0 ||
       typeof name !== 'string' ||
@@ -54,9 +71,12 @@ export function parseEvacuationQrPayload(
       return null;
     }
 
+    const cleanEventId = rawEventId.trim();
     return {
       type: 'EVACUATION_QR',
-      alarmId: alarmId.trim(),
+      token: token.trim(),
+      evacuationId: cleanEventId,
+      alarmId: cleanEventId,
       workerId: workerId.trim(),
       name: name.trim(),
       email: email.trim().toLowerCase(),
@@ -152,11 +172,13 @@ export async function lookupAndVerifyEvacuationQr(
     };
   }
 
-  const token = await evacuationQrTokenRepository.findEvacuationToken(
-    payload.alarmId,
-    payload.workerId,
-  );
-  if (!token) {
+  const token = await evacuationQrTokenRepository.findByToken(payload.token);
+  if (
+    !token ||
+    token.tokenKind !== 'evacuation' ||
+    token.alarmId !== payload.alarmId ||
+    token.workerId !== payload.workerId
+  ) {
     return {
       valid: false,
       reason: 'NOT_FOUND',
@@ -194,6 +216,8 @@ export async function lookupAndVerifyEvacuationQr(
 export type ManagerEvacuationScanResult =
   | {
       valid: true;
+      token: string;
+      evacuationId: string;
       alarmId: string;
       workerId: string;
       workerName: string;
@@ -208,6 +232,7 @@ export type ManagerEvacuationScanResult =
       reason:
         | 'INVALID_FORMAT'
         | 'WRONG_ALARM'
+        | 'UNKNOWN_TOKEN'
         | 'UNKNOWN_WORKER'
         | 'ALREADY_CONSUMED'
         | 'REVOKED';
@@ -215,9 +240,10 @@ export type ManagerEvacuationScanResult =
     };
 
 /**
- * Verifies a worker's Evacuation QR token scanned on the Manager's Evacuation
- * Scanner screen against WatermelonDB (`profiles` and `evacuation_qr_tokens`),
- * identifying the exact worker and marking their evacuation token consumed.
+ * Strictly verifies a worker's Evacuation QR token scanned on the Manager's
+ * Evacuation Scanner screen against WatermelonDB (`evacuation_qr_tokens` +
+ * `profiles`), rejecting mismatched evacuation IDs, unknown/forged tokens,
+ * revoked tokens, and already-consumed replays.
  */
 export async function verifyEvacuationQrForManagerScan(
   rawValue: string,
@@ -240,22 +266,32 @@ export async function verifyEvacuationQrForManagerScan(
       workerId: payload.workerId,
       siteId: payload.siteId,
       reason: 'WRONG_ALARM',
-      message: 'Evacuation QR belongs to a different alarm.',
+      message: 'Evacuation QR belongs to a different evacuation.',
     };
   }
 
   const [existingToken, profileById, profileByEmail] = await Promise.all([
-    evacuationQrTokenRepository.findEvacuationToken(
-      payload.alarmId,
-      payload.workerId,
-    ),
+    evacuationQrTokenRepository.findByToken(payload.token),
     profileRepository.findByWorkerId(payload.workerId),
     profileRepository.findByEmail(payload.email),
   ]);
 
-  const matchedProfile = profileById ?? profileByEmail;
+  if (
+    !existingToken ||
+    existingToken.tokenKind !== 'evacuation' ||
+    existingToken.alarmId !== payload.alarmId ||
+    existingToken.workerId !== payload.workerId
+  ) {
+    return {
+      valid: false,
+      workerId: payload.workerId,
+      siteId: payload.siteId,
+      reason: 'UNKNOWN_TOKEN',
+      message: 'Unknown or invalid evacuation QR token.',
+    };
+  }
 
-  if (existingToken?.status === 'revoked') {
+  if (existingToken.status === 'revoked') {
     return {
       valid: false,
       workerId: payload.workerId,
@@ -265,54 +301,41 @@ export async function verifyEvacuationQrForManagerScan(
     };
   }
 
-  if (existingToken?.status === 'consumed') {
+  if (existingToken.status === 'consumed') {
     return {
       valid: false,
       workerId: payload.workerId,
       siteId: payload.siteId,
       reason: 'ALREADY_CONSUMED',
-      message: 'Worker has already been checked in for this evacuation.',
+      message: 'Evacuation QR already used. Worker is already marked safe.',
     };
   }
 
-  if (!existingToken && !matchedProfile) {
+  const matchedProfile = profileById ?? profileByEmail;
+  if (!matchedProfile) {
     return {
       valid: false,
       workerId: payload.workerId,
       siteId: payload.siteId,
       reason: 'UNKNOWN_WORKER',
-      message: 'Worker not found in local database.',
+      message: 'Worker profile not found in local database.',
     };
   }
 
-  const resolvedWorkerId = matchedProfile?.workerId ?? payload.workerId;
-  const resolvedName =
-    matchedProfile?.name ?? existingToken?.name ?? payload.name;
-  const resolvedEmail =
-    matchedProfile?.email ?? existingToken?.email ?? payload.email;
-  const resolvedSiteId =
-    matchedProfile?.siteId ?? existingToken?.siteId ?? payload.siteId;
-
-  const tokenRecord =
-    existingToken ??
-    (await evacuationQrTokenRepository.getOrCreateEvacuationToken({
-      alarmId: payload.alarmId,
-      workerId: resolvedWorkerId,
-      name: resolvedName,
-      email: resolvedEmail,
-      siteId: resolvedSiteId,
-      issuedAt: payload.issuedAt,
-    }));
-
-  await evacuationQrTokenRepository.markTokenConsumed(tokenRecord.tokenId, now);
+  await evacuationQrTokenRepository.markTokenConsumed(
+    existingToken.tokenId,
+    now,
+  );
 
   return {
     valid: true,
+    token: existingToken.token,
+    evacuationId: payload.evacuationId,
     alarmId: payload.alarmId,
-    workerId: resolvedWorkerId,
-    workerName: resolvedName,
-    email: resolvedEmail,
-    siteId: resolvedSiteId,
+    workerId: matchedProfile.workerId,
+    workerName: matchedProfile.name,
+    email: matchedProfile.email,
+    siteId: matchedProfile.siteId,
     scannedAt: now,
   };
 }

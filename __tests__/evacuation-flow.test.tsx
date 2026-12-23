@@ -284,6 +284,8 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
       String(evacuationQrNode.props.value),
     ) as {
       type: string;
+      token: string;
+      evacuationId: string;
       alarmId: string;
       workerId: string;
       name: string;
@@ -292,10 +294,19 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
     };
     expect(evacuationQrPayload).toMatchObject({
       type: 'EVACUATION_QR',
+      evacuationId: evacBody.alarmId,
       alarmId: evacBody.alarmId,
       workerId: 'W001',
       name: 'Alex Perera',
       email: 'alex@example.com',
+    });
+    expect(evacuationQrPayload.token).toMatch(/^EVACQR-[A-F0-9]{12}-W001$/u);
+    expect(overlayText).toContain(`Token ${evacuationQrPayload.token}`);
+
+    // Wait for Worker's overlay token issuance to persist to evacuation_qr_tokens.
+    await ReactTestRenderer.act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
     // Manager scanning the Worker's Evacuation QR identifies the exact worker in WatermelonDB.
@@ -306,6 +317,8 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
     );
     expect(qrScanResult).toMatchObject({
       valid: true,
+      token: evacuationQrPayload.token,
+      evacuationId: evacBody.alarmId,
       alarmId: evacBody.alarmId,
       workerId: 'W001',
       workerName: 'Alex Perera',

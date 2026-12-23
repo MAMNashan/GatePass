@@ -52,6 +52,7 @@ export type {
 } from './repositories/evacuation-history-repository';
 export {
   buildAccessTokenId,
+  buildEvacuationQrToken,
   buildEvacuationTokenId,
   createEvacuationQrPayload,
   evacuationQrTokenRepository,
@@ -59,6 +60,7 @@ export {
 } from './repositories/evacuation-qr-token-repository';
 export type {
   EvacuationQrPayload,
+  EvacuationTokenStatusCode,
   IssueEvacuationQrTokenInput,
   QrTokenRecord,
   UpsertAccessQrTokenInput,

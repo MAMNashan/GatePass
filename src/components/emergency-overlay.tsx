@@ -14,7 +14,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { issueWorkerEvacuationQrToken } from '../api/services/evacuation-qr-service';
 import { publishMarkSafe } from '../api/services/mqtt-service';
-import { createEvacuationQrPayload, findCachedProfileByWorkerId } from '../db';
+import {
+  buildEvacuationQrToken,
+  createEvacuationQrPayload,
+  findCachedProfileByWorkerId,
+} from '../db';
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useAuthStore } from '../store/use-auth-store';
 import { useGateStore } from '../store/use-gate-store';
@@ -41,6 +45,9 @@ export function EmergencyOverlay() {
   const currentWorker = useGateStore(state => state.currentWorker);
   const authEmail = useAuthStore(state => state.user?.email);
   const [evacuationQrJson, setEvacuationQrJson] = useState<string | null>(null);
+  const [evacuationQrToken, setEvacuationQrToken] = useState<string | null>(
+    null,
+  );
 
   const pulse = useRef(new Animated.Value(0)).current;
   const isConfirmed = markSafeStatus === 'confirmed';
@@ -75,6 +82,7 @@ export function EmergencyOverlay() {
   useEffect(() => {
     if (!activeAlarm) {
       setEvacuationQrJson(null);
+      setEvacuationQrToken(null);
       return;
     }
     let cancelled = false;
@@ -89,6 +97,7 @@ export function EmergencyOverlay() {
       .then(token => {
         if (!cancelled) {
           setEvacuationQrJson(token.payloadJson);
+          setEvacuationQrToken(token.token);
         }
       })
       .catch(() => undefined);
@@ -155,6 +164,9 @@ export function EmergencyOverlay() {
   }
 
   const displayedEvacuationQr = evacuationQrJson ?? fallbackEvacuationQrJson;
+  const displayedTokenCode =
+    evacuationQrToken ??
+    buildEvacuationQrToken(activeAlarm.alarmId, currentWorker.workerId);
 
   const isPublishing = markSafeStatus === 'publishing';
   const background = isConfirmed ? COLORS.successDark : COLORS.dangerDark;
@@ -256,7 +268,8 @@ export function EmergencyOverlay() {
             >
               <Text style={styles.qrCardTitle}>Evacuation Check-In QR</Text>
               <Text style={styles.qrCardSubtitle}>
-                Show this code to your Site Manager at the assembly point.
+                Dedicated one-time evacuation pass (separate from daily gate
+                QR). Show to your Site Manager at the assembly point.
               </Text>
               <View style={styles.qrFrame}>
                 <QRCode
@@ -269,6 +282,9 @@ export function EmergencyOverlay() {
               </View>
               <Text style={styles.qrCardMeta} numberOfLines={1}>
                 {currentWorker.workerId} · {activeAlarm.alarmId}
+              </Text>
+              <Text style={styles.qrTokenCode} numberOfLines={1}>
+                {`Token ${displayedTokenCode}`}
               </Text>
             </View>
           ) : null}
@@ -518,5 +534,10 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.mono,
     fontSize: 11,
     color: COLORS.textMuted,
+  },
+  qrTokenCode: {
+    ...TYPOGRAPHY.mono,
+    fontSize: 11,
+    color: COLORS.brandNavy,
   },
 });

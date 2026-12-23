@@ -6,9 +6,19 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
+import { issueWorkerEvacuationQrToken } from '../src/api/services/evacuation-qr-service';
 import { APP_CONFIG, MQTT_TOPICS } from '../src/constants/config';
+import {
+  ensureDatabaseSeeded,
+  evacuationHistoryRepository,
+  evacuationQrTokenRepository,
+  resetDatabaseForTests,
+} from '../src/db';
 import { GateScannerScreen } from '../src/screens/gate-scanner-screen';
-import { useAlarmStore } from '../src/store/use-alarm-store';
+import {
+  flushAlarmDatabaseWrites,
+  useAlarmStore,
+} from '../src/store/use-alarm-store';
 import { useGateStore } from '../src/store/use-gate-store';
 import { formatTime } from '../src/utils/date-formatter';
 import { createQrPassPayload } from '../src/utils/qr-validator';
@@ -331,6 +341,66 @@ describe('GateScannerScreen', () => {
       await Promise.resolve();
     });
     expect(onEndEvacuation).toHaveBeenCalledTimes(1);
+  });
+
+  test('verifies Evacuation QR scan against WatermelonDB, marks worker safe, and rejects replay', async () => {
+    await resetDatabaseForTests();
+    await ensureDatabaseSeeded();
+    const now = 1_798_100_000_000;
+
+    useAlarmStore.getState().receiveAlarm(
+      { alarmId: 'EVAC-UI-01', message: 'Evacuate now', issuedAt: now },
+      now,
+    );
+    const token = await issueWorkerEvacuationQrToken({
+      alarmId: 'EVAC-UI-01',
+      workerId: 'W002',
+      issuedAt: now,
+    });
+
+    await render(
+      <GateScannerScreen
+        isActiveTab
+        onOpenActivityLog={jest.fn()}
+        isEvacuationActive
+        onEndEvacuation={jest.fn()}
+      />,
+    );
+
+    // First scan succeeds -> worker marked safe & token consumed in DB.
+    await scanCode(token.payloadJson);
+    await waitFor(() => {
+      expect(screen.getByText('ALLOWED')).toBeTruthy();
+      expect(screen.getByText('Marked Safe at Evacuation Point')).toBeTruthy();
+      expect(screen.getByText('1 safe')).toBeTruthy();
+    });
+    await flushAlarmDatabaseWrites();
+
+    const dbToken = await evacuationQrTokenRepository.findByToken(token.token);
+    expect(dbToken?.status).toBe('consumed');
+
+    const dbHistory = await evacuationHistoryRepository.findByAlarmId(
+      'EVAC-UI-01',
+    );
+    expect(dbHistory?.safeWorkers[0]).toMatchObject({
+      alarmId: 'EVAC-UI-01',
+      workerId: 'W002',
+      workerName: 'Maya Silva',
+    });
+
+    // Scanning the same Evacuation QR again is rejected as replay.
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Scan next pass' }),
+    );
+    await scanCode(token.payloadJson);
+    await waitFor(() => {
+      expect(screen.getByText('DENIED')).toBeTruthy();
+      expect(
+        screen.getByText(
+          'Evacuation QR already used. Worker is already marked safe.',
+        ),
+      ).toBeTruthy();
+    });
   });
 });
 

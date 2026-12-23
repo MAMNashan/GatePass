@@ -7,11 +7,12 @@ import {
   useCodeScanner,
 } from 'react-native-vision-camera';
 import {
+  issueWorkerEvacuationQrToken,
   parseEvacuationQrPayload,
   verifyEvacuationQrForManagerScan,
 } from '../api/services/evacuation-qr-service';
 import { APP_CONFIG } from '../constants/config';
-import { createEvacuationQrPayload, findCachedProfileByWorkerId } from '../db';
+import { findCachedProfileByWorkerId } from '../db';
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useGateStore } from '../store/use-gate-store';
 import { ScanFeedback } from '../types/gatepass';
@@ -249,20 +250,16 @@ export function useGateScanner(
   }, [simulateScan]);
 
   const simulateEvacuationQrScan = useCallback(() => {
-    const profile = findCachedProfileByWorkerId('W001');
     const alarmId = activeAlarmId ?? 'EVAC-DEV';
-    simulateScan(
-      JSON.stringify(
-        createEvacuationQrPayload({
-          alarmId,
-          workerId: profile?.workerId ?? 'W001',
-          name: profile?.name ?? 'Alex Perera',
-          email: profile?.email ?? 'alex@example.com',
-          siteId: profile?.siteId ?? APP_CONFIG.CURRENT_SITE_ID,
-          issuedAt: Date.now(),
-        }),
-      ),
-    );
+    issueWorkerEvacuationQrToken({
+      alarmId,
+      workerId: 'W001',
+      siteId: APP_CONFIG.CURRENT_SITE_ID,
+    })
+      .then(token => {
+        simulateScan(token.payloadJson);
+      })
+      .catch(() => undefined);
   }, [activeAlarmId, simulateScan]);
 
   const codeScanner = useCodeScanner({

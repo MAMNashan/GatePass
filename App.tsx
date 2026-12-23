@@ -14,6 +14,7 @@ import { EmergencyOverlay } from './src/components/emergency-overlay';
 import { OfflineBanner } from './src/components/offline-banner';
 import { AnimatedSplashScreen } from './src/components/splash-screen';
 import { StatusBanner } from './src/components/status-banner';
+import { APP_CONFIG } from './src/constants/config';
 import { COLORS, SPACING } from './src/constants/theme';
 import { useNetworkStatus } from './src/hooks/use-network-status';
 import { BottomTabNavigator } from './src/navigation/bottom-tab-navigator';
@@ -131,6 +132,17 @@ export function App() {
       setActiveTab('GateScanner');
     }
   }, [activeTab, isEvacuationLockedForManager]);
+
+  useEffect(() => {
+    if (!isEvacuationLockedForManager || !activeAlarm) {
+      return;
+    }
+    issueSiteEvacuationQrTokens(
+      activeAlarm.alarmId,
+      APP_CONFIG.CURRENT_SITE_ID,
+      activeAlarm.issuedAt ?? activeAlarm.receivedAt,
+    ).catch(() => undefined);
+  }, [activeAlarm, isEvacuationLockedForManager]);
 
   // Connect to the alarm broker while the authenticated app is active.
   useEffect(() => {
