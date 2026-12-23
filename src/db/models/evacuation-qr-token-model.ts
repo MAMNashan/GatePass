@@ -103,7 +103,7 @@ export class EvacuationQrTokenModel extends Model {
   }
 
   get status(): QrTokenStatus {
-    const raw = readRawString(this, 'status');
+    const raw = readRawString(this, 'status').toLowerCase();
     if (raw === 'consumed' || raw === 'expired' || raw === 'revoked') {
       return raw;
     }

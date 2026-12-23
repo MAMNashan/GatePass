@@ -2,6 +2,7 @@ import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AppButton } from '../components/app-button';
 import { CustomCard } from '../components/custom-card';
+import { EvacuationHistorySummaryCard } from '../components/evacuation-history-summary-card';
 import { Icon } from '../components/icon';
 import { MqttStatusIndicator } from '../components/mqtt-status-indicator';
 import { ScreenHeader } from '../components/screen-header';
@@ -15,6 +16,7 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useEmergencyScreen } from '../hooks/use-emergency-screen';
+import { useEvacuationAuditSummary } from '../hooks/use-evacuation-audit-summary';
 import { formatDateTime } from '../utils/date-formatter';
 
 export function EmergencyScreen() {
@@ -34,6 +36,7 @@ export function EmergencyScreen() {
     simulateStaleAlarm,
     clearEvacuationState,
   } = useEmergencyScreen();
+  const { summaries: evacuationSummaries } = useEvacuationAuditSummary(5);
 
   return (
     <ScrollView
@@ -127,6 +130,9 @@ export function EmergencyScreen() {
           ))
         )}
       </CustomCard>
+
+      {/* Read-only evacuation & QR token history summary */}
+      <EvacuationHistorySummaryCard summaries={evacuationSummaries} />
 
       {/* Connection details */}
       <CustomCard style={styles.card}>

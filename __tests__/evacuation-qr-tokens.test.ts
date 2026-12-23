@@ -1,6 +1,10 @@
 import {
+  getEvacuationAuditSummary,
+  getWorkerEvacuationTokenAudit,
   issueSiteEvacuationQrTokens,
   issueWorkerEvacuationQrToken,
+  listEvacuationAuditSummaries,
+  recordAccessQrTokenMetadata,
   verifyEvacuationQrForManagerScan,
 } from '../src/api/services/evacuation-qr-service';
 import {
@@ -14,6 +18,8 @@ import {
   flushAlarmDatabaseWrites,
   useAlarmStore,
 } from '../src/store/use-alarm-store';
+import { getDevEvacuationTokenAudit } from '../src/utils/evacuation-dev-tools';
+import { createQrPassPayload } from '../src/utils/qr-validator';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -21,6 +27,13 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     getItem: jest.fn(async () => null),
     setItem: jest.fn(async () => undefined),
     removeItem: jest.fn(async () => undefined),
+  },
+}));
+
+jest.mock('mqtt', () => ({
+  __esModule: true,
+  default: {
+    connect: jest.fn(),
   },
 }));
 
@@ -248,5 +261,187 @@ describe('Step 4: Separate Evacuation QR Token logic', () => {
         time: now + 2_000,
       },
     ]);
+  });
+
+  test('preserves multi-evacuation history, isolates Access QR tokens, and revokes only ACTIVE tokens on End Evacuation', async () => {
+    const morningTime = 1_798_200_000_000;
+    const afternoonAccessTime = 1_798_210_000_000;
+    const eveningTime = 1_798_230_000_000;
+
+    // 1. Morning evacuation: start, issue site tokens, consume W001, then End Evacuation.
+    useAlarmStore.getState().receiveAlarm(
+      {
+        alarmId: 'EVAC-MORNING-AUDIT',
+        message: 'Morning drill evacuation',
+        sequence: 1,
+        issuedAt: morningTime,
+      },
+      morningTime,
+    );
+    const morningTokens = await issueSiteEvacuationQrTokens(
+      'EVAC-MORNING-AUDIT',
+      'SITE-1',
+      morningTime,
+    );
+    const w001Morning = morningTokens.find(t => t.workerId === 'W001');
+    expect(w001Morning).toBeDefined();
+
+    const morningScan = await verifyEvacuationQrForManagerScan(
+      w001Morning?.payloadJson ?? '',
+      'EVAC-MORNING-AUDIT',
+      morningTime + 1_500,
+    );
+    expect(morningScan.valid).toBe(true);
+    useAlarmStore.getState().receiveSafeReport({
+      alarmId: 'EVAC-MORNING-AUDIT',
+      workerId: 'W001',
+      name: 'Alex Perera',
+      timestamp: morningTime + 1_500,
+    });
+    await flushAlarmDatabaseWrites();
+
+    // End morning evacuation -> revokes remaining ACTIVE tokens while preserving W001 CONSUMED.
+    useAlarmStore.getState().clearEvacuation(morningTime + 10_000);
+    await flushAlarmDatabaseWrites();
+
+    // 2. Afternoon normal gate activity: generate Access QR tokens for W001 (isolated).
+    const accessPass1 = createQrPassPayload(
+      'W001',
+      'SITE-1',
+      afternoonAccessTime,
+      30_000,
+    );
+    const accessPass2 = createQrPassPayload(
+      'W001',
+      'SITE-1',
+      afternoonAccessTime + 30_000,
+      30_000,
+    );
+    const storedAccess1 = await recordAccessQrTokenMetadata(accessPass1);
+    await recordAccessQrTokenMetadata(accessPass2);
+    await evacuationQrTokenRepository.markTokenExpired(storedAccess1.tokenId);
+
+    // 3. Evening evacuation: start, issue site tokens, consume W001 & W002, then End Evacuation.
+    useAlarmStore.getState().receiveAlarm(
+      {
+        alarmId: 'EVAC-EVENING-AUDIT',
+        message: 'Evening real evacuation',
+        sequence: 2,
+        issuedAt: eveningTime,
+      },
+      eveningTime,
+    );
+    const eveningTokens = await issueSiteEvacuationQrTokens(
+      'EVAC-EVENING-AUDIT',
+      'SITE-1',
+      eveningTime,
+    );
+    const w001Evening = eveningTokens.find(t => t.workerId === 'W001');
+    const w002Evening = eveningTokens.find(t => t.workerId === 'W002');
+    expect(w001Evening).toBeDefined();
+    expect(w002Evening).toBeDefined();
+
+    await verifyEvacuationQrForManagerScan(
+      w001Evening?.payloadJson ?? '',
+      'EVAC-EVENING-AUDIT',
+      eveningTime + 2_000,
+    );
+    await verifyEvacuationQrForManagerScan(
+      w002Evening?.payloadJson ?? '',
+      'EVAC-EVENING-AUDIT',
+      eveningTime + 3_000,
+    );
+    useAlarmStore.getState().receiveSafeReport({
+      alarmId: 'EVAC-EVENING-AUDIT',
+      workerId: 'W001',
+      name: 'Alex Perera',
+      timestamp: eveningTime + 2_000,
+    });
+    useAlarmStore.getState().receiveSafeReport({
+      alarmId: 'EVAC-EVENING-AUDIT',
+      workerId: 'W002',
+      name: 'Maya Silva',
+      timestamp: eveningTime + 3_000,
+    });
+    await flushAlarmDatabaseWrites();
+
+    useAlarmStore.getState().clearEvacuation(eveningTime + 10_000);
+    await flushAlarmDatabaseWrites();
+
+    // Verify morning tokens were NOT overwritten and retained CONSUMED vs REVOKED statuses.
+    const morningByAlarm =
+      await evacuationQrTokenRepository.listEvacuationTokensByAlarm(
+        'EVAC-MORNING-AUDIT',
+      );
+    expect(morningByAlarm).toHaveLength(morningTokens.length);
+    const morningW001Record = morningByAlarm.find(t => t.workerId === 'W001');
+    const morningW002Record = morningByAlarm.find(t => t.workerId === 'W002');
+    expect(morningW001Record).toMatchObject({
+      status: 'consumed',
+      statusCode: 'CONSUMED',
+      consumedAt: morningTime + 1_500,
+    });
+    expect(morningW002Record).toMatchObject({
+      status: 'revoked',
+      statusCode: 'REVOKED',
+      consumedAt: null,
+    });
+
+    // Verify per-worker evacuation history returns BOTH morning & evening tokens (newest first)
+    // and excludes Access QR tokens.
+    const workerAudit = await getWorkerEvacuationTokenAudit('W001');
+    expect(workerAudit.evacuationTokens).toHaveLength(2);
+    expect(workerAudit.evacuationTokens.map(t => t.alarmId)).toEqual([
+      'EVAC-EVENING-AUDIT',
+      'EVAC-MORNING-AUDIT',
+    ]);
+    expect(workerAudit.evacuationTokens[0].token).not.toBe(
+      workerAudit.evacuationTokens[1].token,
+    );
+    expect(workerAudit.accessTokenCount).toBe(2);
+
+    // Verify Access QR tokens remain isolated and untouched by evacuation revocation.
+    const accessHistory =
+      await evacuationQrTokenRepository.listAccessTokensByWorker('W001');
+    expect(accessHistory).toHaveLength(2);
+    expect(accessHistory.every(t => t.tokenKind === 'access')).toBe(true);
+    expect(accessHistory.map(t => t.statusCode).sort()).toEqual([
+      'ACTIVE',
+      'EXPIRED',
+    ]);
+
+    // Verify read-only audit summaries (service + dev audit helper).
+    const morningSummary = await getEvacuationAuditSummary(
+      'EVAC-MORNING-AUDIT',
+    );
+    expect(morningSummary).toMatchObject({
+      alarmId: 'EVAC-MORNING-AUDIT',
+      status: 'CLEARED',
+      safeWorkerCount: 1,
+      tokenCounts: {
+        total: morningTokens.length,
+        active: 0,
+        consumed: 1,
+        revoked: morningTokens.length - 1,
+        expired: 0,
+      },
+    });
+
+    const summaries = await listEvacuationAuditSummaries(5);
+    expect(summaries.map(s => s.alarmId)).toEqual([
+      'EVAC-EVENING-AUDIT',
+      'EVAC-MORNING-AUDIT',
+    ]);
+    expect(summaries[0].tokenCounts).toEqual({
+      total: eveningTokens.length,
+      active: 0,
+      consumed: 2,
+      revoked: eveningTokens.length - 2,
+      expired: 0,
+    });
+
+    const devAudit = await getDevEvacuationTokenAudit(5);
+    expect(devAudit).toHaveLength(2);
+    expect(devAudit[0].alarmId).toBe('EVAC-EVENING-AUDIT');
   });
 });

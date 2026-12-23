@@ -1,4 +1,8 @@
 import { DevSettings } from 'react-native';
+import {
+  EvacuationAuditSummary,
+  listEvacuationAuditSummaries,
+} from '../api/services/evacuation-qr-service';
 import { clearRetainedEvacuation } from '../api/services/mqtt-service';
 import { ReceiveAlarmOutcome, useAlarmStore } from '../store/use-alarm-store';
 
@@ -120,6 +124,16 @@ export async function clearDevEvacuationState(): Promise<DevClearResult> {
   }
 
   return { clearedLocal: true, clearedRetained };
+}
+
+/**
+ * Read-only dev audit helper returning recent evacuation history summaries and
+ * their per-evacuation QR token counts (ACTIVE / CONSUMED / REVOKED / EXPIRED).
+ */
+export async function getDevEvacuationTokenAudit(
+  limit: number = 10,
+): Promise<EvacuationAuditSummary[]> {
+  return listEvacuationAuditSummaries(limit);
 }
 
 export interface DevMenuTarget {

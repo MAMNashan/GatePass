@@ -358,6 +358,50 @@ export class EvacuationQrTokenRepository {
     return models.map(mapTokenModel);
   }
 
+  async listEvacuationTokensByWorker(
+    workerId: string,
+  ): Promise<QrTokenRecord[]> {
+    return this.listByWorker(workerId, 'evacuation');
+  }
+
+  async listAccessTokensByWorker(workerId: string): Promise<QrTokenRecord[]> {
+    return this.listByWorker(workerId, 'access');
+  }
+
+  async listAllEvacuationTokens(limit: number = 200): Promise<QrTokenRecord[]> {
+    const models = await this.collection
+      .query(
+        Q.where('token_kind', 'evacuation'),
+        Q.sortBy('issued_at', Q.desc),
+        Q.take(limit),
+      )
+      .fetch();
+    return models.map(mapTokenModel);
+  }
+
+  async markTokenExpired(tokenId: string): Promise<QrTokenRecord | null> {
+    const db = this.getDb();
+    const trimmed = tokenId.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    return db.write(async () => {
+      const models = await this.collection
+        .query(Q.where('token_id', trimmed))
+        .fetch();
+      const target = models[0];
+      if (!target || target.status !== 'active') {
+        return target ? mapTokenModel(target) : null;
+      }
+
+      await target.update(record => {
+        record.status = 'expired';
+      });
+      return mapTokenModel(target);
+    });
+  }
+
   async markTokenConsumed(
     tokenId: string,
     consumedAt: number = Date.now(),
@@ -408,7 +452,26 @@ export class EvacuationQrTokenRepository {
           record.status = 'revoked';
         }),
       );
-      await db.batch(...updates);
+      await db.batch(updates);
+      return activeModels.length;
+    });
+  }
+
+  async revokeAllActiveEvacuationTokens(): Promise<number> {
+    const db = this.getDb();
+    return db.write(async () => {
+      const activeModels = await this.collection
+        .query(Q.where('token_kind', 'evacuation'), Q.where('status', 'active'))
+        .fetch();
+      if (activeModels.length === 0) {
+        return 0;
+      }
+      const updates = activeModels.map(model =>
+        model.prepareUpdate(record => {
+          record.status = 'revoked';
+        }),
+      );
+      await db.batch(updates);
       return activeModels.length;
     });
   }

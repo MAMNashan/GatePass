@@ -95,8 +95,7 @@ function logStoreDecision(
   const decision =
     outcome === 'activated' || outcome === 'queued' ? 'accepted' : outcome;
   console.log(
-    `[AlarmStore][decision] alarmId=${alarmId} sequence=${
-      sequence ?? 'none'
+    `[AlarmStore][decision] alarmId=${alarmId} sequence=${sequence ?? 'none'
     } decision=${decision} outcome=${outcome}`,
   );
 }
@@ -148,8 +147,8 @@ function mergeSafeEntries(
         ...(entry.workerName !== undefined
           ? { workerName: entry.workerName }
           : existing?.workerName !== undefined
-          ? { workerName: existing.workerName }
-          : {}),
+            ? { workerName: existing.workerName }
+            : {}),
         time: entry.time,
       });
     }
@@ -548,9 +547,9 @@ export const useAlarmStore = create<AlarmState>()(
           lastSafeConfirmedAt: time,
           confirmedAlarms: activeAlarm
             ? [
-                { alarmId: activeAlarm.alarmId, workerId, time },
-                ...state.confirmedAlarms,
-              ]
+              { alarmId: activeAlarm.alarmId, workerId, time },
+              ...state.confirmedAlarms,
+            ]
             : state.confirmedAlarms,
         }));
       },
@@ -590,7 +589,10 @@ export const useAlarmStore = create<AlarmState>()(
       },
 
       clearEvacuation: (clearedAt = Date.now()) => {
-        const previousAlarmId = get().activeAlarm?.alarmId;
+        const alarmIdsToRevoke = [
+          ...(get().activeAlarm ? [get().activeAlarm!.alarmId] : []),
+          ...get().alarmQueue.map(item => item.alarmId),
+        ];
         set(state => ({
           activeAlarm: null,
           alarmQueue: [],
@@ -606,11 +608,12 @@ export const useAlarmStore = create<AlarmState>()(
         }));
         enqueueAlarmDbWrite(async () => {
           await evacuationHistoryRepository.markAllActiveCleared(clearedAt);
-          if (previousAlarmId) {
+          for (const alarmId of alarmIdsToRevoke) {
             await evacuationQrTokenRepository.revokeEvacuationTokensForAlarm(
-              previousAlarmId,
+              alarmId,
             );
           }
+          await evacuationQrTokenRepository.revokeAllActiveEvacuationTokens();
         });
       },
 

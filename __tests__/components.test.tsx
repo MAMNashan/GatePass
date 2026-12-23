@@ -4,6 +4,7 @@ import ReactTestRenderer from 'react-test-renderer';
 import Svg from 'react-native-svg';
 import { AppButton } from '../src/components/app-button';
 import { BottomSheet } from '../src/components/bottom-sheet';
+import { EvacuationHistorySummaryCard } from '../src/components/evacuation-history-summary-card';
 import { ListRow } from '../src/components/list-row';
 import { MqttStatusIndicator } from '../src/components/mqtt-status-indicator';
 import {
@@ -262,4 +263,42 @@ describe('MqttStatusIndicator', () => {
       await unmount(tree);
     },
   );
+});
+
+describe('EvacuationHistorySummaryCard', () => {
+  test('renders read-only multi-evacuation token summary counts', async () => {
+    const tree = await render(
+      <EvacuationHistorySummaryCard
+        summaries={[
+          {
+            alarmId: 'EVAC-EVENING-02',
+            evacuationId: 'EVAC-EVENING-02',
+            siteId: 'SITE-1',
+            status: 'CLEARED',
+            message: 'Evening drill',
+            receivedAt: 1_798_230_000_000,
+            clearedAt: 1_798_230_060_000,
+            safeWorkerCount: 2,
+            tokenCounts: {
+              total: 9,
+              active: 0,
+              consumed: 2,
+              revoked: 7,
+              expired: 0,
+            },
+            tokens: [],
+          },
+        ]}
+      />,
+    );
+
+    const text = getText(tree);
+    expect(text).toContain('Evacuation token history');
+    expect(text).toContain('1 events');
+    expect(text).toContain('EVAC-EVENING-02');
+    expect(text).toContain('Ended');
+    expect(text).toContain('2 marked safe');
+    expect(text).toContain('QR tokens (9): 2 consumed · 7 revoked · 0 active');
+    await unmount(tree);
+  });
 });

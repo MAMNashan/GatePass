@@ -1,28 +1,30 @@
 import {
   ensureDatabaseSeeded,
+  evacuationHistoryRepository,
+  EvacuationHistoryRecord,
   EvacuationQrPayload,
   evacuationQrTokenRepository,
   profileRepository,
   QrTokenRecord,
 } from '../../db';
-import { QrPassPayload } from '../../types/gatepass';
+import { EvacuationEventStatus, QrPassPayload } from '../../types/gatepass';
 
 export type EvacuationQrVerificationResult =
   | {
-      valid: true;
-      token: QrTokenRecord;
-      payload: EvacuationQrPayload;
-    }
+    valid: true;
+    token: QrTokenRecord;
+    payload: EvacuationQrPayload;
+  }
   | {
-      valid: false;
-      reason:
-        | 'INVALID_FORMAT'
-        | 'NOT_FOUND'
-        | 'WRONG_ALARM'
-        | 'ALREADY_CONSUMED'
-        | 'REVOKED';
-      message: string;
-    };
+    valid: false;
+    reason:
+    | 'INVALID_FORMAT'
+    | 'NOT_FOUND'
+    | 'WRONG_ALARM'
+    | 'ALREADY_CONSUMED'
+    | 'REVOKED';
+    message: string;
+  };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -50,8 +52,8 @@ export function parseEvacuationQrPayload(
       typeof alarmId === 'string' && alarmId.trim().length > 0
         ? alarmId
         : typeof evacuationId === 'string' && evacuationId.trim().length > 0
-        ? evacuationId
-        : null;
+          ? evacuationId
+          : null;
 
     if (
       typeof token !== 'string' ||
@@ -215,29 +217,29 @@ export async function lookupAndVerifyEvacuationQr(
 
 export type ManagerEvacuationScanResult =
   | {
-      valid: true;
-      token: string;
-      evacuationId: string;
-      alarmId: string;
-      workerId: string;
-      workerName: string;
-      email: string;
-      siteId: string;
-      scannedAt: number;
-    }
+    valid: true;
+    token: string;
+    evacuationId: string;
+    alarmId: string;
+    workerId: string;
+    workerName: string;
+    email: string;
+    siteId: string;
+    scannedAt: number;
+  }
   | {
-      valid: false;
-      workerId?: string;
-      siteId?: string;
-      reason:
-        | 'INVALID_FORMAT'
-        | 'WRONG_ALARM'
-        | 'UNKNOWN_TOKEN'
-        | 'UNKNOWN_WORKER'
-        | 'ALREADY_CONSUMED'
-        | 'REVOKED';
-      message: string;
-    };
+    valid: false;
+    workerId?: string;
+    siteId?: string;
+    reason:
+    | 'INVALID_FORMAT'
+    | 'WRONG_ALARM'
+    | 'UNKNOWN_TOKEN'
+    | 'UNKNOWN_WORKER'
+    | 'ALREADY_CONSUMED'
+    | 'REVOKED';
+    message: string;
+  };
 
 /**
  * Strictly verifies a worker's Evacuation QR token scanned on the Manager's
@@ -371,4 +373,135 @@ export async function recordAccessQrTokenMetadata(
     status: options?.status ?? 'active',
     consumedAt: options?.consumedAt ?? null,
   });
+}
+
+export interface EvacuationTokenCounts {
+  total: number;
+  active: number;
+  consumed: number;
+  revoked: number;
+  expired: number;
+}
+
+export interface EvacuationAuditSummary {
+  alarmId: string;
+  evacuationId: string;
+  siteId: string;
+  status: EvacuationEventStatus;
+  message: string;
+  receivedAt: number;
+  clearedAt: number | null;
+  safeWorkerCount: number;
+  tokenCounts: EvacuationTokenCounts;
+  tokens: QrTokenRecord[];
+}
+
+export interface WorkerEvacuationTokenAudit {
+  workerId: string;
+  evacuationTokens: QrTokenRecord[];
+  accessTokenCount: number;
+}
+
+export function summarizeEvacuationTokens(
+  tokens: readonly QrTokenRecord[],
+): EvacuationTokenCounts {
+  const counts: EvacuationTokenCounts = {
+    total: tokens.length,
+    active: 0,
+    consumed: 0,
+    revoked: 0,
+    expired: 0,
+  };
+  for (const token of tokens) {
+    switch (token.status) {
+      case 'consumed':
+        counts.consumed += 1;
+        break;
+      case 'revoked':
+        counts.revoked += 1;
+        break;
+      case 'expired':
+        counts.expired += 1;
+        break;
+      default:
+        counts.active += 1;
+        break;
+    }
+  }
+  return counts;
+}
+
+function buildAuditSummary(
+  history: EvacuationHistoryRecord,
+  tokens: QrTokenRecord[],
+): EvacuationAuditSummary {
+  return {
+    alarmId: history.alarmId,
+    evacuationId: history.alarmId,
+    siteId: history.siteId,
+    status: history.status,
+    message: history.message,
+    receivedAt: history.receivedAt,
+    clearedAt: history.clearedAt,
+    safeWorkerCount: history.safeWorkers.length,
+    tokenCounts: summarizeEvacuationTokens(tokens),
+    tokens,
+  };
+}
+
+/**
+ * Read-only audit summary for a single evacuation combining `evacuation_history`
+ * with its isolated per-worker `evacuation_qr_tokens`.
+ */
+export async function getEvacuationAuditSummary(
+  alarmId: string,
+): Promise<EvacuationAuditSummary | null> {
+  const history = await evacuationHistoryRepository.findByAlarmId(alarmId);
+  if (!history) {
+    return null;
+  }
+  const tokens = await evacuationQrTokenRepository.listEvacuationTokensByAlarm(
+    history.alarmId,
+  );
+  return buildAuditSummary(history, tokens);
+}
+
+/**
+ * Read-only history summary across recent evacuations (e.g. morning vs evening)
+ * without including standard Access QR tokens.
+ */
+export async function listEvacuationAuditSummaries(
+  limit: number = 10,
+): Promise<EvacuationAuditSummary[]> {
+  const records = await evacuationHistoryRepository.listAll(limit);
+  const summaries: EvacuationAuditSummary[] = [];
+
+  for (const record of records) {
+    const tokens =
+      await evacuationQrTokenRepository.listEvacuationTokensByAlarm(
+        record.alarmId,
+      );
+    summaries.push(buildAuditSummary(record, tokens));
+  }
+
+  return summaries;
+}
+
+/**
+ * Read-only audit view for one worker's Evacuation QR token history across
+ * multiple evacuations, alongside a count of isolated Access QR tokens.
+ */
+export async function getWorkerEvacuationTokenAudit(
+  workerId: string,
+): Promise<WorkerEvacuationTokenAudit> {
+  const [evacuationTokens, accessTokens] = await Promise.all([
+    evacuationQrTokenRepository.listEvacuationTokensByWorker(workerId),
+    evacuationQrTokenRepository.listAccessTokensByWorker(workerId),
+  ]);
+
+  return {
+    workerId: workerId.trim(),
+    evacuationTokens,
+    accessTokenCount: accessTokens.length,
+  };
 }
