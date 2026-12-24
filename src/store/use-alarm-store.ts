@@ -45,6 +45,42 @@ export type ReceiveAlarmOutcome =
   | 'cleared'
   | 'invalid';
 
+export type AlarmGuardReason =
+  | 'accepted'
+  | 'cleared'
+  | 'ignored_duplicate'
+  | 'ignored_out_of_order'
+  | 'invalid';
+
+export interface AlarmGuardDecision {
+  alarmId: string;
+  sequence: number | null;
+  issuedAt: number | null;
+  reason: AlarmGuardReason;
+  outcome: ReceiveAlarmOutcome;
+  decidedAt: number;
+}
+
+export const MAX_GUARD_DECISIONS = 20;
+
+export function mapOutcomeToGuardReason(
+  outcome: ReceiveAlarmOutcome,
+): AlarmGuardReason {
+  switch (outcome) {
+    case 'activated':
+    case 'queued':
+      return 'accepted';
+    case 'duplicate':
+      return 'ignored_duplicate';
+    case 'stale':
+      return 'ignored_out_of_order';
+    case 'cleared':
+      return 'cleared';
+    case 'invalid':
+      return 'invalid';
+  }
+}
+
 export interface SafeConfirmationRecord {
   alarmId: string;
   workerId: string;
@@ -61,6 +97,8 @@ export interface AlarmState {
   lastProcessedSequence: number | null;
   lastProcessedIssuedAt: number | null;
   lastClearedAt: number | null;
+  lastGuardDecision: AlarmGuardDecision | null;
+  guardDecisions: AlarmGuardDecision[];
   hasHydrated: boolean;
   mqttStatus: MqttConnectionStatus;
   mqttError: string | null;
@@ -84,20 +122,40 @@ export interface AlarmState {
   resetAlarms: () => void;
 }
 
-function logStoreDecision(
-  alarmId: string,
-  sequence: number | undefined,
-  outcome: ReceiveAlarmOutcome,
-): void {
+function buildGuardDecision(params: {
+  alarmId: string;
+  sequence: number | undefined;
+  issuedAt: number | undefined;
+  outcome: ReceiveAlarmOutcome;
+  decidedAt: number;
+}): AlarmGuardDecision {
+  return {
+    alarmId: params.alarmId,
+    sequence: params.sequence ?? null,
+    issuedAt: params.issuedAt ?? null,
+    reason: mapOutcomeToGuardReason(params.outcome),
+    outcome: params.outcome,
+    decidedAt: params.decidedAt,
+  };
+}
+
+function appendGuardDecision(
+  decisions: readonly AlarmGuardDecision[],
+  next: AlarmGuardDecision,
+): AlarmGuardDecision[] {
+  return [next, ...decisions].slice(0, MAX_GUARD_DECISIONS);
+}
+
+function logStoreDecision(decision: AlarmGuardDecision): void {
   if (!__DEV__) {
     return;
   }
-  const decision =
-    outcome === 'activated' || outcome === 'queued' ? 'accepted' : outcome;
   console.log(
-    `[AlarmStore][decision] alarmId=${alarmId} sequence=${
-      sequence ?? 'none'
-    } decision=${decision} outcome=${outcome}`,
+    `[AlarmStore][decision] alarmId=${decision.alarmId} sequence=${
+      decision.sequence ?? 'none'
+    } issuedAt=${decision.issuedAt ?? 'none'} decision=${
+      decision.reason
+    } outcome=${decision.outcome}`,
   );
 }
 
@@ -228,6 +286,8 @@ export const useAlarmStore = create<AlarmState>()(
       lastProcessedSequence: null,
       lastProcessedIssuedAt: null,
       lastClearedAt: null,
+      lastGuardDecision: null,
+      guardDecisions: [],
       hasHydrated: false,
       mqttStatus: 'disconnected',
       mqttError: null,
@@ -262,7 +322,18 @@ export const useAlarmStore = create<AlarmState>()(
 
         // Deduplicate repeated / retained ACTIVE alarms by alarmId.
         if (status === 'ACTIVE' && seenAlarmIds.includes(alarmId)) {
-          logStoreDecision(alarmId, sequence, 'duplicate');
+          const decision = buildGuardDecision({
+            alarmId,
+            sequence,
+            issuedAt,
+            outcome: 'duplicate',
+            decidedAt: receivedAt,
+          });
+          set(state => ({
+            lastGuardDecision: decision,
+            guardDecisions: appendGuardDecision(state.guardDecisions, decision),
+          }));
+          logStoreDecision(decision);
           return 'duplicate';
         }
 
@@ -277,7 +348,18 @@ export const useAlarmStore = create<AlarmState>()(
             lastClearedAt,
           })
         ) {
-          logStoreDecision(alarmId, sequence, 'stale');
+          const decision = buildGuardDecision({
+            alarmId,
+            sequence,
+            issuedAt,
+            outcome: 'stale',
+            decidedAt: receivedAt,
+          });
+          set(state => ({
+            lastGuardDecision: decision,
+            guardDecisions: appendGuardDecision(state.guardDecisions, decision),
+          }));
+          logStoreDecision(decision);
           return 'stale';
         }
 
@@ -308,25 +390,37 @@ export const useAlarmStore = create<AlarmState>()(
             ? remainingQueue.slice(1)
             : remainingQueue;
 
-          set({
+          const clearedDecision = buildGuardDecision({
+            alarmId,
+            sequence,
+            issuedAt,
+            outcome: 'cleared',
+            decidedAt: receivedAt,
+          });
+          set(state => ({
             activeAlarm: nextActive,
             alarmQueue: finalQueue,
             seenAlarmIds: appendSeenId(seenAlarmIds, alarmId),
             isManagerEvacuationActive:
-              nextActive === null ? false : get().isManagerEvacuationActive,
+              nextActive === null ? false : state.isManagerEvacuationActive,
             markedSafeWorkers:
-              nextActive === null ? [] : get().markedSafeWorkers,
+              nextActive === null ? [] : state.markedSafeWorkers,
             lastProcessedSequence: nextSequence,
             lastProcessedIssuedAt: nextIssuedAt,
             lastClearedAt:
               lastClearedAt !== null
                 ? Math.max(lastClearedAt, clearedTimestamp)
                 : clearedTimestamp,
-            markSafeStatus: clearActive ? 'idle' : get().markSafeStatus,
-            markSafeError: clearActive ? null : get().markSafeError,
-            lastSafeConfirmedAt: clearActive ? null : get().lastSafeConfirmedAt,
-          });
-          logStoreDecision(alarmId, sequence, 'cleared');
+            lastGuardDecision: clearedDecision,
+            guardDecisions: appendGuardDecision(
+              state.guardDecisions,
+              clearedDecision,
+            ),
+            markSafeStatus: clearActive ? 'idle' : state.markSafeStatus,
+            markSafeError: clearActive ? null : state.markSafeError,
+            lastSafeConfirmedAt: clearActive ? null : state.lastSafeConfirmedAt,
+          }));
+          logStoreDecision(clearedDecision);
           enqueueAlarmDbWrite(async () => {
             await evacuationHistoryRepository.markCleared(
               alarmId,
@@ -371,6 +465,13 @@ export const useAlarmStore = create<AlarmState>()(
 
         // FIFO queue when another alarm is already displayed.
         if (activeAlarm === null) {
+          const decision = buildGuardDecision({
+            alarmId,
+            sequence,
+            issuedAt,
+            outcome: 'activated',
+            decidedAt: receivedAt,
+          });
           set(state => ({
             activeAlarm: nextAlarm,
             seenAlarmIds: updatedSeenIds,
@@ -380,21 +481,35 @@ export const useAlarmStore = create<AlarmState>()(
             ),
             lastProcessedSequence: nextSequence,
             lastProcessedIssuedAt: nextIssuedAt,
+            lastGuardDecision: decision,
+            guardDecisions: appendGuardDecision(state.guardDecisions, decision),
             markSafeStatus: 'idle',
             markSafeError: null,
             lastSafeConfirmedAt: null,
           }));
-          logStoreDecision(alarmId, sequence, 'activated');
+          logStoreDecision(decision);
           return 'activated';
         }
 
-        set({
+        const queuedDecision = buildGuardDecision({
+          alarmId,
+          sequence,
+          issuedAt,
+          outcome: 'queued',
+          decidedAt: receivedAt,
+        });
+        set(state => ({
           alarmQueue: [...alarmQueue, nextAlarm],
           seenAlarmIds: updatedSeenIds,
           lastProcessedSequence: nextSequence,
           lastProcessedIssuedAt: nextIssuedAt,
-        });
-        logStoreDecision(alarmId, sequence, 'queued');
+          lastGuardDecision: queuedDecision,
+          guardDecisions: appendGuardDecision(
+            state.guardDecisions,
+            queuedDecision,
+          ),
+        }));
+        logStoreDecision(queuedDecision);
         return 'queued';
       },
 
@@ -516,6 +631,24 @@ export const useAlarmStore = create<AlarmState>()(
               [...state.markedSafeWorkers, ...latestActive.safeWorkers],
               restoredAlarm.alarmId,
             ),
+            lastProcessedSequence:
+              restoredAlarm.sequence !== undefined
+                ? state.lastProcessedSequence !== null
+                  ? Math.max(
+                      state.lastProcessedSequence,
+                      restoredAlarm.sequence,
+                    )
+                  : restoredAlarm.sequence
+                : state.lastProcessedSequence,
+            lastProcessedIssuedAt:
+              restoredAlarm.issuedAt !== undefined
+                ? state.lastProcessedIssuedAt !== null
+                  ? Math.max(
+                      state.lastProcessedIssuedAt,
+                      restoredAlarm.issuedAt,
+                    )
+                  : restoredAlarm.issuedAt
+                : state.lastProcessedIssuedAt,
           }));
         } catch {
           // Keep existing in-memory / AsyncStorage state if DB read fails.
@@ -629,6 +762,8 @@ export const useAlarmStore = create<AlarmState>()(
           lastProcessedSequence: null,
           lastProcessedIssuedAt: null,
           lastClearedAt: null,
+          lastGuardDecision: null,
+          guardDecisions: [],
           markSafeStatus: 'idle',
           markSafeError: null,
           lastSafeConfirmedAt: null,

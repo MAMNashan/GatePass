@@ -3,6 +3,7 @@ import { Text } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { ProfileViewModel, useProfile } from '../src/hooks/use-profile';
 import { ProfileScreen } from '../src/screens/profile-screen';
+import { useAlarmStore } from '../src/store/use-alarm-store';
 
 jest.mock('../src/hooks/use-profile', () => ({
   useProfile: jest.fn(),
@@ -140,5 +141,78 @@ describe('ProfileScreen', () => {
     await ReactTestRenderer.act(async () => {
       tree.unmount();
     });
+  });
+
+  test('fires new, duplicate, out-of-order, and clear actions from the __DEV__ Developer Menu', async () => {
+    useAlarmStore.getState().resetAlarms();
+    jest.mocked(useProfile).mockReturnValue(createProfileState());
+
+    const tree = await renderScreen();
+
+    // Open the Developer Menu sheet.
+    await press(tree, 'Evacuation dev tools');
+    expect(getText(tree)).toContain('New Test Alarm');
+    expect(getText(tree)).toContain('Duplicate Alarm');
+    expect(getText(tree)).toContain('Out-of-Order Alarm');
+    expect(getText(tree)).toContain('Clear / Reset Alarm State');
+
+    // 1. New Test Alarm activates a fresh alarm via receiveAlarm().
+    await press(tree, 'New Test Alarm');
+    const firstAlarmId = useAlarmStore.getState().activeAlarm?.alarmId;
+    expect(firstAlarmId).toMatch(/^DEV-ALARM-1-/u);
+    expect(useAlarmStore.getState().lastGuardDecision?.reason).toBe('accepted');
+
+    // Re-open sheet to test Duplicate, Out-of-Order, and Clear.
+    await press(tree, 'Evacuation dev tools');
+
+    // 2. Duplicate Alarm is ignored with ignored_duplicate.
+    await press(tree, 'Duplicate Alarm');
+    expect(useAlarmStore.getState().activeAlarm?.alarmId).toBe(firstAlarmId);
+    expect(useAlarmStore.getState().alarmQueue).toEqual([]);
+    expect(useAlarmStore.getState().lastGuardDecision?.reason).toBe(
+      'ignored_duplicate',
+    );
+    expect(getText(tree)).toContain('ignored_duplicate');
+
+    // 3. Out-of-Order Alarm is ignored with ignored_out_of_order.
+    await press(tree, 'Out-of-Order Alarm');
+    expect(useAlarmStore.getState().activeAlarm?.alarmId).toBe(firstAlarmId);
+    expect(useAlarmStore.getState().alarmQueue).toEqual([]);
+    expect(useAlarmStore.getState().lastGuardDecision?.reason).toBe(
+      'ignored_out_of_order',
+    );
+    expect(getText(tree)).toContain('ignored_out_of_order');
+
+    // 4. Clear / Reset Alarm State resets alarm state cleanly.
+    await press(tree, 'Clear / Reset Alarm State');
+    await ReactTestRenderer.act(async () => {
+      await Promise.resolve();
+    });
+    expect(useAlarmStore.getState().activeAlarm).toBeNull();
+    expect(useAlarmStore.getState().seenAlarmIds).toEqual([]);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('hides Developer tools when __DEV__ is false', async () => {
+    const globalWithDev = globalThis as unknown as { __DEV__: boolean };
+    const originalDev = globalWithDev.__DEV__;
+    globalWithDev.__DEV__ = false;
+
+    try {
+      jest.mocked(useProfile).mockReturnValue(createProfileState());
+      const tree = await renderScreen();
+      const text = getText(tree);
+      expect(text).not.toContain('Developer tools');
+      expect(text).not.toContain('Evacuation dev tools');
+
+      await ReactTestRenderer.act(async () => {
+        tree.unmount();
+      });
+    } finally {
+      globalWithDev.__DEV__ = originalDev;
+    }
   });
 });

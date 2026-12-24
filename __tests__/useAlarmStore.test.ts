@@ -38,6 +38,8 @@ const initialState = {
   lastProcessedSequence: null,
   lastProcessedIssuedAt: null,
   lastClearedAt: null,
+  lastGuardDecision: null,
+  guardDecisions: [],
   mqttStatus: 'disconnected' as const,
   mqttError: null,
   markSafeStatus: 'idle' as const,
@@ -519,5 +521,121 @@ describe('useAlarmStore', () => {
         },
       ],
     });
+  });
+
+  test('logs ignored_duplicate and ignored_out_of_order reasons and skips DB writes for rejected alarms', async () => {
+    await resetDatabaseForTests();
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    try {
+      expect(
+        useAlarmStore.getState().receiveAlarm(
+          {
+            alarmId: 'EVAC-GUARD-10',
+            message: 'Primary evacuation',
+            sequence: 10,
+            issuedAt: 20_000,
+          },
+          20_000,
+        ),
+      ).toBe('activated');
+      expect(useAlarmStore.getState().lastGuardDecision).toMatchObject({
+        alarmId: 'EVAC-GUARD-10',
+        reason: 'accepted',
+        outcome: 'activated',
+      });
+
+      // Duplicate alarmId -> ignored_duplicate, no DB mutation or queue entry.
+      expect(
+        useAlarmStore.getState().receiveAlarm(
+          {
+            alarmId: 'EVAC-GUARD-10',
+            message: 'Duplicate attempt',
+            sequence: 11,
+            issuedAt: 21_000,
+          },
+          21_000,
+        ),
+      ).toBe('duplicate');
+      expect(useAlarmStore.getState().lastGuardDecision).toMatchObject({
+        alarmId: 'EVAC-GUARD-10',
+        reason: 'ignored_duplicate',
+        outcome: 'duplicate',
+      });
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining('decision=ignored_duplicate'),
+      );
+
+      // Out-of-order by older sequence -> ignored_out_of_order, no DB entry created.
+      expect(
+        useAlarmStore.getState().receiveAlarm(
+          {
+            alarmId: 'EVAC-GUARD-09',
+            message: 'Older sequence',
+            sequence: 9,
+            issuedAt: 22_000,
+          },
+          22_000,
+        ),
+      ).toBe('stale');
+      expect(useAlarmStore.getState().lastGuardDecision).toMatchObject({
+        alarmId: 'EVAC-GUARD-09',
+        reason: 'ignored_out_of_order',
+        outcome: 'stale',
+      });
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining('decision=ignored_out_of_order'),
+      );
+
+      // Out-of-order by older issuedAt (when sequence is missing) -> ignored_out_of_order.
+      expect(
+        useAlarmStore.getState().receiveAlarm(
+          {
+            alarmId: 'EVAC-GUARD-OLD-TS',
+            message: 'Older timestamp without sequence',
+            issuedAt: 19_000,
+          },
+          23_000,
+        ),
+      ).toBe('stale');
+      expect(useAlarmStore.getState().lastGuardDecision).toMatchObject({
+        alarmId: 'EVAC-GUARD-OLD-TS',
+        reason: 'ignored_out_of_order',
+        outcome: 'stale',
+      });
+
+      await flushAlarmDatabaseWrites();
+
+      expect(useAlarmStore.getState().activeAlarm?.alarmId).toBe(
+        'EVAC-GUARD-10',
+      );
+      expect(useAlarmStore.getState().alarmQueue).toEqual([]);
+      expect(
+        await evacuationHistoryRepository.findByAlarmId('EVAC-GUARD-09'),
+      ).toBeNull();
+      expect(
+        await evacuationHistoryRepository.findByAlarmId('EVAC-GUARD-OLD-TS'),
+      ).toBeNull();
+
+      // Newer valid alarm is accepted normally.
+      expect(
+        useAlarmStore.getState().receiveAlarm(
+          {
+            alarmId: 'EVAC-GUARD-11',
+            message: 'Newer valid evacuation',
+            sequence: 11,
+            issuedAt: 25_000,
+          },
+          25_000,
+        ),
+      ).toBe('queued');
+      expect(useAlarmStore.getState().lastGuardDecision).toMatchObject({
+        alarmId: 'EVAC-GUARD-11',
+        reason: 'accepted',
+        outcome: 'queued',
+      });
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 });

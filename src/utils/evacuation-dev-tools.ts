@@ -1,13 +1,20 @@
 import { DevSettings } from 'react-native';
+import { stopAlarmSound } from '../api/services/alarm-sound';
 import {
   EvacuationAuditSummary,
   listEvacuationAuditSummaries,
 } from '../api/services/evacuation-qr-service';
 import { clearRetainedEvacuation } from '../api/services/mqtt-service';
-import { ReceiveAlarmOutcome, useAlarmStore } from '../store/use-alarm-store';
+import {
+  AlarmGuardReason,
+  mapOutcomeToGuardReason,
+  ReceiveAlarmOutcome,
+  useAlarmStore,
+} from '../store/use-alarm-store';
 
 export interface DevAlarmActionResult {
   outcome: ReceiveAlarmOutcome;
+  reason: AlarmGuardReason;
   alarmId: string;
   sequence?: number;
   issuedAt: number;
@@ -37,7 +44,13 @@ export function fireDevEvacuationAlarm(
     now,
   );
 
-  return { outcome, alarmId, sequence, issuedAt: now };
+  return {
+    outcome,
+    reason: mapOutcomeToGuardReason(outcome),
+    alarmId,
+    sequence,
+    issuedAt: now,
+  };
 }
 
 export function fireDevDuplicateAlarm(
@@ -65,7 +78,12 @@ export function fireDevDuplicateAlarm(
     now + 1,
   );
 
-  return { outcome, alarmId: targetAlarmId, issuedAt: now + 1 };
+  return {
+    outcome,
+    reason: mapOutcomeToGuardReason(outcome),
+    alarmId: targetAlarmId,
+    issuedAt: now + 1,
+  };
 }
 
 export function fireDevStaleAlarm(
@@ -105,6 +123,7 @@ export function fireDevStaleAlarm(
 
   return {
     outcome,
+    reason: mapOutcomeToGuardReason(outcome),
     alarmId,
     sequence: staleSequence,
     issuedAt: staleIssuedAt,
@@ -112,6 +131,7 @@ export function fireDevStaleAlarm(
 }
 
 export async function clearDevEvacuationState(): Promise<DevClearResult> {
+  stopAlarmSound();
   useAlarmStore.getState().resetAlarms();
 
   let clearedRetained = false;

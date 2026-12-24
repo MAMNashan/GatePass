@@ -16,6 +16,7 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useProfile } from '../hooks/use-profile';
+import { useAlarmStore } from '../store/use-alarm-store';
 import {
   clearDevEvacuationState,
   fireDevDuplicateAlarm,
@@ -43,6 +44,12 @@ export function ProfileScreen() {
   } = useProfile();
   const [isDevSheetOpen, setIsDevSheetOpen] = useState(false);
   const [devFeedback, setDevFeedback] = useState<string | null>(null);
+  const activeAlarmId = useAlarmStore(state => state.activeAlarm?.alarmId);
+  const lastProcessedSequence = useAlarmStore(
+    state => state.lastProcessedSequence,
+  );
+  const seenAlarmCount = useAlarmStore(state => state.seenAlarmIds.length);
+  const lastGuardDecision = useAlarmStore(state => state.lastGuardDecision);
 
   return (
     <>
@@ -156,44 +163,60 @@ export function ProfileScreen() {
           testID="evacuation-dev-sheet"
         >
           <Text style={styles.sheetText}>
-            Fire local test alarms to verify deduplication, stale rejection, and
-            clear/reset behavior.
+            Fire local test alarms through receiveAlarm() to verify duplicate
+            and out-of-order guards.
+          </Text>
+          <Text style={styles.devWatermark} testID="dev-alarm-watermark">
+            {`Active: ${activeAlarmId ?? 'none'} · Seq: ${
+              lastProcessedSequence ?? '—'
+            } · Seen: ${seenAlarmCount}`}
+            {lastGuardDecision ? ` · Last: ${lastGuardDecision.reason}` : ''}
           </Text>
           {devFeedback ? (
-            <Text style={styles.devFeedback}>{devFeedback}</Text>
+            <Text style={styles.devFeedback} testID="dev-alarm-feedback">
+              {devFeedback}
+            </Text>
           ) : null}
           <View style={styles.sheetActions}>
             <AppButton
-              label="Fire test evacuation alarm"
+              label="New Test Alarm"
               icon="siren"
               variant="danger"
               size="md"
               onPress={() => {
                 const res = fireDevEvacuationAlarm();
-                setDevFeedback(`Fired ${res.alarmId} (${res.outcome})`);
+                setDevFeedback(
+                  `New alarm ${res.alarmId} (seq ${res.sequence ?? '—'}) → ${
+                    res.reason
+                  }`,
+                );
                 setIsDevSheetOpen(false);
               }}
             />
             <AppButton
-              label="Fire duplicate alarmId"
+              label="Duplicate Alarm"
               variant="outline"
               size="md"
               onPress={() => {
                 const res = fireDevDuplicateAlarm();
-                setDevFeedback(`Duplicate ${res.alarmId} → ${res.outcome}`);
+                setDevFeedback(`Duplicate ${res.alarmId} → ${res.reason}`);
               }}
             />
             <AppButton
-              label="Fire stale / out-of-order alarm"
+              label="Out-of-Order Alarm"
               variant="outline"
               size="md"
               onPress={() => {
                 const res = fireDevStaleAlarm();
-                setDevFeedback(`Stale ${res.alarmId} → ${res.outcome}`);
+                setDevFeedback(
+                  `Out-of-order ${res.alarmId} (seq ${
+                    res.sequence ?? 'none'
+                  }) → ${res.reason}`,
+                );
               }}
             />
             <AppButton
-              label="Clear / reset evacuation state"
+              label="Clear / Reset Alarm State"
               icon="trash"
               variant="ghost"
               size="md"
@@ -203,7 +226,7 @@ export function ProfileScreen() {
                     setDevFeedback(
                       res.clearedRetained
                         ? 'Cleared local & broker retained state'
-                        : 'Cleared local evacuation state',
+                        : 'Cleared local alarm state',
                     );
                   })
                   .catch(() => undefined);
@@ -387,6 +410,12 @@ const styles = StyleSheet.create({
   sheetActions: {
     gap: SPACING.sm,
     marginTop: SPACING.xs,
+  },
+  devWatermark: {
+    ...TYPOGRAPHY.mono,
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
   },
   devFeedback: {
     ...TYPOGRAPHY.caption,
