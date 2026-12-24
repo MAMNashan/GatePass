@@ -3,6 +3,7 @@ import {
   Animated,
   Easing,
   Modal,
+  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -19,6 +20,7 @@ import {
   createEvacuationQrPayload,
   findCachedProfileByWorkerId,
 } from '../db';
+import { useAlarmSound } from '../hooks/use-alarm-sound';
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useAuthStore } from '../store/use-auth-store';
 import { useGateStore } from '../store/use-gate-store';
@@ -51,6 +53,10 @@ export function EmergencyOverlay() {
 
   const pulse = useRef(new Animated.Value(0)).current;
   const isConfirmed = markSafeStatus === 'confirmed';
+  const { isMuted, toggleMute } = useAlarmSound(
+    Boolean(activeAlarm) && !isConfirmed,
+    activeAlarm?.alarmId ?? null,
+  );
   const cleanWorkerName = currentWorker.name.replace(/\s*\(Sample\)/u, '');
   const resolvedWorkerEmail =
     authEmail ??
@@ -190,14 +196,46 @@ export function EmergencyOverlay() {
                 {isConfirmed ? 'MARKED SAFE' : 'EMERGENCY EVACUATION'}
               </Text>
             </View>
-            {alarmQueue.length > 0 ? (
-              <View style={styles.queuePill}>
-                <Text style={styles.queuePillText}>
-                  +{alarmQueue.length} more alarm
-                  {alarmQueue.length > 1 ? 's' : ''}
-                </Text>
-              </View>
-            ) : null}
+            <View style={styles.topRowActions}>
+              {alarmQueue.length > 0 ? (
+                <View style={styles.queuePill}>
+                  <Text style={styles.queuePillText}>
+                    +{alarmQueue.length} more alarm
+                    {alarmQueue.length > 1 ? 's' : ''}
+                  </Text>
+                </View>
+              ) : null}
+              {!isConfirmed ? (
+                <Pressable
+                  onPress={toggleMute}
+                  testID="alarm-mute-toggle"
+                  accessibilityRole="button"
+                  accessibilityLabel={isMuted ? 'Unmute alarm' : 'Mute alarm'}
+                  accessibilityState={{ selected: isMuted }}
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.mutePill,
+                    isMuted && styles.mutePillActive,
+                    pressed && styles.mutePillPressed,
+                  ]}
+                >
+                  <Icon
+                    name={isMuted ? 'volumeOff' : 'volumeOn'}
+                    size={15}
+                    color={isMuted ? background : COLORS.white}
+                    strokeWidth={2.4}
+                  />
+                  <Text
+                    style={[
+                      styles.mutePillText,
+                      isMuted && { color: background },
+                    ]}
+                  >
+                    {isMuted ? 'Muted' : 'Mute'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
 
           <View style={styles.hero}>
@@ -384,6 +422,35 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '900',
     letterSpacing: 1,
+  },
+  topRowActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs + 2,
+  },
+  mutePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
+    paddingHorizontal: SPACING.md - 2,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+  },
+  mutePillActive: {
+    backgroundColor: COLORS.white,
+    borderColor: COLORS.white,
+  },
+  mutePillPressed: {
+    opacity: 0.8,
+  },
+  mutePillText: {
+    color: COLORS.white,
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.3,
   },
   queuePill: {
     backgroundColor: 'rgba(0,0,0,0.25)',

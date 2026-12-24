@@ -2157,6 +2157,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
+  - simdjson (3.9.4)
   - SocketRocket (0.7.1):
     - ReactNativeDependencies
   - VisionCamera (4.7.3):
@@ -2165,6 +2166,9 @@ PODS:
   - VisionCamera/Core (4.7.3)
   - VisionCamera/React (4.7.3):
     - React-Core
+  - WatermelonDB (0.28.0):
+    - React
+    - simdjson
   - Yoga (0.0.0):
     - React-Core-prebuilt
 
@@ -2258,8 +2262,10 @@ DEPENDENCIES:
   - ReactNativeDependencies (from `../node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)
   - "RNCAsyncStorage (from `../node_modules/@react-native-async-storage/async-storage`)"
   - RNSVG (from `../node_modules/react-native-svg`)
+  - "simdjson (from `../node_modules/@nozbe/simdjson`)"
   - SocketRocket (from `build/rndeps-facades/SocketRocket`)
   - VisionCamera (from `../node_modules/react-native-vision-camera`)
+  - "WatermelonDB (from `../node_modules/@nozbe/watermelondb`)"
   - Yoga (from `build/rncore-facades/Yoga`)
 
 EXTERNAL SOURCES:
@@ -2440,10 +2446,14 @@ EXTERNAL SOURCES:
     :path: "../node_modules/@react-native-async-storage/async-storage"
   RNSVG:
     :path: "../node_modules/react-native-svg"
+  simdjson:
+    :path: "../node_modules/@nozbe/simdjson"
   SocketRocket:
     :path: build/rndeps-facades/SocketRocket
   VisionCamera:
     :path: "../node_modules/react-native-vision-camera"
+  WatermelonDB:
+    :path: "../node_modules/@nozbe/watermelondb"
   Yoga:
     :path: build/rncore-facades/Yoga
 
@@ -2536,10 +2546,12 @@ SPEC CHECKSUMS:
   ReactNativeDependencies: 0a738c857a038978517a576cad35e0bf3bd7b437
   RNCAsyncStorage: 8416b29f8d2a9a3d53d20de67d9c16b9c0f2fb35
   RNSVG: a7d3bce1671d04aef0d3880e221a77dbfba11c62
+  simdjson: 7bb9e33d87737cec966e7b427773c67baa4458fe
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
   VisionCamera: 7187b3dac1ff3071234ead959ce311875748e14f
+  WatermelonDB: 75e467adbaf2cb2809780fb3eda7ce4964e11778
   Yoga: d1c536142c5ff8ec8cd856ab2a7c227a1d875c8e
 
-PODFILE CHECKSUM: 135dbe9a3d1d74fef2f09297033243750bbfa4e9
+PODFILE CHECKSUM: 469eea70382b02a95ffdfd64050e89cc7c393f8b
 
 COCOAPODS: 1.17.0

@@ -55,5 +55,30 @@ target 'GatePass' do
         end
       end
     end
+
+    # Compatibility patch for WatermelonDB 0.28.0 with RN 0.89 (RCTCxxBridge removed in Bridgeless)
+    wmdb_ios_dir = File.join(config[:reactNativePath], '..', '@nozbe', 'watermelondb', 'native', 'ios', 'WatermelonDB')
+    {
+      'JSIInstaller.h' => [
+        'void installWatermelonJSI(RCTCxxBridge *bridge);',
+        'void installWatermelonJSI(RCTBridge *bridge);',
+      ],
+      'JSIInstaller.mm' => [
+        "extern \"C\" void installWatermelonJSI(RCTCxxBridge *bridge) {\n    if (bridge.runtime == nullptr) {\n        return;\n    }\n\n    jsi::Runtime *runtime = (jsi::Runtime*) bridge.runtime;\n    assert(runtime != nullptr);\n    watermelondb::Database::install(runtime);\n}",
+        "extern \"C\" void installWatermelonJSI(RCTBridge *bridge) {\n    (void)bridge;\n}",
+      ],
+      File.join('objc', 'WMDatabaseBridge.m') => [
+        "    __block RCTCxxBridge *bridge = (RCTCxxBridge *) _bridge;\n    dispatch_sync([self methodQueue], ^{\n        installWatermelonJSI(bridge);\n    });\n    \n    return @YES;",
+        "    return @NO;",
+      ],
+    }.each do |rel_path, (old_str, new_str)|
+      file_path = File.join(wmdb_ios_dir, rel_path)
+      if File.exist?(file_path)
+        content = File.read(file_path)
+        if content.include?(old_str)
+          File.write(file_path, content.gsub(old_str, new_str))
+        end
+      end
+    end
   end
 end

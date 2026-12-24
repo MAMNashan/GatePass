@@ -31,11 +31,13 @@ import {
   triggerManagerEvacuation,
 } from './src/api/services/mqtt-service';
 import { issueSiteEvacuationQrTokens } from './src/api/services/evacuation-qr-service';
+import { initializePushNotifications } from './src/api/services/push-notification-service';
 import { ensureDatabaseSeeded } from './src/db';
 import { useAlarmStore } from './src/store/use-alarm-store';
 import { useAuthStore } from './src/store/use-auth-store';
 import { useGateStore } from './src/store/use-gate-store';
 import { RootTab } from './src/types/gatepass';
+import { stopAlarmSound } from './src/api/services/alarm-sound';
 import { registerEvacuationDevMenu } from './src/utils/evacuation-dev-tools';
 import {
   buildDeviceScopedClientIdSeed,
@@ -196,6 +198,18 @@ export function App() {
     setMqttStatus,
   ]);
 
+  // Attach foreground, background-open, and killed-state push notification hooks.
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+
+    return initializePushNotifications({
+      onAlarmPayload: (payload, receivedAt) =>
+        receiveAlarm(payload, receivedAt),
+    });
+  }, [isAuthenticated, receiveAlarm]);
+
   // When the phone comes back online, reconnect immediately.
   useEffect(() => {
     if (
@@ -258,6 +272,7 @@ export function App() {
         );
       }
     } finally {
+      stopAlarmSound();
       clearEvacuation();
     }
   }, [clearEvacuation]);

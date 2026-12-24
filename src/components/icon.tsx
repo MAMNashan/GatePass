@@ -26,6 +26,8 @@ import {
   Trash2,
   UserRound,
   UsersRound,
+  Volume2,
+  VolumeX,
   WifiOff,
   X,
 } from 'lucide-react-native';
@@ -60,6 +62,8 @@ const ICONS = {
   idCard: IdCard,
   calendarDays: CalendarDays,
   listChecks: ListChecks,
+  volumeOn: Volume2,
+  volumeOff: VolumeX,
 } as const;
 
 export type IconName = keyof typeof ICONS;

@@ -11,20 +11,20 @@ import { EvacuationEventStatus, QrPassPayload } from '../../types/gatepass';
 
 export type EvacuationQrVerificationResult =
   | {
-    valid: true;
-    token: QrTokenRecord;
-    payload: EvacuationQrPayload;
-  }
+      valid: true;
+      token: QrTokenRecord;
+      payload: EvacuationQrPayload;
+    }
   | {
-    valid: false;
-    reason:
-    | 'INVALID_FORMAT'
-    | 'NOT_FOUND'
-    | 'WRONG_ALARM'
-    | 'ALREADY_CONSUMED'
-    | 'REVOKED';
-    message: string;
-  };
+      valid: false;
+      reason:
+        | 'INVALID_FORMAT'
+        | 'NOT_FOUND'
+        | 'WRONG_ALARM'
+        | 'ALREADY_CONSUMED'
+        | 'REVOKED';
+      message: string;
+    };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -52,8 +52,8 @@ export function parseEvacuationQrPayload(
       typeof alarmId === 'string' && alarmId.trim().length > 0
         ? alarmId
         : typeof evacuationId === 'string' && evacuationId.trim().length > 0
-          ? evacuationId
-          : null;
+        ? evacuationId
+        : null;
 
     if (
       typeof token !== 'string' ||
@@ -217,29 +217,29 @@ export async function lookupAndVerifyEvacuationQr(
 
 export type ManagerEvacuationScanResult =
   | {
-    valid: true;
-    token: string;
-    evacuationId: string;
-    alarmId: string;
-    workerId: string;
-    workerName: string;
-    email: string;
-    siteId: string;
-    scannedAt: number;
-  }
+      valid: true;
+      token: string;
+      evacuationId: string;
+      alarmId: string;
+      workerId: string;
+      workerName: string;
+      email: string;
+      siteId: string;
+      scannedAt: number;
+    }
   | {
-    valid: false;
-    workerId?: string;
-    siteId?: string;
-    reason:
-    | 'INVALID_FORMAT'
-    | 'WRONG_ALARM'
-    | 'UNKNOWN_TOKEN'
-    | 'UNKNOWN_WORKER'
-    | 'ALREADY_CONSUMED'
-    | 'REVOKED';
-    message: string;
-  };
+      valid: false;
+      workerId?: string;
+      siteId?: string;
+      reason:
+        | 'INVALID_FORMAT'
+        | 'WRONG_ALARM'
+        | 'UNKNOWN_TOKEN'
+        | 'UNKNOWN_WORKER'
+        | 'ALREADY_CONSUMED'
+        | 'REVOKED';
+      message: string;
+    };
 
 /**
  * Strictly verifies a worker's Evacuation QR token scanned on the Manager's

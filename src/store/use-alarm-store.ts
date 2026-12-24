@@ -95,7 +95,8 @@ function logStoreDecision(
   const decision =
     outcome === 'activated' || outcome === 'queued' ? 'accepted' : outcome;
   console.log(
-    `[AlarmStore][decision] alarmId=${alarmId} sequence=${sequence ?? 'none'
+    `[AlarmStore][decision] alarmId=${alarmId} sequence=${
+      sequence ?? 'none'
     } decision=${decision} outcome=${outcome}`,
   );
 }
@@ -147,8 +148,8 @@ function mergeSafeEntries(
         ...(entry.workerName !== undefined
           ? { workerName: entry.workerName }
           : existing?.workerName !== undefined
-            ? { workerName: existing.workerName }
-            : {}),
+          ? { workerName: existing.workerName }
+          : {}),
         time: entry.time,
       });
     }
@@ -547,9 +548,9 @@ export const useAlarmStore = create<AlarmState>()(
           lastSafeConfirmedAt: time,
           confirmedAlarms: activeAlarm
             ? [
-              { alarmId: activeAlarm.alarmId, workerId, time },
-              ...state.confirmedAlarms,
-            ]
+                { alarmId: activeAlarm.alarmId, workerId, time },
+                ...state.confirmedAlarms,
+              ]
             : state.confirmedAlarms,
         }));
       },
