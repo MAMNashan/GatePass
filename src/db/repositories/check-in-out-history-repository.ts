@@ -90,6 +90,10 @@ export class CheckInOutHistoryRepository {
     });
   }
 
+  async count(): Promise<number> {
+    return this.collection.query().fetchCount();
+  }
+
   async listRecent(limit: number = 500): Promise<ActivityLogEntry[]> {
     const models = await this.collection
       .query(Q.sortBy('scanned_at', Q.desc), Q.take(limit))

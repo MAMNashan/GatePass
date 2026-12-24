@@ -14,6 +14,7 @@ import { CustomCard } from '../components/custom-card';
 import { Icon, IconName } from '../components/icon';
 import { LoadingIndicator } from '../components/loading-indicator';
 import { ScreenHeader } from '../components/screen-header';
+import { StatusBadge } from '../components/status-badge';
 import { StatusBanner } from '../components/status-banner';
 import {
   COLORS,
@@ -22,11 +23,24 @@ import {
   SURFACES,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { ActivityFilter, useActivityLog } from '../hooks/use-activity-log';
+import {
+  ActivityEvacuationItem,
+  ActivityFilter,
+  useActivityLog,
+} from '../hooks/use-activity-log';
+import { formatDateTime } from '../utils/date-formatter';
+
+const WORKER_EMPTY_MESSAGE =
+  'No attendance history yet. Your check-ins and check-outs will appear here once scanned by a manager.';
+const MANAGER_EMPTY_MESSAGE =
+  'Scan a valid pass in the Scanner tab. Check-ins and check-outs are saved on this device and stay after the app restarts.';
 
 export function ActivityLogScreen() {
   const {
+    role,
+    canClearHistory,
     activityLog,
+    evacuationItems,
     sections,
     checkedInCount,
     todayCount,
@@ -54,6 +68,8 @@ export function ActivityLogScreen() {
       </View>
     );
   }
+
+  const isManager = role === 'manager';
 
   return (
     <SectionList
@@ -83,6 +99,7 @@ export function ActivityLogScreen() {
         >
           <ActivityRow
             entry={item}
+            showDate
             isFirst={index === 0}
             onPress={() => selectEntry(item)}
           />
@@ -92,9 +109,13 @@ export function ActivityLogScreen() {
         <View style={styles.headerBlock}>
           <ScreenHeader
             title="Activity"
-            subtitle="Saved on this device"
+            subtitle={
+              isManager
+                ? 'Site-wide · Saved on this device'
+                : 'Your attendance · Saved on this device'
+            }
             right={
-              activityLog.length > 0 ? (
+              canClearHistory && activityLog.length > 0 ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Clear activity log"
@@ -173,15 +194,19 @@ export function ActivityLogScreen() {
             </View>
             <Text style={styles.emptyTitle}>No Attendance History Yet</Text>
             <Text style={styles.emptyText}>
-              Scan a valid pass in the Scanner tab. Check-ins and check-outs are
-              saved on this iPhone and stay after the app restarts.
+              {isManager ? MANAGER_EMPTY_MESSAGE : WORKER_EMPTY_MESSAGE}
             </Text>
           </CustomCard>
         )
       }
       ListFooterComponent={
-        // Sheets are Modals, so they render above the list wherever they mount.
         <>
+          {evacuationItems.length > 0 ? (
+            <EvacuationActivitySection
+              items={evacuationItems}
+              isManager={isManager}
+            />
+          ) : null}
           <ActivityDetailSheet entry={selectedEntry} onClose={closeEntry} />
           <ConfirmSheet
             visible={isClearSheetVisible}
@@ -197,6 +222,73 @@ export function ActivityLogScreen() {
         </>
       }
     />
+  );
+}
+
+interface EvacuationActivitySectionProps {
+  items: readonly ActivityEvacuationItem[];
+  isManager: boolean;
+}
+
+function EvacuationActivitySection({
+  items,
+  isManager,
+}: EvacuationActivitySectionProps) {
+  return (
+    <View style={styles.evacSection} testID="activity-evacuation-history">
+      <Text style={styles.sectionTitle}>Evacuation & QR History</Text>
+      <CustomCard style={styles.evacCard}>
+        {items.map((item, index) => (
+          <View
+            key={item.id}
+            style={[styles.evacRow, index === 0 && styles.evacFirstRow]}
+          >
+            <View style={styles.evacHeader}>
+              <Text style={styles.evacAlarmId} numberOfLines={1}>
+                {item.alarmId}
+              </Text>
+              <StatusBadge
+                label={item.status === 'ACTIVE' ? 'Active' : 'Ended'}
+                tone={item.status === 'ACTIVE' ? 'danger' : 'neutral'}
+              />
+            </View>
+            <Text style={styles.evacTimestamp}>
+              {`Triggered: ${formatDateTime(item.receivedAt)}`}
+            </Text>
+            {item.clearedAt !== null ? (
+              <Text style={styles.evacTimestamp}>
+                {`Ended: ${formatDateTime(item.clearedAt)}`}
+              </Text>
+            ) : null}
+            {isManager ? (
+              <Text style={styles.evacMeta}>
+                {`${item.siteId} · ${item.safeWorkerCount} marked safe`}
+              </Text>
+            ) : (
+              <>
+                {item.safeConfirmedAt !== null ? (
+                  <Text style={styles.evacTimestamp}>
+                    {`Marked safe: ${formatDateTime(item.safeConfirmedAt)}`}
+                  </Text>
+                ) : null}
+                {item.qrTokenCode !== null ? (
+                  <Text style={styles.evacTokenMeta}>
+                    {`Evacuation QR: ${item.qrTokenCode} · ${(
+                      item.qrTokenStatus ?? 'active'
+                    ).toUpperCase()}`}
+                    {item.qrTokenConsumedAt !== null
+                      ? ` · Scanned ${formatDateTime(item.qrTokenConsumedAt)}`
+                      : item.qrTokenIssuedAt !== null
+                      ? ` · Issued ${formatDateTime(item.qrTokenIssuedAt)}`
+                      : ''}
+                  </Text>
+                ) : null}
+              </>
+            )}
+          </View>
+        ))}
+      </CustomCard>
+    </View>
   );
 }
 
@@ -402,5 +494,46 @@ const styles = StyleSheet.create({
   emptyText: {
     ...TYPOGRAPHY.body,
     textAlign: 'center',
+  },
+  evacSection: {
+    marginTop: SPACING.sm,
+  },
+  evacCard: {
+    gap: SPACING.sm,
+  },
+  evacRow: {
+    gap: 3,
+    paddingTop: SPACING.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.border,
+  },
+  evacFirstRow: {
+    paddingTop: 0,
+    borderTopWidth: 0,
+  },
+  evacHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  evacAlarmId: {
+    ...TYPOGRAPHY.mono,
+    fontSize: 12,
+    color: COLORS.textPrimary,
+    flex: 1,
+  },
+  evacTimestamp: {
+    ...TYPOGRAPHY.caption,
+    fontVariant: ['tabular-nums'],
+  },
+  evacMeta: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.textSecondary,
+  },
+  evacTokenMeta: {
+    ...TYPOGRAPHY.mono,
+    fontSize: 11,
+    color: COLORS.brandNavy,
   },
 });

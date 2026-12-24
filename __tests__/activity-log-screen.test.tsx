@@ -28,7 +28,11 @@ function createActivityLogState(
   overrides: Partial<ReturnType<typeof useActivityLog>> = {},
 ): ReturnType<typeof useActivityLog> {
   return {
+    role: 'manager',
+    currentWorkerId: 'M001',
+    canClearHistory: true,
     activityLog: [],
+    evacuationItems: [],
     sections: [],
     checkedInCount: 0,
     todayCount: 0,
@@ -85,9 +89,108 @@ describe('ActivityLogScreen states', () => {
     });
   });
 
-  test('shows an empty state when there are no activity entries', async () => {
+  test('shows manager scanner guidance in empty state for managers', async () => {
+    jest.mocked(useActivityLog).mockReturnValue(
+      createActivityLogState({
+        role: 'manager',
+        canClearHistory: true,
+      }),
+    );
+
     const tree = await renderScreen();
-    expect(getText(tree)).toContain('No Attendance History Yet');
+    const text = getText(tree);
+    expect(text).toContain('No Attendance History Yet');
+    expect(text).toContain('Scan a valid pass in the Scanner tab');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('shows worker-appropriate empty state text without scanner tab instruction for workers', async () => {
+    jest.mocked(useActivityLog).mockReturnValue(
+      createActivityLogState({
+        role: 'worker',
+        currentWorkerId: 'W004',
+        canClearHistory: false,
+      }),
+    );
+
+    const tree = await renderScreen();
+    const text = getText(tree);
+    expect(text).toContain('No Attendance History Yet');
+    expect(text).toContain(
+      'Your check-ins and check-outs will appear here once scanned by a manager.',
+    );
+    expect(text).not.toContain('Scan a valid pass in the Scanner tab');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('hides global clear button for workers even when history exists', async () => {
+    jest.mocked(useActivityLog).mockReturnValue(
+      createActivityLogState({
+        role: 'worker',
+        currentWorkerId: 'W002',
+        canClearHistory: false,
+        activityLog: [entry],
+        sections: [{ title: 'Today', data: [entry] }],
+      }),
+    );
+
+    const tree = await renderScreen();
+    const clearButtons = tree.root.findAllByProps({
+      accessibilityLabel: 'Clear activity log',
+    });
+    expect(clearButtons).toHaveLength(0);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('renders evacuation and evacuation QR history timestamps when present', async () => {
+    const receivedAt = new Date(2026, 11, 23, 14, 15, 0).getTime();
+    const consumedAt = new Date(2026, 11, 23, 14, 21, 0).getTime();
+    const clearedAt = new Date(2026, 11, 23, 14, 30, 0).getTime();
+
+    jest.mocked(useActivityLog).mockReturnValue(
+      createActivityLogState({
+        role: 'worker',
+        currentWorkerId: 'W004',
+        canClearHistory: false,
+        activityLog: [entry],
+        sections: [{ title: 'Today', data: [entry] }],
+        evacuationItems: [
+          {
+            id: 'evac-1',
+            alarmId: 'EVAC-DRILL-01',
+            siteId: 'SITE-1',
+            status: 'CLEARED',
+            receivedAt,
+            clearedAt,
+            safeConfirmedAt: consumedAt,
+            safeWorkerCount: 1,
+            qrTokenCode: 'EVACQR-123456789ABC-W004',
+            qrTokenStatus: 'consumed',
+            qrTokenIssuedAt: receivedAt,
+            qrTokenConsumedAt: consumedAt,
+          },
+        ],
+      }),
+    );
+
+    const tree = await renderScreen();
+    const text = getText(tree);
+    expect(text).toContain('Evacuation & QR History');
+    expect(text).toContain('EVAC-DRILL-01');
+    expect(text).toContain('Triggered:');
+    expect(text).toContain('Ended:');
+    expect(text).toContain('Marked safe:');
+    expect(text).toContain('EVACQR-123456789ABC-W004');
+    expect(text).toContain('CONSUMED');
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();

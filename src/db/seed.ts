@@ -1,6 +1,8 @@
 import { Database } from '@nozbe/watermelondb';
 import { APP_CONFIG } from '../constants/config';
+import { ActivityLogEntry } from '../types/gatepass';
 import { getDatabase } from './database';
+import { CheckInOutHistoryRepository } from './repositories/check-in-out-history-repository';
 import {
   ProfileRecord,
   ProfileRepository,
@@ -209,15 +211,105 @@ export function clearProfileCacheForTests(): void {
   profileCacheByEmail.clear();
 }
 
+export const SEED_HISTORY_DAYS_BACK = [1, 2] as const;
+
+function buildLocalDayTimestamp(
+  referenceTime: number,
+  daysAgo: number,
+  hour: number,
+  minute: number,
+): number {
+  const date = new Date(referenceTime);
+  date.setDate(date.getDate() - daysAgo);
+  date.setHours(hour, minute, 0, 0);
+  return date.getTime();
+}
+
 /**
- * Idempotently seeds manager and worker profiles into the given WatermelonDB
- * database. Safe to call repeatedly across restarts or concurrent callers.
+ * Builds realistic previous-day check-in and check-out pairs for every seeded
+ * worker so fresh installs display realistic attendance history immediately.
+ * Each previous day ends with CHECK_OUT so workers start today ready to scan in.
+ */
+export function buildSeedCheckInOutHistory(
+  referenceTime: number = Date.now(),
+): ActivityLogEntry[] {
+  const workers = SEED_PROFILES.filter(profile => profile.role === 'worker');
+  const entries: ActivityLogEntry[] = [];
+
+  for (const daysAgo of SEED_HISTORY_DAYS_BACK) {
+    workers.forEach((worker, index) => {
+      const checkInMinute = 5 + ((index * 5 + daysAgo * 3) % 40);
+      const checkOutMinute = 10 + ((index * 6 + daysAgo * 4) % 45);
+      const checkInAt = buildLocalDayTimestamp(
+        referenceTime,
+        daysAgo,
+        8,
+        checkInMinute,
+      );
+      const checkOutAt = buildLocalDayTimestamp(
+        referenceTime,
+        daysAgo,
+        17,
+        checkOutMinute,
+      );
+
+      entries.push(
+        {
+          id: `seed-${worker.workerId}-d${daysAgo}-out`,
+          workerId: worker.workerId,
+          workerName: worker.name,
+          siteId: worker.siteId,
+          action: 'CHECK_OUT',
+          timestamp: checkOutAt,
+          result: 'ALLOWED',
+        },
+        {
+          id: `seed-${worker.workerId}-d${daysAgo}-in`,
+          workerId: worker.workerId,
+          workerName: worker.name,
+          siteId: worker.siteId,
+          action: 'CHECK_IN',
+          timestamp: checkInAt,
+          result: 'ALLOWED',
+        },
+      );
+    });
+  }
+
+  return entries.sort((a, b) => b.timestamp - a.timestamp);
+}
+
+/**
+ * Seeds previous-day worker check-in/out history ONLY when `check_in_out_history`
+ * is completely empty so existing attendance records are never overwritten.
+ */
+export async function seedCheckInOutHistoryIfEmpty(
+  database?: Database,
+  referenceTime: number = Date.now(),
+): Promise<number> {
+  const db = database ?? getDatabase();
+  const historyRepo = new CheckInOutHistoryRepository(db);
+  const existingCount = await historyRepo.count();
+  if (existingCount > 0) {
+    return 0;
+  }
+
+  const seedEntries = buildSeedCheckInOutHistory(referenceTime);
+  await historyRepo.recordEntries(seedEntries);
+  return seedEntries.length;
+}
+
+/**
+ * Idempotently seeds manager and worker profiles and initial previous-day
+ * check-in/out history (only when empty) into the given WatermelonDB database.
+ * Safe to call repeatedly across restarts or concurrent callers.
  */
 export async function seedDatabase(database?: Database): Promise<SeedResult> {
   const db = database ?? getDatabase();
   const repo = new ProfileRepository(db);
   const result = await repo.seedMissingProfiles(SEED_PROFILES);
   cacheProfiles(result.profiles);
+  await seedCheckInOutHistoryIfEmpty(db);
   return {
     inserted: result.inserted,
     existing: result.existing,

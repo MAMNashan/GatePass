@@ -11,12 +11,15 @@ export type { DatabaseAdapterKind } from './database';
 export { GATEPASS_SCHEMA_VERSION, gatepassSchema, TABLE_NAMES } from './schema';
 export type { GatepassTableName } from './schema';
 export {
+  buildSeedCheckInOutHistory,
   cacheProfileRecord,
   clearProfileCacheForTests,
   ensureDatabaseSeeded,
   findCachedProfileByEmail,
   findCachedProfileByWorkerId,
+  SEED_HISTORY_DAYS_BACK,
   SEED_PROFILES,
+  seedCheckInOutHistoryIfEmpty,
   seedDatabase,
 } from './seed';
 export type { SeedResult } from './seed';

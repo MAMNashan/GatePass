@@ -151,6 +151,12 @@ describe('WatermelonDB local database & repositories', () => {
 
   test('persists check-in/out history and access QR token metadata through repositories and store', async () => {
     await ensureDatabaseSeeded();
+    const seededW004Count = (
+      await checkInOutHistoryRepository.listByWorker('W004')
+    ).length;
+    const seededTotalCount = await checkInOutHistoryRepository.count();
+    expect(seededW004Count).toBeGreaterThanOrEqual(4);
+    expect(seededTotalCount).toBeGreaterThan(seededW004Count);
 
     const now = 1_797_900_000_000;
     const pass1 = createQrPassPayload('W004', 'SITE-1', now, 30_000);
@@ -179,7 +185,7 @@ describe('WatermelonDB local database & repositories', () => {
     const storedHistory = await checkInOutHistoryRepository.listByWorker(
       'W004',
     );
-    expect(storedHistory).toHaveLength(2);
+    expect(storedHistory).toHaveLength(seededW004Count + 2);
     expect(storedHistory[0]).toMatchObject({
       workerId: 'W004',
       workerName: 'Priya Nair',
@@ -199,7 +205,9 @@ describe('WatermelonDB local database & repositories', () => {
     // Hydrate store back from WatermelonDB after clearing in-memory state.
     useGateStore.setState({ activityLog: [], attendanceByWorker: {} });
     await useGateStore.getState().hydrateFromDatabase('priya.nair@example.com');
-    expect(useGateStore.getState().activityLog).toHaveLength(2);
+    expect(useGateStore.getState().activityLog).toHaveLength(
+      seededTotalCount + 2,
+    );
     expect(useGateStore.getState().currentWorker.workerId).toBe('W004');
   });
 
