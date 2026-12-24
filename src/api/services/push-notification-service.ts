@@ -14,9 +14,9 @@ export interface PushNotificationContent {
 
 export interface PushRemoteMessage {
   messageId?: string;
-  sentTime?: number;
+  sentTime?: number | string;
   notification?: PushNotificationContent;
-  data?: Record<string, string | number | boolean | undefined>;
+  data?: Record<string, unknown>;
 }
 
 export type UnsubscribePushListener = () => void;
@@ -37,10 +37,17 @@ export interface PushMessagingClient {
   setBackgroundMessageHandler?: (
     handler: (message: PushRemoteMessage) => Promise<void>,
   ) => void;
+  requestPermission?: () => Promise<number>;
+  registerDeviceForRemoteMessages?: () => Promise<void>;
+  getToken?: () => Promise<string>;
+  onTokenRefresh?: (
+    listener: (token: string) => void,
+  ) => UnsubscribePushListener;
 }
 
 export interface PushAlarmHandleResult {
   handled: boolean;
+  deferred?: boolean;
   source: PushDeliveryState;
   alarmId?: string;
   outcome?: ReceiveAlarmOutcome;
@@ -49,6 +56,12 @@ export interface PushAlarmHandleResult {
 export interface PushLifecycleOptions {
   /** Optional explicit client override (used for DI or unit tests). */
   client?: PushMessagingClient | null;
+  /**
+   * Optional readiness gate (e.g. wait until auth + Zustand alarm hydration
+   * settle on cold start). While this returns `false`, valid incoming push
+   * alarms are buffered and delivered via `flushPendingPushNotifications`.
+   */
+  isReady?: () => boolean;
   /** Optional alarm receiver override (defaults to `useAlarmStore.getState().receiveAlarm`). */
   onAlarmPayload?: (
     payload: RawEvacuationPayload,
@@ -56,10 +69,21 @@ export interface PushLifecycleOptions {
   ) => ReceiveAlarmOutcome;
   /** Optional notification callback invoked after routing a push alarm. */
   onHandled?: (result: PushAlarmHandleResult) => void;
+  /** Whether to fetch and print the FCM device token in `__DEV__` (default `true`). */
+  logDevToken?: boolean;
+}
+
+interface PendingPushAlarm {
+  payload: RawEvacuationPayload;
+  alarmId: string;
+  source: PushDeliveryState;
+  receivedAt: number;
 }
 
 let registeredClientOverride: PushMessagingClient | null = null;
 let didLogUnavailableInDev = false;
+let pendingPushAlarms: PendingPushAlarm[] = [];
+let lastKnownFcmToken: string | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -97,6 +121,9 @@ function extractEmbeddedPayload(
   rawData: Record<string, unknown>,
 ): Record<string, unknown> | null {
   const rawPayload = rawData.payload;
+  if (isRecord(rawPayload)) {
+    return rawPayload;
+  }
   if (typeof rawPayload !== 'string' || rawPayload.trim().length === 0) {
     return null;
   }
@@ -138,7 +165,9 @@ export function parsePushAlarmPayload(
 
   const alarmId =
     readOptionalNonEmptyString(merged.alarmId) ??
-    readOptionalNonEmptyString(merged.evacuationId);
+    readOptionalNonEmptyString(merged.alarm_id) ??
+    readOptionalNonEmptyString(merged.evacuationId) ??
+    readOptionalNonEmptyString(merged.evacuation_id);
   if (!alarmId) {
     return null;
   }
@@ -151,10 +180,13 @@ export function parsePushAlarmPayload(
   const sequence = parseOptionalNumericField(merged.sequence);
   const issuedAt =
     parseOptionalNumericField(merged.issuedAt) ??
+    parseOptionalNumericField(merged.issued_at) ??
     parseOptionalNumericField(remoteMessage.sentTime);
   const rawStatus = readOptionalNonEmptyString(merged.status)?.toUpperCase();
   const status = rawStatus === 'CLEARED' ? 'CLEARED' : 'ACTIVE';
-  const triggeredBy = readOptionalNonEmptyString(merged.triggeredBy);
+  const triggeredBy =
+    readOptionalNonEmptyString(merged.triggeredBy) ??
+    readOptionalNonEmptyString(merged.triggered_by);
 
   return {
     alarmId,
@@ -164,6 +196,48 @@ export function parsePushAlarmPayload(
     status,
     ...(triggeredBy !== undefined ? { triggeredBy } : {}),
   };
+}
+
+function deliverParsedPushAlarm(
+  payload: RawEvacuationPayload,
+  alarmId: string,
+  source: PushDeliveryState,
+  receivedAt: number,
+  onAlarmPayload?: (
+    alarmPayload: RawEvacuationPayload,
+    at?: number,
+  ) => ReceiveAlarmOutcome,
+): PushAlarmHandleResult {
+  const receive =
+    onAlarmPayload ??
+    ((alarmPayload: RawEvacuationPayload, at?: number) =>
+      useAlarmStore.getState().receiveAlarm(alarmPayload, at));
+
+  const outcome = receive(payload, receivedAt);
+
+  if (__DEV__) {
+    console.log(`[Push][${source}] alarmId=${alarmId} outcome=${outcome}`);
+  }
+
+  return {
+    handled:
+      outcome === 'activated' || outcome === 'queued' || outcome === 'cleared',
+    source,
+    alarmId,
+    outcome,
+  };
+}
+
+function queuePendingPushAlarm(entry: PendingPushAlarm): void {
+  const alreadyQueued = pendingPushAlarms.some(
+    item =>
+      item.alarmId === entry.alarmId &&
+      item.payload.status === entry.payload.status,
+  );
+  if (alreadyQueued) {
+    return;
+  }
+  pendingPushAlarms = [...pendingPushAlarms, entry];
 }
 
 /**
@@ -184,26 +258,102 @@ export function handleIncomingPushNotification(
     return { handled: false, source };
   }
 
-  const receive =
-    onAlarmPayload ??
-    ((alarmPayload: RawEvacuationPayload, receivedAt?: number) =>
-      useAlarmStore.getState().receiveAlarm(alarmPayload, receivedAt));
+  return deliverParsedPushAlarm(
+    payload,
+    payload.alarmId,
+    source,
+    Date.now(),
+    onAlarmPayload,
+  );
+}
 
-  const outcome = receive(payload, Date.now());
-
-  if (__DEV__) {
-    console.log(
-      `[Push][${source}] alarmId=${payload.alarmId} outcome=${outcome}`,
-    );
+/**
+ * Delivers any push alarm notifications buffered while cold-start auth or
+ * store hydration was still in progress. Safe to call repeatedly.
+ */
+export function flushPendingPushNotifications(
+  options: Pick<PushLifecycleOptions, 'onAlarmPayload' | 'onHandled'> = {},
+): PushAlarmHandleResult[] {
+  if (pendingPushAlarms.length === 0) {
+    return [];
   }
 
-  return {
-    handled:
-      outcome === 'activated' || outcome === 'queued' || outcome === 'cleared',
-    source,
-    alarmId: payload.alarmId,
-    outcome,
-  };
+  const queued = pendingPushAlarms;
+  pendingPushAlarms = [];
+
+  const results: PushAlarmHandleResult[] = [];
+  for (const item of queued) {
+    const result = deliverParsedPushAlarm(
+      item.payload,
+      item.alarmId,
+      item.source,
+      item.receivedAt,
+      options.onAlarmPayload,
+    );
+    options.onHandled?.(result);
+    results.push(result);
+  }
+  return results;
+}
+
+export function getPendingPushNotificationCount(): number {
+  return pendingPushAlarms.length;
+}
+
+export function getLastKnownFcmToken(): string | null {
+  return lastKnownFcmToken;
+}
+
+/**
+ * Fetches and prints the current FCM device registration token in `__DEV__` so
+ * QA can paste it into Firebase Console -> Messaging -> "Send test message".
+ * Safe no-op returning `null` when native Firebase messaging is unavailable.
+ */
+export async function fetchAndLogDevFcmToken(
+  client?: PushMessagingClient | null,
+): Promise<string | null> {
+  const resolvedClient =
+    client !== undefined ? client : resolveNativePushClient();
+
+  if (!resolvedClient || typeof resolvedClient.getToken !== 'function') {
+    if (__DEV__) {
+      console.log(
+        '[Push][FCM] Native Firebase messaging unavailable; add @react-native-firebase/app & messaging + GoogleService-Info.plist / google-services.json to fetch an FCM token.',
+      );
+    }
+    return null;
+  }
+
+  try {
+    if (typeof resolvedClient.requestPermission === 'function') {
+      await resolvedClient.requestPermission();
+    }
+    if (typeof resolvedClient.registerDeviceForRemoteMessages === 'function') {
+      await resolvedClient.registerDeviceForRemoteMessages();
+    }
+
+    const rawToken = await resolvedClient.getToken();
+    const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+    if (!token) {
+      return null;
+    }
+
+    lastKnownFcmToken = token;
+    if (__DEV__) {
+      console.log(
+        `[Push][FCM] Device token (copy for Firebase Console -> Send test message): ${token}`,
+      );
+    }
+    return token;
+  } catch (error) {
+    if (__DEV__) {
+      console.warn(
+        '[Push][FCM] Unable to fetch FCM device token:',
+        error instanceof Error ? error.message : error,
+      );
+    }
+    return null;
+  }
 }
 
 /**
@@ -266,9 +416,39 @@ export function initializePushNotifications(
     if (disposed || !message) {
       return;
     }
-    const result = handleIncomingPushNotification(
-      message,
+
+    const payload = parsePushAlarmPayload(message);
+    if (!payload || typeof payload.alarmId !== 'string') {
+      options.onHandled?.({ handled: false, source });
+      return;
+    }
+
+    if (options.isReady && !options.isReady()) {
+      queuePendingPushAlarm({
+        payload,
+        alarmId: payload.alarmId,
+        source,
+        receivedAt: Date.now(),
+      });
+      if (__DEV__) {
+        console.log(
+          `[Push][${source}] deferred alarmId=${payload.alarmId} until app/auth hydration completes`,
+        );
+      }
+      options.onHandled?.({
+        handled: false,
+        deferred: true,
+        source,
+        alarmId: payload.alarmId,
+      });
+      return;
+    }
+
+    const result = deliverParsedPushAlarm(
+      payload,
+      payload.alarmId,
       source,
+      Date.now(),
       options.onAlarmPayload,
     );
     options.onHandled?.(result);
@@ -281,6 +461,26 @@ export function initializePushNotifications(
   const unsubscribeBackgroundOpen = client.onNotificationOpenedApp(message => {
     dispatch(message, 'background');
   });
+
+  const unsubscribeTokenRefresh =
+    typeof client.onTokenRefresh === 'function'
+      ? client.onTokenRefresh(token => {
+          if (disposed) {
+            return;
+          }
+          const trimmed = token.trim();
+          if (trimmed.length > 0) {
+            lastKnownFcmToken = trimmed;
+            if (__DEV__) {
+              console.log(`[Push][FCM] Refreshed device token: ${trimmed}`);
+            }
+          }
+        })
+      : () => undefined;
+
+  if (__DEV__ && options.logDevToken !== false) {
+    fetchAndLogDevFcmToken(client).catch(() => null);
+  }
 
   client
     .getInitialNotification()
@@ -302,6 +502,7 @@ export function initializePushNotifications(
     disposed = true;
     unsubscribeForeground();
     unsubscribeBackgroundOpen();
+    unsubscribeTokenRefresh();
   };
 }
 
@@ -325,4 +526,6 @@ export function registerBackgroundPushHandler(
 export function resetPushNotificationServiceForTests(): void {
   registeredClientOverride = null;
   didLogUnavailableInDev = false;
+  pendingPushAlarms = [];
+  lastKnownFcmToken = null;
 }

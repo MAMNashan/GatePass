@@ -31,7 +31,10 @@ import {
   triggerManagerEvacuation,
 } from './src/api/services/mqtt-service';
 import { issueSiteEvacuationQrTokens } from './src/api/services/evacuation-qr-service';
-import { initializePushNotifications } from './src/api/services/push-notification-service';
+import {
+  flushPendingPushNotifications,
+  initializePushNotifications,
+} from './src/api/services/push-notification-service';
 import { ensureDatabaseSeeded } from './src/db';
 import { useAlarmStore } from './src/store/use-alarm-store';
 import { useAuthStore } from './src/store/use-auth-store';
@@ -67,9 +70,13 @@ export function App() {
   const mqttStatus = useAlarmStore(state => state.mqttStatus);
   const activeAlarm = useAlarmStore(state => state.activeAlarm);
   const alarmQueue = useAlarmStore(state => state.alarmQueue);
+  const alarmHasHydrated = useAlarmStore(state => state.hasHydrated);
   const isManagerEvacuationActive = useAlarmStore(
     state => state.isManagerEvacuationActive,
   );
+  const isPushRoutingReadyRef = useRef(false);
+  isPushRoutingReadyRef.current =
+    isAuthenticated && alarmHasHydrated && !isRestoring;
   const setMqttStatus = useAlarmStore(state => state.setMqttStatus);
   const receiveAlarm = useAlarmStore(state => state.receiveAlarm);
   const receiveSafeReport = useAlarmStore(state => state.receiveSafeReport);
@@ -198,17 +205,29 @@ export function App() {
     setMqttStatus,
   ]);
 
-  // Attach foreground, background-open, and killed-state push notification hooks.
+  // Attach foreground, background-open, and killed-state push notification hooks
+  // immediately on app mount so cold-start taps are never dropped before auth or
+  // store hydration finishes.
   useEffect(() => {
-    if (!isAuthenticated) {
-      return;
-    }
-
     return initializePushNotifications({
+      isReady: () => isPushRoutingReadyRef.current,
       onAlarmPayload: (payload, receivedAt) =>
         receiveAlarm(payload, receivedAt),
     });
-  }, [isAuthenticated, receiveAlarm]);
+  }, [receiveAlarm]);
+
+  // Flush any initial or background-tap notifications queued while auth or
+  // alarm store hydration was completing.
+  useEffect(() => {
+    if (!isAuthenticated || !alarmHasHydrated || isRestoring) {
+      return;
+    }
+
+    flushPendingPushNotifications({
+      onAlarmPayload: (payload, receivedAt) =>
+        receiveAlarm(payload, receivedAt),
+    });
+  }, [alarmHasHydrated, isAuthenticated, isRestoring, receiveAlarm]);
 
   // When the phone comes back online, reconnect immediately.
   useEffect(() => {

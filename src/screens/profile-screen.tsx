@@ -15,6 +15,7 @@ import {
   SURFACES,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { fetchAndLogDevFcmToken } from '../api/services/push-notification-service';
 import { useProfile } from '../hooks/use-profile';
 import { useAlarmStore } from '../store/use-alarm-store';
 import {
@@ -213,6 +214,22 @@ export function ProfileScreen() {
                     res.sequence ?? 'none'
                   }) → ${res.reason}`,
                 );
+              }}
+            />
+            <AppButton
+              label="Log FCM Device Token"
+              variant="outline"
+              size="md"
+              onPress={() => {
+                fetchAndLogDevFcmToken()
+                  .then(token => {
+                    setDevFeedback(
+                      token
+                        ? `FCM token logged: ${token.slice(0, 18)}…`
+                        : 'Firebase native messaging not linked yet (check console)',
+                    );
+                  })
+                  .catch(() => undefined);
               }}
             />
             <AppButton

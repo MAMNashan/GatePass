@@ -1,16 +1,28 @@
+import React from 'react';
+import { Animated, Text } from 'react-native';
+import ReactTestRenderer from 'react-test-renderer';
+import App from '../App';
 import {
+  fetchAndLogDevFcmToken,
+  flushPendingPushNotifications,
+  getLastKnownFcmToken,
+  getPendingPushNotificationCount,
   handleIncomingPushNotification,
   initializePushNotifications,
   parsePushAlarmPayload,
   PushMessagingClient,
   PushRemoteMessage,
   registerBackgroundPushHandler,
+  registerPushMessagingClient,
   resetPushNotificationServiceForTests,
 } from '../src/api/services/push-notification-service';
+import { resetAlarmSoundForTests } from '../src/api/services/alarm-sound';
+import { resetDatabaseForTests } from '../src/db';
 import {
   flushAlarmDatabaseWrites,
   useAlarmStore,
 } from '../src/store/use-alarm-store';
+import { useAuthStore } from '../src/store/use-auth-store';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -20,6 +32,86 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     removeItem: jest.fn(async () => undefined),
   },
 }));
+
+jest.mock('@react-native-community/netinfo', () => ({
+  __esModule: true,
+  NetInfoStateType: {
+    none: 'none',
+    bluetooth: 'bluetooth',
+    cellular: 'cellular',
+  },
+  NetInfoCellularGeneration: {
+    '2g': '2g',
+    '3g': '3g',
+  },
+  default: {
+    fetch: jest.fn(async () => ({
+      isConnected: true,
+      isInternetReachable: true,
+      type: 'wifi',
+    })),
+    refresh: jest.fn(async () => ({
+      isConnected: true,
+      isInternetReachable: true,
+      type: 'wifi',
+    })),
+    addEventListener: jest.fn(() => jest.fn()),
+  },
+}));
+
+jest.mock(
+  'react-native-safe-area-context',
+  () => require('react-native-safe-area-context/jest/mock').default,
+);
+
+jest.mock('react-native-qrcode-svg', () => {
+  const ReactLib = require('react');
+  const { View } = require('react-native');
+  return (props: Record<string, unknown>) =>
+    ReactLib.createElement(View, { testID: 'qr-code', ...props });
+});
+
+jest.mock('react-native-vision-camera', () => {
+  const ReactLib = require('react');
+  const { View } = require('react-native');
+  return {
+    Camera: () => ReactLib.createElement(View),
+    useCameraDevice: () => ({ id: 'back' }),
+    useCameraPermission: () => ({
+      hasPermission: true,
+      requestPermission: jest.fn(async () => true),
+    }),
+    useCodeScanner: jest.fn(() => ({})),
+  };
+});
+
+jest.mock('../src/components/splash-screen', () => ({
+  AnimatedSplashScreen: () => null,
+}));
+
+jest.mock('mqtt', () => ({
+  __esModule: true,
+  default: {
+    connect: jest.fn(() => ({
+      connected: false,
+      reconnecting: false,
+      on: jest.fn(),
+      subscribe: jest.fn(),
+      publish: jest.fn(),
+      reconnect: jest.fn(),
+      removeAllListeners: jest.fn(),
+      end: jest.fn(),
+    })),
+  },
+}));
+
+function getAllText(tree: ReactTestRenderer.ReactTestRenderer): string {
+  return tree.root
+    .findAllByType(Text)
+    .map(node => node.props.children)
+    .flat(Infinity)
+    .join(' ');
+}
 
 function createMockPushClient(
   initialNotification: PushRemoteMessage | null = null,
@@ -69,15 +161,20 @@ function createMockPushClient(
 }
 
 describe('W2-06: push-notification-service', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetPushNotificationServiceForTests();
+    await resetDatabaseForTests();
     useAlarmStore.getState().resetAlarms();
+    useAuthStore.getState().clearSession();
   });
 
   afterEach(async () => {
+    resetAlarmSoundForTests();
     await flushAlarmDatabaseWrites();
     resetPushNotificationServiceForTests();
     useAlarmStore.getState().resetAlarms();
+    useAuthStore.getState().clearSession();
+    jest.restoreAllMocks();
   });
 
   test('fails safely as a no-op when native Firebase messaging is unavailable', () => {
@@ -87,7 +184,7 @@ describe('W2-06: push-notification-service', () => {
     expect(registerBackgroundPushHandler()).toBe(false);
   });
 
-  test('parses FCM string data fields, embedded JSON payload, notification fallbacks, and ignores non-evacuation pushes', () => {
+  test('parses FCM string data fields, snake_case fields, embedded JSON/object payload, notification fallbacks, and ignores non-evacuation pushes', () => {
     expect(
       parsePushAlarmPayload({
         sentTime: 1_798_500_000_000,
@@ -129,6 +226,28 @@ describe('W2-06: push-notification-service', () => {
       message: 'Proceed to Gate B',
       sequence: 7,
       status: 'ACTIVE',
+    });
+
+    // Supports snake_case keys and nested object payload (e.g. APNs dictionary).
+    expect(
+      parsePushAlarmPayload({
+        data: {
+          payload: {
+            alarm_id: 'EVAC-SNAKE-03',
+            issued_at: '1798500099000',
+            triggered_by: 'safety.manager@example.com',
+          },
+        },
+        notification: {
+          title: 'Site Evacuation',
+        },
+      }),
+    ).toEqual({
+      alarmId: 'EVAC-SNAKE-03',
+      message: 'Site Evacuation',
+      issuedAt: 1_798_500_099_000,
+      status: 'ACTIVE',
+      triggeredBy: 'safety.manager@example.com',
     });
 
     // Non-evacuation notifications are ignored.
@@ -209,6 +328,64 @@ describe('W2-06: push-notification-service', () => {
     expect(mock.unsubscribeBackground).toHaveBeenCalledTimes(1);
   });
 
+  test('buffers killed-state and background taps until app/auth hydration completes, then flushes without dropping', async () => {
+    let appReady = false;
+    const killedMessage: PushRemoteMessage = {
+      data: {
+        type: 'EVACUATION',
+        alarmId: 'EVAC-COLD-DEFERRED',
+        message: 'Cold start evacuation',
+        sequence: '50',
+        issuedAt: '1798530000000',
+      },
+    };
+    const mock = createMockPushClient(killedMessage);
+    const onHandled = jest.fn();
+
+    const cleanup = initializePushNotifications({
+      client: mock.client,
+      isReady: () => appReady,
+      onHandled,
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Deferred while hydration/auth is still settling.
+    expect(useAlarmStore.getState().activeAlarm).toBeNull();
+    expect(getPendingPushNotificationCount()).toBe(1);
+    expect(onHandled).toHaveBeenCalledWith({
+      handled: false,
+      deferred: true,
+      source: 'killed',
+      alarmId: 'EVAC-COLD-DEFERRED',
+    });
+
+    // Duplicate tap while still deferred is coalesced.
+    mock.emitBackgroundOpen(killedMessage);
+    expect(getPendingPushNotificationCount()).toBe(1);
+
+    // Once hydration completes, flushing delivers the initial alarm cleanly.
+    appReady = true;
+    const flushed = flushPendingPushNotifications();
+    expect(getPendingPushNotificationCount()).toBe(0);
+    expect(flushed).toEqual([
+      {
+        handled: true,
+        source: 'killed',
+        alarmId: 'EVAC-COLD-DEFERRED',
+        outcome: 'activated',
+      },
+    ]);
+    expect(useAlarmStore.getState().activeAlarm).toMatchObject({
+      alarmId: 'EVAC-COLD-DEFERRED',
+      message: 'Cold start evacuation',
+      sequence: 50,
+    });
+
+    cleanup();
+  });
+
   test('deduplicates against seenAlarmIds when an alarm arrives via both MQTT and Push in either order', async () => {
     // Case 1: MQTT delivers first -> Push with same alarmId is ignored as duplicate.
     const mqttOutcome = useAlarmStore.getState().receiveAlarm(
@@ -269,5 +446,167 @@ describe('W2-06: push-notification-service', () => {
     );
     expect(mqttAfterPush).toBe('duplicate');
     expect(useAlarmStore.getState().alarmQueue).toEqual([]);
+  });
+
+  test('routes killed-state launch and background tap into App EmergencyOverlay even when auth/hydration completes after launch', async () => {
+    jest.spyOn(Animated, 'loop').mockImplementation(() => ({
+      start: jest.fn(),
+      stop: jest.fn(),
+      reset: jest.fn(),
+    }));
+    const killedNotification: PushRemoteMessage = {
+      data: {
+        type: 'EVACUATION',
+        alarmId: 'EVAC-KILLED-APP-1',
+        message: 'Cold start alarm screen test',
+        sequence: '201',
+        issuedAt: '1798540000000',
+      },
+    };
+    const mock = createMockPushClient(killedNotification);
+    registerPushMessagingClient(mock.client);
+
+    // Start cold with auth restoring and alarm store not yet hydrated.
+    useAuthStore.setState({
+      user: null,
+      role: null,
+      tokens: null,
+      isRestoring: true,
+    });
+    useAlarmStore.setState({
+      hasHydrated: false,
+      activeAlarm: null,
+      alarmQueue: [],
+      seenAlarmIds: [],
+    });
+
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(React.createElement(App));
+    });
+    await ReactTestRenderer.act(async () => {
+      await Promise.resolve();
+    });
+
+    // Notification was captured on mount and buffered instead of dropped.
+    expect(getPendingPushNotificationCount()).toBe(1);
+    expect(useAlarmStore.getState().activeAlarm).toBeNull();
+
+    // Auth session restore and alarm hydration now finish -> EmergencyOverlay opens immediately.
+    await ReactTestRenderer.act(async () => {
+      useAuthStore.setState({
+        user: {
+          id: 'user-priya-nair',
+          email: 'priya.nair@example.com',
+          name: 'Priya Nair',
+          role: 'worker',
+        },
+        role: 'worker',
+        tokens: {
+          accessToken: 'access-token',
+          refreshToken: 'refresh-token',
+          tokenType: 'Bearer',
+          expiresIn: 3600,
+        },
+        isRestoring: false,
+      });
+      useAlarmStore.setState({ hasHydrated: true });
+    });
+
+    expect(getPendingPushNotificationCount()).toBe(0);
+    expect(useAlarmStore.getState().activeAlarm?.alarmId).toBe(
+      'EVAC-KILLED-APP-1',
+    );
+    const overlayText = getAllText(tree);
+    expect(overlayText).toContain('EMERGENCY EVACUATION');
+    expect(overlayText).toContain('Cold start alarm screen test');
+    expect(overlayText).toContain('EVAC-KILLED-APP-1');
+
+    // Background tap for a newer evacuation queues cleanly; duplicate tap is ignored.
+    await ReactTestRenderer.act(async () => {
+      mock.emitBackgroundOpen({
+        data: {
+          type: 'EVACUATION',
+          alarmId: 'EVAC-BG-TAP-2',
+          message: 'Second background tap alarm',
+          sequence: '202',
+          issuedAt: '1798540010000',
+        },
+      });
+      mock.emitBackgroundOpen({
+        data: {
+          type: 'EVACUATION',
+          alarmId: 'EVAC-KILLED-APP-1',
+          message: 'Duplicate tap of first alarm',
+          sequence: '203',
+          issuedAt: '1798540020000',
+        },
+      });
+    });
+
+    expect(
+      useAlarmStore.getState().alarmQueue.map(item => item.alarmId),
+    ).toEqual(['EVAC-BG-TAP-2']);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('fetches, logs, and refreshes FCM device token in __DEV__, and returns null safely when Firebase is unavailable', async () => {
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    try {
+      // Safe no-op when native Firebase client is absent.
+      expect(await fetchAndLogDevFcmToken()).toBeNull();
+      expect(getLastKnownFcmToken()).toBeNull();
+
+      const refreshHolder: { emit: ((token: string) => void) | null } = {
+        emit: null,
+      };
+      const unsubscribeTokenRefresh = jest.fn(() => {
+        refreshHolder.emit = null;
+      });
+      const requestPermission = jest.fn(async () => 1);
+      const registerDeviceForRemoteMessages = jest.fn(async () => undefined);
+      const getToken = jest.fn(async () => 'fcm-test-device-token-123456');
+
+      const mock = createMockPushClient(null);
+      const clientWithTokens: PushMessagingClient = {
+        ...mock.client,
+        requestPermission,
+        registerDeviceForRemoteMessages,
+        getToken,
+        onTokenRefresh: jest.fn(listener => {
+          refreshHolder.emit = listener;
+          return unsubscribeTokenRefresh;
+        }),
+      };
+
+      const cleanup = initializePushNotifications({ client: clientWithTokens });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+      expect(registerDeviceForRemoteMessages).toHaveBeenCalledTimes(1);
+      expect(getToken).toHaveBeenCalledTimes(1);
+      expect(getLastKnownFcmToken()).toBe('fcm-test-device-token-123456');
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining('fcm-test-device-token-123456'),
+      );
+
+      // Token rotation updates cached token and logs in __DEV__.
+      refreshHolder.emit?.('fcm-rotated-device-token-999999');
+      expect(getLastKnownFcmToken()).toBe('fcm-rotated-device-token-999999');
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining('fcm-rotated-device-token-999999'),
+      );
+
+      cleanup();
+      expect(unsubscribeTokenRefresh).toHaveBeenCalledTimes(1);
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 });

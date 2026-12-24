@@ -73,3 +73,7 @@ yarn-error.log
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+
+# Firebase native credentials (keep .example templates tracked)
+ios/GatePass/GoogleService-Info.plist
+android/app/google-services.json
