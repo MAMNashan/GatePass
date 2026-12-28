@@ -9,12 +9,17 @@ import { MockProfileAvatar } from './mock-profile-avatar';
 import { WORKER_STATUS_STYLES } from './worker-status-badge';
 
 /** Current status as a dot, or the result of one scan as an icon. */
-export type AvatarIndicator = WorkerDayStatus | AttendanceAction | 'DENIED';
+export type AvatarIndicator =
+  | WorkerDayStatus
+  | AttendanceAction
+  | 'DENIED'
+  | 'SAFE';
 
 const SCAN_ICONS: Partial<Record<AvatarIndicator, IconName>> = {
   CHECK_IN: 'checkIn',
   CHECK_OUT: 'checkOut',
   DENIED: 'x',
+  SAFE: 'check',
 };
 
 interface WorkerAvatarProps {
@@ -31,6 +36,7 @@ interface WorkerAvatarProps {
 function getAccent(indicator: AvatarIndicator): string {
   switch (indicator) {
     case 'CHECK_IN':
+    case 'SAFE':
       return COLORS.success;
     case 'CHECK_OUT':
       return COLORS.primary;

@@ -14,6 +14,7 @@ import {
   MqttConnectionStatus,
   RawEvacuationPayload,
   RawMarkSafePayload,
+  SafeConfirmation,
 } from '../types/gatepass';
 
 export const DEFAULT_ALARM_MESSAGE =
@@ -81,17 +82,13 @@ export function mapOutcomeToGuardReason(
   }
 }
 
-export interface SafeConfirmationRecord {
-  alarmId: string;
-  workerId: string;
-  time: number;
-}
-
 export interface AlarmState {
   activeAlarm: EmergencyAlarm | null;
   alarmQueue: EmergencyAlarm[];
   seenAlarmIds: string[];
-  confirmedAlarms: SafeConfirmationRecord[];
+  confirmedAlarms: SafeConfirmation[];
+  /** Alarms closed after being marked safe, so a restart keeps them closed. */
+  exitedAlarmIds: string[];
   markedSafeWorkers: MarkedSafeEntry[];
   isManagerEvacuationActive: boolean;
   lastProcessedSequence: number | null;
@@ -111,6 +108,8 @@ export interface AlarmState {
     receivedAt?: number,
   ) => ReceiveAlarmOutcome;
   receiveSafeReport: (raw: RawMarkSafePayload, receivedAt?: number) => boolean;
+  /** A manager checked this phone's worker in at the assembly point. */
+  receiveSafeConfirmation: (confirmation: SafeConfirmation) => void;
   hydrateFromDatabase: () => Promise<void>;
   startManagerEvacuation: () => void;
   setMqttStatus: (status: MqttConnectionStatus, error?: string | null) => void;
@@ -227,6 +226,17 @@ function appendSeenId(seenIds: string[], alarmId: string): string[] {
     : next;
 }
 
+/** Keeps the first confirmation of each worker for each alarm. */
+function addConfirmation(
+  confirmations: SafeConfirmation[],
+  next: SafeConfirmation,
+): SafeConfirmation[] {
+  const isKnown = confirmations.some(
+    item => item.alarmId === next.alarmId && item.workerId === next.workerId,
+  );
+  return isKnown ? confirmations : [next, ...confirmations];
+}
+
 function isStaleEvent(params: {
   status: EvacuationEventStatus;
   sequence?: number;
@@ -281,6 +291,7 @@ export const useAlarmStore = create<AlarmState>()(
       alarmQueue: [],
       seenAlarmIds: [],
       confirmedAlarms: [],
+      exitedAlarmIds: [],
       markedSafeWorkers: [],
       isManagerEvacuationActive: false,
       lastProcessedSequence: null,
@@ -579,6 +590,18 @@ export const useAlarmStore = create<AlarmState>()(
         return true;
       },
 
+      receiveSafeConfirmation: confirmation => {
+        const { activeAlarm, setMarkSafeConfirmed } = get();
+        if (activeAlarm?.alarmId === confirmation.alarmId) {
+          setMarkSafeConfirmed(confirmation.workerId, confirmation.time);
+          return;
+        }
+        // Queued or not yet received: applies once that alarm is shown.
+        set(state => ({
+          confirmedAlarms: addConfirmation(state.confirmedAlarms, confirmation),
+        }));
+      },
+
       hydrateFromDatabase: async () => {
         try {
           const { activeAlarm, lastClearedAt, seenAlarmIds } = get();
@@ -599,7 +622,10 @@ export const useAlarmStore = create<AlarmState>()(
 
           const latestActive =
             await evacuationHistoryRepository.findLatestActive();
-          if (!latestActive) {
+          if (
+            !latestActive ||
+            get().exitedAlarmIds.includes(latestActive.alarmId)
+          ) {
             return;
           }
           if (
@@ -667,6 +693,9 @@ export const useAlarmStore = create<AlarmState>()(
       },
 
       setMarkSafePublishing: () => {
+        if (get().markSafeStatus === 'confirmed') {
+          return;
+        }
         set({
           markSafeStatus: 'publishing',
           markSafeError: null,
@@ -680,15 +709,20 @@ export const useAlarmStore = create<AlarmState>()(
           markSafeError: null,
           lastSafeConfirmedAt: time,
           confirmedAlarms: activeAlarm
-            ? [
-                { alarmId: activeAlarm.alarmId, workerId, time },
-                ...state.confirmedAlarms,
-              ]
+            ? addConfirmation(state.confirmedAlarms, {
+                alarmId: activeAlarm.alarmId,
+                workerId,
+                time,
+              })
             : state.confirmedAlarms,
         }));
       },
 
       setMarkSafeFailed: error => {
+        // A manager may confirm the worker while their own report is failing.
+        if (get().markSafeStatus === 'confirmed') {
+          return;
+        }
         set({
           markSafeStatus: 'failed',
           markSafeError: error,
@@ -696,10 +730,17 @@ export const useAlarmStore = create<AlarmState>()(
       },
 
       advanceAlarmQueue: () => {
-        const { alarmQueue, markSafeStatus } = get();
+        const { activeAlarm, alarmQueue, exitedAlarmIds, markSafeStatus } =
+          get();
         // Only allow moving past the active alarm once broker ACK is confirmed.
         if (markSafeStatus !== 'confirmed') {
           return;
+        }
+
+        if (activeAlarm) {
+          set({
+            exitedAlarmIds: appendSeenId(exitedAlarmIds, activeAlarm.alarmId),
+          });
         }
 
         if (alarmQueue.length > 0) {
@@ -757,6 +798,7 @@ export const useAlarmStore = create<AlarmState>()(
           alarmQueue: [],
           seenAlarmIds: [],
           confirmedAlarms: [],
+          exitedAlarmIds: [],
           markedSafeWorkers: [],
           isManagerEvacuationActive: false,
           lastProcessedSequence: null,
@@ -778,6 +820,7 @@ export const useAlarmStore = create<AlarmState>()(
         alarmQueue: state.alarmQueue,
         seenAlarmIds: state.seenAlarmIds,
         confirmedAlarms: state.confirmedAlarms,
+        exitedAlarmIds: state.exitedAlarmIds,
         markedSafeWorkers: state.markedSafeWorkers,
         isManagerEvacuationActive: state.isManagerEvacuationActive,
         lastProcessedSequence: state.lastProcessedSequence,

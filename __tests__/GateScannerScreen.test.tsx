@@ -56,6 +56,11 @@ jest.mock('../src/api/services/attendance-sync-service', () => ({
   shareAttendanceEntry: (...args: []) => mockShareAttendanceEntry(...args),
 }));
 
+const mockShareSafeConfirmation = jest.fn(async () => undefined);
+jest.mock('../src/api/services/safe-confirmation-service', () => ({
+  shareSafeConfirmation: (...args: []) => mockShareSafeConfirmation(...args),
+}));
+
 jest.mock('../src/components/bottom-sheet', () => {
   const ReactLib = require('react');
   const { Text, View } = require('react-native');
@@ -123,6 +128,7 @@ describe('GateScannerScreen', () => {
     capturedOnCodeScanned = null;
     lastCameraProps = {};
     mockShareAttendanceEntry.mockClear();
+    mockShareSafeConfirmation.mockClear();
     mockRequestPermission.mockReset();
     mockRequestPermission.mockResolvedValue(false);
     useGateStore.setState({
@@ -717,6 +723,212 @@ describe('GateScannerScreen', () => {
     expect(onEndEvacuation).toHaveBeenCalledTimes(1);
   });
 
+  test('shows MARKED SAFE for each evacuation pass, replacing the last one', async () => {
+    await resetDatabaseForTests();
+    await ensureDatabaseSeeded();
+    const alarmId = 'EVAC-UI-02';
+    useAlarmStore.getState().receiveAlarm({ alarmId });
+    const [maya, priya] = await Promise.all(
+      ['W002', 'W004'].map(workerId =>
+        issueWorkerEvacuationQrToken({ alarmId, workerId }),
+      ),
+    );
+    await render(
+      <GateScannerScreen
+        isActiveTab
+        onOpenActivityLog={jest.fn()}
+        isEvacuationActive
+        onEndEvacuation={jest.fn()}
+      />,
+    );
+    const popup = () => within(screen.getByTestId('scan-result-popup'));
+
+    await scanCode(maya.payloadJson);
+    await waitFor(() => expect(popup().getByText('MARKED SAFE')).toBeTruthy());
+    const [safe] = useAlarmStore.getState().markedSafeWorkers;
+    expect(popup().getByText('Maya Silva')).toBeTruthy();
+    expect(popup().getByText('W002 · SITE-1')).toBeTruthy();
+    expect(popup().getByText(formatTime(safe.time))).toBeTruthy();
+    expect(
+      popup().getByTestId('worker-avatar', { includeHiddenElements: true }),
+    ).toBeTruthy();
+    expect(screen.getByText('1 safe')).toBeTruthy();
+
+    await scanCode(priya.payloadJson);
+    await waitFor(() => expect(popup().getByText('Priya Nair')).toBeTruthy());
+    expect(popup().getByText('MARKED SAFE')).toBeTruthy();
+    expect(popup().queryByText('Maya Silva')).toBeNull();
+    expect(screen.getByText('2 safe')).toBeTruthy();
+    // Each worker's own phone is told, so its alarm stops.
+    expect(mockShareSafeConfirmation.mock.calls).toEqual([
+      [{ alarmId, workerId: 'W002', time: safe.time }],
+      [{ alarmId, workerId: 'W004', time: expect.any(Number) }],
+    ]);
+    await flushAlarmDatabaseWrites();
+  });
+
+  describe('evacuation headcount and manual mark safe', () => {
+    const alarmId = 'EVAC-UI-03';
+    const markButton = (name: string) =>
+      screen.queryByRole('button', { name: `Mark ${name} safe` });
+    const headcount = () => within(screen.getByTestId('evacuation-headcount'));
+    const expectCounts = (remaining: number, safe: number) => {
+      expect(
+        headcount().getByLabelText(`Remaining on site: ${remaining}`),
+      ).toBeTruthy();
+      expect(headcount().getByLabelText(`Marked safe: ${safe}`)).toBeTruthy();
+    };
+
+    beforeEach(async () => {
+      await resetDatabaseForTests();
+      await ensureDatabaseSeeded();
+      const { recordAccessScan } = useGateStore.getState();
+      for (const workerId of ['W001', 'W002', 'W004']) {
+        recordAccessScan(createQrPassPayload(workerId, 'SITE-1'));
+      }
+    });
+    afterEach(flushAlarmDatabaseWrites);
+
+    const renderEvacuation = async (hasAlarm = true) => {
+      if (hasAlarm) {
+        useAlarmStore.getState().receiveAlarm({ alarmId });
+      }
+      await render(
+        <GateScannerScreen
+          isActiveTab
+          onOpenActivityLog={jest.fn()}
+          isEvacuationActive
+        />,
+      );
+      await waitFor(() => expect(markButton('Priya Nair')).toBeTruthy());
+    };
+
+    test('counts down on QR scans, quick marking and synced reports', async () => {
+      await renderEvacuation();
+      expectCounts(3, 0);
+
+      const { payloadJson } = await issueWorkerEvacuationQrToken({
+        alarmId,
+        workerId: 'W002',
+      });
+      await scanCode(payloadJson);
+      await waitFor(() => expectCounts(2, 1));
+
+      await act(async () => {
+        useAlarmStore
+          .getState()
+          .receiveSafeReport({ alarmId, workerId: 'W001' });
+      });
+      expectCounts(1, 2);
+      expect(markButton('Alex Perera')).toBeNull();
+
+      // A double tap still ends on MARKED SAFE.
+      const button = markButton('Priya Nair');
+      await act(async () => {
+        button?.props.onClick({ stopPropagation: jest.fn() });
+        button?.props.onClick({ stopPropagation: jest.fn() });
+      });
+      await waitFor(() => expectCounts(0, 3));
+      const popup = within(screen.getByTestId('scan-result-popup'));
+      expect(popup.getByText('MARKED SAFE')).toBeTruthy();
+      expect(popup.getByText('Priya Nair')).toBeTruthy();
+      expect(headcount().getAllByText('Safe')).toHaveLength(3);
+      expect(
+        screen.getByText('Everyone checked in on site is marked safe.'),
+      ).toBeTruthy();
+      expect(mockShareSafeConfirmation).toHaveBeenCalledTimes(2);
+      expect(mockShareSafeConfirmation).toHaveBeenLastCalledWith({
+        alarmId,
+        workerId: 'W004',
+        time: expect.any(Number),
+      });
+    });
+
+    test('finds someone without a pass, whose QR is then used up', async () => {
+      await renderEvacuation();
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Manual mark safe' }),
+      );
+      const sheet = within(screen.getByTestId('manual-mark-safe-sheet'));
+      expect(lastCameraProps.isActive).toBe(false);
+      await fireEvent.changeText(
+        screen.getByLabelText('Find a worker or visitor'),
+        'w004',
+      );
+      expect(sheet.queryByText('Maya Silva')).toBeNull();
+      await fireEvent.press(
+        sheet.getByRole('button', { name: 'Mark Priya Nair safe' }),
+      );
+
+      await waitFor(() => expect(screen.getByText('MARKED SAFE')).toBeTruthy());
+      expect(screen.queryByTestId('manual-mark-safe-sheet')).toBeNull();
+      expect(lastCameraProps.isActive).toBe(true);
+      expectCounts(2, 1);
+      await flushAlarmDatabaseWrites();
+      const history = await evacuationHistoryRepository.findByAlarmId(alarmId);
+      expect(history?.safeWorkers.map(entry => entry.workerId)).toEqual([
+        'W004',
+      ]);
+
+      const token = await evacuationQrTokenRepository.findEvacuationToken(
+        alarmId,
+        'W004',
+      );
+      expect(token?.status).toBe('consumed');
+      await scanCode(token?.payloadJson ?? '');
+      await waitFor(() => expect(screen.getByText('DENIED')).toBeTruthy());
+      expectCounts(2, 1);
+    });
+
+    test('applies the site rule and refuses someone already safe', async () => {
+      await renderEvacuation();
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Manual mark safe' }),
+      );
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Mark Liam Fernando safe' }),
+      );
+      expect(
+        screen.getByText('Wrong site. Expected SITE-1, got SITE-2.'),
+      ).toBeTruthy();
+      expectCounts(3, 0);
+
+      // Another phone reports Priya safe before the button can redraw.
+      const staleButton = markButton('Priya Nair');
+      await act(async () => {
+        useAlarmStore
+          .getState()
+          .receiveSafeReport({ alarmId, workerId: 'W004' });
+        staleButton?.props.onClick({ stopPropagation: jest.fn() });
+      });
+      expect(screen.getByText('Already marked safe.')).toBeTruthy();
+      expectCounts(2, 1);
+    });
+
+    test('marks a visitor without a profile, even if no alarm was sent', async () => {
+      useGateStore
+        .getState()
+        .recordAccessScan(createQrPassPayload('VISITOR-9', 'SITE-1'));
+      await renderEvacuation(false);
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Mark VISITOR-9 safe' }),
+      );
+      await waitFor(() => expectCounts(3, 1));
+
+      await act(async () => {
+        useAlarmStore.getState().receiveAlarm({ alarmId });
+      });
+      expectCounts(3, 1);
+      useGateStore
+        .getState()
+        .recordAccessScan(createQrPassPayload('VISITOR-8', 'SITE-1'));
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Mark VISITOR-8 safe' }),
+      );
+      await waitFor(() => expectCounts(3, 2));
+    });
+  });
+
   test('verifies Evacuation QR scan against WatermelonDB, marks worker safe, and rejects replay', async () => {
     await resetDatabaseForTests();
     await ensureDatabaseSeeded();
@@ -746,8 +958,7 @@ describe('GateScannerScreen', () => {
     // First scan succeeds -> worker marked safe & token consumed in DB.
     await scanCode(token.payloadJson);
     await waitFor(() => {
-      expect(screen.getByText('ALLOWED')).toBeTruthy();
-      expect(screen.getByText('Marked Safe at Evacuation Point')).toBeTruthy();
+      expect(screen.getByText('MARKED SAFE')).toBeTruthy();
       expect(screen.getByText('1 safe')).toBeTruthy();
     });
     await flushAlarmDatabaseWrites();

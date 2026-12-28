@@ -5,6 +5,7 @@ import {
   APP_CONFIG,
   getAttendanceTopic,
   getPresenceTopic,
+  getSafeConfirmedTopic,
   MQTT_TOPICS,
 } from '../../constants/config';
 import {
@@ -20,6 +21,7 @@ import {
   RawEvacuationPayload,
   RawMarkSafePayload,
   RawSiteOccupancy,
+  SafeConfirmation,
   SiteOccupancy,
 } from '../../types/gatepass';
 
@@ -330,6 +332,17 @@ export function subscribeToAttendance(
     return () => undefined;
   }
   return followDataTopic(getAttendanceTopic(workerId), onEntry);
+}
+
+/** Receives a manager's safe check-ins of one worker. */
+export function subscribeToSafeConfirmation(
+  workerId: string,
+  onConfirmation: (payload: RawMarkSafePayload) => void,
+): () => void {
+  if (!isAttendanceWorkerId(workerId)) {
+    return () => undefined;
+  }
+  return followDataTopic(getSafeConfirmedTopic(workerId), onConfirmation);
 }
 
 /** Receives site-wide totals. Returns a function that stops listening. */
@@ -660,6 +673,16 @@ export async function publishMarkSafe(
   }
   await publishQos1(MQTT_TOPICS.safe, JSON.stringify(payload), false);
   return payload;
+}
+
+/** Tells one worker's phone that a manager checked them in as safe (QoS 1). */
+export async function publishSafeConfirmation({
+  alarmId,
+  workerId,
+  time,
+}: SafeConfirmation): Promise<void> {
+  const payload: SafeConfirmation = { alarmId, workerId, time };
+  await publishQos1(getSafeConfirmedTopic(workerId), JSON.stringify(payload));
 }
 
 /** Copied field by field so workers' names never reach the broker. */

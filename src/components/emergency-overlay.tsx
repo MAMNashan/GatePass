@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Animated,
   Easing,
   Modal,
@@ -38,13 +39,20 @@ import { AppButton } from './app-button';
 import { Icon } from './icon';
 import { StatusBadge } from './status-badge';
 
-export function EmergencyOverlay() {
+const SAFE_NOTICE_VISIBLE_MS = 5_000;
+
+interface EmergencyOverlayProps {
+  /** Called when a worker marked safe leaves the last alert. */
+  onExit?: () => void;
+}
+
+export function EmergencyOverlay({ onExit }: EmergencyOverlayProps) {
   const activeAlarm = useAlarmStore(state => state.activeAlarm);
   const alarmQueue = useAlarmStore(state => state.alarmQueue);
   const mqttStatus = useAlarmStore(state => state.mqttStatus);
   const markSafeStatus = useAlarmStore(state => state.markSafeStatus);
   const markSafeError = useAlarmStore(state => state.markSafeError);
-  const lastSafeConfirmedAt = useAlarmStore(state => state.lastSafeConfirmedAt);
+  const confirmedAlarms = useAlarmStore(state => state.confirmedAlarms);
   const advanceAlarmQueue = useAlarmStore(state => state.advanceAlarmQueue);
 
   const currentWorker = useGateStore(state => state.currentWorker);
@@ -75,9 +83,20 @@ export function EmergencyOverlay() {
   }, [activeAlarm, markSafeQueueItems, resolvedWorkerId]);
 
   const pulse = useRef(new Animated.Value(0)).current;
-  const isConfirmed =
-    currentQueueItem?.status === 'sent' ||
-    (currentQueueItem === undefined && markSafeStatus === 'confirmed');
+  // Per worker, so one worker's confirmation never silences another's alarm.
+  const confirmation = confirmedAlarms.find(
+    item =>
+      item.alarmId === activeAlarm?.alarmId &&
+      item.workerId === resolvedWorkerId,
+  );
+  const isSelfReported = currentQueueItem?.status === 'sent';
+  const isConfirmed = isSelfReported || confirmation !== undefined;
+  const isConfirmedByManager = isConfirmed && !isSelfReported;
+  const confirmedAt =
+    confirmation?.time ??
+    currentQueueItem?.sentAt ??
+    currentQueueItem?.timestamp ??
+    0;
   const isQueuedPending =
     !isConfirmed && currentQueueItem?.status === 'pending';
   const isQueuedFailed =
@@ -89,22 +108,45 @@ export function EmergencyOverlay() {
     activeAlarm?.alarmId ?? null,
   );
 
-  // Sync restored `sent` queue state back into `useAlarmStore` after a cold
-  // restart so "Acknowledge & Close Alert" advances the alarm queue cleanly.
+  // `markSafeStatus` is not persisted, and an alarm can be confirmed before it
+  // is shown. The exit button needs the store to agree with this screen.
   useEffect(() => {
-    if (
-      activeAlarm &&
-      currentQueueItem?.status === 'sent' &&
-      markSafeStatus !== 'confirmed'
-    ) {
+    if (activeAlarm && isConfirmed && markSafeStatus !== 'confirmed') {
       useAlarmStore
         .getState()
-        .setMarkSafeConfirmed(
-          currentQueueItem.workerId,
-          currentQueueItem.sentAt ?? currentQueueItem.timestamp,
-        );
+        .setMarkSafeConfirmed(resolvedWorkerId, confirmedAt);
     }
-  }, [activeAlarm, currentQueueItem, markSafeStatus]);
+  }, [activeAlarm, confirmedAt, isConfirmed, markSafeStatus, resolvedWorkerId]);
+
+  // Announce the change from red to green, but not an alert reopened green.
+  const alarmId = activeAlarm?.alarmId ?? null;
+  const unsafeAlarmIdRef = useRef<string | null>(null);
+  const [safeNoticeAlarmId, setSafeNoticeAlarmId] = useState<string | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!isConfirmed) {
+      unsafeAlarmIdRef.current = alarmId;
+      return;
+    }
+    if (alarmId === null || unsafeAlarmIdRef.current !== alarmId) {
+      return;
+    }
+    unsafeAlarmIdRef.current = null;
+    setSafeNoticeAlarmId(alarmId);
+    AccessibilityInfo.announceForAccessibility('You are marked safe');
+  }, [alarmId, isConfirmed]);
+  useEffect(() => {
+    if (safeNoticeAlarmId === null) {
+      return;
+    }
+    const timer = setTimeout(
+      () => setSafeNoticeAlarmId(null),
+      SAFE_NOTICE_VISIBLE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [safeNoticeAlarmId]);
+
   const cleanWorkerName = currentWorker.name.replace(/\s*\(Sample\)/u, '');
   const resolvedWorkerEmail =
     authEmail ??
@@ -212,6 +254,14 @@ export function EmergencyOverlay() {
     await handleMarkSafe();
   };
 
+  const handleExit = () => {
+    const isLastAlarm = alarmQueue.length === 0;
+    advanceAlarmQueue();
+    if (isLastAlarm) {
+      onExit?.();
+    }
+  };
+
   if (!activeAlarm) {
     return null;
   }
@@ -224,6 +274,37 @@ export function EmergencyOverlay() {
   const isPublishing = markSafeStatus === 'publishing';
   const background = isConfirmed ? COLORS.successDark : COLORS.dangerDark;
 
+  // Not needed once a manager has scanned it.
+  const qrCard =
+    displayedEvacuationQr && !isConfirmedByManager ? (
+      <View
+        style={styles.qrCard}
+        testID="evacuation-qr-card"
+        accessibilityLabel="Worker evacuation QR code"
+      >
+        <Text style={styles.qrCardTitle}>Evacuation Check-In QR</Text>
+        <Text style={styles.qrCardSubtitle}>
+          Dedicated one-time evacuation pass (separate from daily gate QR). Show
+          to your Site Manager at the assembly point.
+        </Text>
+        <View style={styles.qrFrame}>
+          <QRCode
+            value={displayedEvacuationQr}
+            size={156}
+            backgroundColor={COLORS.white}
+            color={COLORS.brandNavy}
+            ecl="M"
+          />
+        </View>
+        <Text style={styles.qrCardMeta} numberOfLines={1}>
+          {currentWorker.workerId} · {activeAlarm.alarmId}
+        </Text>
+        <Text style={styles.qrTokenCode} numberOfLines={1}>
+          {`Token ${displayedTokenCode}`}
+        </Text>
+      </View>
+    ) : null;
+
   return (
     <Modal
       visible={Boolean(activeAlarm)}
@@ -233,6 +314,21 @@ export function EmergencyOverlay() {
     >
       <StatusBar barStyle="light-content" />
       <SafeAreaView style={[styles.backdrop, { backgroundColor: background }]}>
+        {isConfirmed && safeNoticeAlarmId === activeAlarm.alarmId ? (
+          <View style={styles.safeNotice} testID="marked-safe-notice">
+            <Icon
+              name="shield"
+              size={20}
+              color={COLORS.successDark}
+              strokeWidth={2.4}
+            />
+            <Text style={styles.safeNoticeText}>
+              {isConfirmedByManager
+                ? 'Your site manager marked you safe. Alarm stopped.'
+                : 'Your safety report was received. Alarm stopped.'}
+            </Text>
+          </View>
+        ) : null}
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           bounces={false}
@@ -345,34 +441,7 @@ export function EmergencyOverlay() {
             />
           </View>
 
-          {displayedEvacuationQr ? (
-            <View
-              style={styles.qrCard}
-              testID="evacuation-qr-card"
-              accessibilityLabel="Worker evacuation QR code"
-            >
-              <Text style={styles.qrCardTitle}>Evacuation Check-In QR</Text>
-              <Text style={styles.qrCardSubtitle}>
-                Dedicated one-time evacuation pass (separate from daily gate
-                QR). Show to your Site Manager at the assembly point.
-              </Text>
-              <View style={styles.qrFrame}>
-                <QRCode
-                  value={displayedEvacuationQr}
-                  size={156}
-                  backgroundColor={COLORS.white}
-                  color={COLORS.brandNavy}
-                  ecl="M"
-                />
-              </View>
-              <Text style={styles.qrCardMeta} numberOfLines={1}>
-                {currentWorker.workerId} · {activeAlarm.alarmId}
-              </Text>
-              <Text style={styles.qrTokenCode} numberOfLines={1}>
-                {`Token ${displayedTokenCode}`}
-              </Text>
-            </View>
-          ) : null}
+          {isConfirmed ? null : qrCard}
 
           {!isConfirmed ? (
             <Text style={styles.instruction}>
@@ -383,20 +452,23 @@ export function EmergencyOverlay() {
             <View
               style={styles.confirmedBox}
               testID="mark-safe-sent-card"
-              accessibilityLabel="Mark Safe status: Sent"
+              accessibilityLabel={`Mark Safe status: ${
+                isConfirmedByManager ? 'Confirmed' : 'Sent'
+              }`}
             >
               <View style={styles.statusHeaderRow}>
                 <Text style={styles.confirmedTitle}>Safety Confirmed</Text>
-                <StatusBadge label="Sent" tone="success" />
+                <StatusBadge
+                  label={isConfirmedByManager ? 'Confirmed' : 'Sent'}
+                  tone="success"
+                />
               </View>
               <Text style={styles.confirmedText}>
-                The alarm server received your Mark Safe at{' '}
-                {lastSafeConfirmedAt ?? currentQueueItem?.sentAt
-                  ? formatDateTime(
-                      lastSafeConfirmedAt ?? currentQueueItem?.sentAt ?? 0,
-                    )
-                  : 'now'}
-                .
+                {isConfirmedByManager
+                  ? 'Your site manager checked you in at the assembly point at '
+                  : 'The alarm server received your Mark Safe at '}
+                {formatDateTime(confirmedAt)}. Stay at the assembly point until
+                you are told it is safe to return.
               </Text>
             </View>
           )}
@@ -484,15 +556,17 @@ export function EmergencyOverlay() {
               label={
                 alarmQueue.length > 0
                   ? `Review Next Alarm (${alarmQueue.length} waiting)`
-                  : 'Acknowledge & Close Alert'
+                  : 'Go to My Pass'
               }
               variant="light"
               size="lg"
               tintColor={COLORS.successDark}
-              onPress={advanceAlarmQueue}
+              onPress={handleExit}
               style={styles.closeButton}
             />
           )}
+
+          {isConfirmed ? qrCard : null}
         </ScrollView>
       </SafeAreaView>
     </Modal>
@@ -519,6 +593,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: SPACING.xl,
     gap: SPACING.lg,
+  },
+  safeNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    marginHorizontal: SPACING.xl,
+    marginTop: SPACING.md,
+    padding: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.successLight,
+  },
+  safeNoticeText: {
+    ...TYPOGRAPHY.subheading,
+    flex: 1,
+    color: COLORS.successDark,
   },
   topRow: {
     flexDirection: 'row',

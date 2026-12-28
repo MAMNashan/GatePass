@@ -9,9 +9,11 @@ import {
 import { shareAttendanceEntry } from '../api/services/attendance-sync-service';
 import {
   issueWorkerEvacuationQrToken,
+  lookupAndVerifyEvacuationQr,
   parseEvacuationQrPayload,
   verifyEvacuationQrForManagerScan,
 } from '../api/services/evacuation-qr-service';
+import { shareSafeConfirmation } from '../api/services/safe-confirmation-service';
 import { APP_CONFIG } from '../constants/config';
 import { findCachedProfileByWorkerId } from '../db';
 import { useAlarmStore } from '../store/use-alarm-store';
@@ -22,6 +24,22 @@ import {
   ScanFeedback,
 } from '../types/gatepass';
 import { createQrPassPayload, validateQrCode } from '../utils/qr-validator';
+
+interface SafeWorker {
+  /** Missing if the alarm could not be sent, so only this phone knows. */
+  alarmId?: string;
+  workerId: string;
+  workerName: string;
+  siteId: string;
+}
+
+interface SafeRejection {
+  alarmId?: string;
+  workerId: string;
+  siteId: string;
+  reason: string;
+  message: string;
+}
 
 interface UseGateScannerOptions {
   isEvacuationActive?: boolean;
@@ -44,6 +62,8 @@ export function useGateScanner(
   const recentValuesRef = useRef(new Map<string, number>());
   /** Workers just accepted, by when their pass was last in view. */
   const acceptedWorkersRef = useRef(new Map<string, number>());
+  /** Workers whose manual marking is still being saved. */
+  const markingSafeRef = useRef(new Set<string>());
   const scanSequenceRef = useRef(0);
   const shownSequenceRef = useRef(0);
   const recordAccessScan = useGateStore(state => state.recordAccessScan);
@@ -150,6 +170,59 @@ export function useGateScanner(
     [recordAccessScan, showFeedback],
   );
 
+  /** Shared by QR and manual marking: record, tell other phones, show. */
+  const acceptSafe = useCallback(
+    (
+      sequence: number,
+      { alarmId, workerId, workerName, siteId }: SafeWorker,
+      now: number,
+    ) => {
+      useAlarmStore
+        .getState()
+        .receiveSafeReport(
+          { alarmId, workerId, name: workerName, timestamp: now },
+          now,
+        );
+      if (alarmId) {
+        shareSafeConfirmation({ alarmId, workerId, time: now }).catch(
+          () => undefined,
+        );
+      }
+      showFeedback(sequence, {
+        id: `evac-safe-${sequence}`,
+        status: 'ALLOWED',
+        workerId,
+        workerName,
+        siteId,
+        headline: 'Checked in at the assembly point',
+        scannedAt: now,
+      });
+    },
+    [showFeedback],
+  );
+
+  const denySafe = useCallback(
+    (
+      sequence: number,
+      now: number,
+      { alarmId, workerId, siteId, reason, message }: SafeRejection,
+    ) => {
+      if (reason === 'ALREADY_CONSUMED' && alarmId) {
+        // Their phone may have missed the first confirmation.
+        const markedAt = useAlarmStore
+          .getState()
+          .markedSafeWorkers.find(entry => entry.workerId === workerId)?.time;
+        shareSafeConfirmation({
+          alarmId,
+          workerId,
+          time: markedAt ?? now,
+        }).catch(() => undefined);
+      }
+      showDenied(sequence, now, message, { workerId, siteId });
+    },
+    [showDenied],
+  );
+
   const processScannedValue = useCallback(
     (rawValue: string) => {
       const now = Date.now();
@@ -189,28 +262,14 @@ export function useGateScanner(
         verifyEvacuationQrForManagerScan(rawValue, activeAlarmId, now)
           .then(result => {
             if (result.valid) {
-              useAlarmStore.getState().receiveSafeReport(
-                {
-                  alarmId: result.alarmId,
-                  workerId: result.workerId,
-                  name: result.workerName,
-                  timestamp: result.scannedAt,
-                },
-                result.scannedAt,
-              );
-              showFeedback(sequence, {
-                id: `evac-safe-${sequence}`,
-                status: 'ALLOWED',
-                workerId: result.workerId,
-                workerName: result.workerName,
-                siteId: result.siteId,
-                headline: 'Marked Safe at Evacuation Point',
-                scannedAt: now,
-              });
+              acceptSafe(sequence, result, now);
             } else {
-              showDenied(sequence, now, result.message, {
+              denySafe(sequence, now, {
+                alarmId: evacuationPayload.alarmId,
                 workerId: result.workerId ?? evacuationPayload.workerId,
                 siteId: result.siteId ?? evacuationPayload.siteId,
+                reason: result.reason,
+                message: result.message,
               });
             }
           })
@@ -245,11 +304,12 @@ export function useGateScanner(
     },
     [
       acceptPass,
+      acceptSafe,
       activeAlarmId,
       beginScan,
+      denySafe,
       isPassAlreadyUsed,
       showDenied,
-      showFeedback,
     ],
   );
 
@@ -285,6 +345,72 @@ export function useGateScanner(
       }
     },
     [acceptPass, beginScan, showDenied],
+  );
+
+  /**
+   * Marks someone safe without their pass. Uses up the same one-time token as
+   * their QR, so scanning it later reports them as already safe.
+   */
+  const submitManualSafe = useCallback(
+    async ({ workerId, workerName, siteId }: SafeWorker) => {
+      // A double tap must not replace MARKED SAFE with "already safe".
+      if (markingSafeRef.current.has(workerId)) {
+        return;
+      }
+      markingSafeRef.current.add(workerId);
+      const now = Date.now();
+      const sequence = beginScan();
+      const worker: SafeWorker = {
+        alarmId: activeAlarmId,
+        workerId,
+        workerName,
+        siteId: siteId || APP_CONFIG.CURRENT_SITE_ID,
+      };
+      const deny = (reason: string, message: string) =>
+        denySafe(sequence, now, { ...worker, reason, message });
+
+      try {
+        const siteCheck = validateQrCode(
+          JSON.stringify(createQrPassPayload(workerId, worker.siteId, now)),
+          APP_CONFIG.CURRENT_SITE_ID,
+          now,
+        );
+        if (!siteCheck.valid) {
+          deny(siteCheck.reason, siteCheck.message);
+          return;
+        }
+        const isAlreadySafe = useAlarmStore
+          .getState()
+          .markedSafeWorkers.some(entry => entry.workerId === workerId);
+        if (isAlreadySafe) {
+          deny('ALREADY_CONSUMED', 'Already marked safe.');
+          return;
+        }
+        if (activeAlarmId) {
+          const token = await issueWorkerEvacuationQrToken({
+            alarmId: activeAlarmId,
+            workerId,
+            name: workerName,
+            siteId: worker.siteId,
+          });
+          const result = await lookupAndVerifyEvacuationQr(
+            token.payloadJson,
+            activeAlarmId,
+            now,
+          );
+          if (!result.valid) {
+            deny(result.reason, result.message);
+            return;
+          }
+        }
+        acceptSafe(sequence, worker, now);
+      } catch {
+        deny('FAILED', 'Could not mark safe. Try again.');
+      } finally {
+        markingSafeRef.current.delete(workerId);
+      }
+    },
+    [acceptSafe, activeAlarmId, beginScan, denySafe],
   );
 
   const dismissFeedback = useCallback(() => setScanFeedback(null), []);
@@ -385,6 +511,7 @@ export function useGateScanner(
     handleScanAgain,
     dismissFeedback,
     submitManualCheck,
+    submitManualSafe,
     simulateValidScan,
     simulateExpiredScan,
     simulateWrongSiteScan,

@@ -10,6 +10,10 @@ import NetInfo, {
   NetInfoStateType,
 } from '@react-native-community/netinfo';
 import App from '../App';
+import mqtt from 'mqtt';
+import { Buffer } from 'buffer';
+import { getSafeConfirmedTopic } from '../src/constants/config';
+import { useAlarmStore } from '../src/store/use-alarm-store';
 import { BottomTabNavigator } from '../src/navigation/bottom-tab-navigator';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -257,6 +261,34 @@ test('completes onboarding, email OTP login, and logout navigation', async () =>
   ];
   expect(tabLabels).toEqual(['My Pass', 'Activity', 'Profile']);
   expect(getAllText(tree)).not.toContain('Trigger Evacuation');
+
+  // An evacuation covers any tab; once marked safe, the worker can leave it.
+  await pressButton('Activity');
+  await ReactTestRenderer.act(async () => {
+    useAlarmStore.getState().receiveAlarm({ alarmId: 'EVAC-APP-1' });
+  });
+  expect(getAllText(tree)).toContain('Evacuate now');
+  expect(
+    tree.root.findAllByProps({ accessibilityLabel: 'Go to My Pass' }),
+  ).toHaveLength(0);
+  const client = jest.mocked(mqtt.connect).mock.results.at(-1)?.value;
+  const message = { alarmId: 'EVAC-APP-1', workerId: 'W001', time: Date.now() };
+  await ReactTestRenderer.act(async () => {
+    for (const [event, listener] of client.on.mock.calls) {
+      if (event === 'message') {
+        listener(
+          getSafeConfirmedTopic('W001'),
+          Buffer.from(JSON.stringify(message)),
+          {},
+        );
+      }
+    }
+  });
+  await pressButton('Go to My Pass');
+  expect(getAllText(tree)).not.toContain('You are marked safe');
+  expect(tree.root.findByType(BottomTabNavigator).props.activeTab).toBe(
+    'WorkerPass',
+  );
 
   await pressButton('Profile');
   expect(getAllText(tree)).toContain('alex@example.com');

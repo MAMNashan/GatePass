@@ -41,6 +41,10 @@ import {
 } from './src/api/services/manager-sync-service';
 import { listenForSiteOccupancy } from './src/api/services/site-occupancy-service';
 import { issueSiteEvacuationQrTokens } from './src/api/services/evacuation-qr-service';
+import {
+  flushPendingSafeConfirmations,
+  listenForSafeConfirmation,
+} from './src/api/services/safe-confirmation-service';
 import { flushPendingMarkSafeQueue } from './src/api/services/mark-safe-queue-service';
 import {
   flushPendingPushNotifications,
@@ -232,6 +236,19 @@ export function App() {
     return listenForOwnAttendance(signedInWorkerId);
   }, [isAuthenticated, isManager, signedInWorkerId]);
 
+  // A manager's evacuation scan turns this worker's alert green.
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      isManager ||
+      !signedInWorkerId ||
+      !alarmHasHydrated
+    ) {
+      return;
+    }
+    return listenForSafeConfirmation(signedInWorkerId);
+  }, [alarmHasHydrated, isAuthenticated, isManager, signedInWorkerId]);
+
   // Workers follow the site totals (numbers only, never who is on site).
   useEffect(() => {
     if (!isAuthenticated || isManager) {
@@ -265,6 +282,7 @@ export function App() {
   useEffect(() => {
     if (isAuthenticated && mqttStatus === 'connected') {
       flushPendingAttendance().catch(() => undefined);
+      flushPendingSafeConfirmations().catch(() => undefined);
     }
   }, [isAuthenticated, mqttStatus]);
 
@@ -472,7 +490,7 @@ export function App() {
 
         {/* Alarms always win on worker devices, even over the splash screen. */}
         {isAuthenticated && !isEvacuationLockedForManager ? (
-          <EmergencyOverlay />
+          <EmergencyOverlay onExit={() => setActiveTab('WorkerPass')} />
         ) : null}
       </View>
     </SafeAreaProvider>

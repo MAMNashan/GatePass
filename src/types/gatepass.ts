@@ -157,6 +157,13 @@ export interface RawMarkSafePayload {
   timestamp?: unknown;
 }
 
+/** Sent to a worker's phone after a manager scans their evacuation pass. */
+export interface SafeConfirmation {
+  alarmId: string;
+  workerId: string;
+  time: number;
+}
+
 export interface MarkedSafeEntry {
   alarmId?: string;
   workerId: string;

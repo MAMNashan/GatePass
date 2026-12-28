@@ -48,10 +48,10 @@ function getResultStyle({ status, action }: ScanFeedback): ResultStyle {
   }
   // Evacuation passes mark a worker safe without checking them in or out.
   return {
-    title: 'ALLOWED',
+    title: 'MARKED SAFE',
     color: COLORS.success,
-    icon: 'check',
-    indicator: 'on_site',
+    icon: 'shield',
+    indicator: 'SAFE',
   };
 }
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -11,8 +11,10 @@ import { ActivityDetailSheet } from '../components/activity-detail-sheet';
 import { AppButton } from '../components/app-button';
 import { ConfirmSheet } from '../components/confirm-sheet';
 import { CustomCard } from '../components/custom-card';
+import { EvacuationHeadcountCard } from '../components/evacuation-headcount-card';
 import { Icon } from '../components/icon';
 import { ManualCheckInSheet } from '../components/manual-check-in-sheet';
+import { ManualMarkSafeSheet } from '../components/manual-mark-safe-sheet';
 import { MarkedSafeList } from '../components/marked-safe-list';
 import { PracticeTriggersCard } from '../components/practice-triggers-card';
 import { ScanReticle } from '../components/scan-reticle';
@@ -29,6 +31,8 @@ import { useSiteAttendance } from '../hooks/use-site-attendance';
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useGateStore } from '../store/use-gate-store';
 import { ActivityLogEntry } from '../types/gatepass';
+import { WorkerAttendanceSummary } from '../utils/attendance-summary';
+import { getEvacuationHeadcount } from '../utils/evacuation-headcount';
 
 /** Refreshes the durations in the worker sheet. */
 const ATTENDANCE_TICK_MS = 15_000;
@@ -65,6 +69,7 @@ export function GateScannerScreen({
     handleScanAgain,
     dismissFeedback,
     submitManualCheck,
+    submitManualSafe,
     simulateValidScan,
     simulateExpiredScan,
     simulateWrongSiteScan,
@@ -94,6 +99,15 @@ export function GateScannerScreen({
     setIsManualSheetOpen(true);
   }, [dismissFeedback]);
   const closeManualSheet = useCallback(() => setIsManualSheetOpen(false), []);
+  // Each mode has its own sheet, so never carry one over into the other.
+  useEffect(closeManualSheet, [closeManualSheet, isEvacuationActive]);
+  const handleMarkSafe = useCallback(
+    ({ workerId, workerName, siteId }: WorkerAttendanceSummary) => {
+      closeManualSheet();
+      submitManualSafe({ workerId, workerName, siteId }).catch(() => undefined);
+    },
+    [closeManualSheet, submitManualSafe],
+  );
 
   // A scan can land between ticks, so never let "now" trail the newest entry.
   const activityLog = useGateStore(state => state.activityLog);
@@ -226,7 +240,9 @@ export function GateScannerScreen({
               <Text style={styles.panelTitle}>No Back Camera Found</Text>
               <Text style={styles.panelText}>
                 Live scanning needs a physical iPhone. The Simulator has no
-                camera, so use Manual check-in or the practice triggers below.
+                camera, so use{' '}
+                {isEvacuationActive ? 'Manual mark safe' : 'Manual check-in'} or
+                the practice triggers below.
               </Text>
             </View>
           ) : (
@@ -243,18 +259,26 @@ export function GateScannerScreen({
           )}
         </View>
 
-        {!isEvacuationActive ? (
-          <AppButton
-            label="Manual check-in"
-            icon="user"
-            variant="outline"
-            size="md"
-            onPress={openManualSheet}
-          />
-        ) : null}
+        <AppButton
+          label={isEvacuationActive ? 'Manual mark safe' : 'Manual check-in'}
+          icon={isEvacuationActive ? 'shield' : 'user'}
+          variant="outline"
+          size="md"
+          onPress={openManualSheet}
+        />
 
         {isEvacuationActive ? (
-          <MarkedSafeList entries={markedSafeWorkers} />
+          <>
+            <MarkedSafeList entries={markedSafeWorkers} />
+            <EvacuationHeadcountCard
+              headcount={getEvacuationHeadcount(
+                knownWorkers,
+                markedSafeWorkers,
+                APP_CONFIG.CURRENT_SITE_ID,
+              )}
+              onMarkSafe={handleMarkSafe}
+            />
+          </>
         ) : null}
 
         <ScannerActivityCard
@@ -300,6 +324,14 @@ export function GateScannerScreen({
           closeManualSheet();
           submitManualCheck(worker, action);
         }}
+      />
+
+      <ManualMarkSafeSheet
+        visible={isManualSheetOpen && isEvacuationActive}
+        workers={knownWorkers}
+        markedSafe={markedSafeWorkers}
+        onClose={closeManualSheet}
+        onSubmit={handleMarkSafe}
       />
 
       {isEvacuationActive ? (

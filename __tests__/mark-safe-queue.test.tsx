@@ -99,6 +99,7 @@ jest.mock('../src/api/services/mqtt-service', () => ({
   clearRetainedEvacuation: jest.fn(async () => undefined),
   publishMarkSafe: jest.fn(),
   subscribeToAttendance: jest.fn(() => jest.fn()),
+  subscribeToSafeConfirmation: jest.fn(() => jest.fn()),
   subscribeToSiteOccupancy: jest.fn(() => jest.fn()),
   getMqttIndicatorState: (status: string) =>
     status === 'connected'
@@ -211,7 +212,11 @@ describe('W2-08: Offline Mark Safe Queue', () => {
 
     const publishedOrder: string[] = [];
     const onlinePublisher = jest.fn(
-      async (workerId: string, time = Date.now(), metadata?: { alarmId?: string }) => {
+      async (
+        workerId: string,
+        time = Date.now(),
+        metadata?: { alarmId?: string },
+      ) => {
         publishedOrder.push(`${metadata?.alarmId ?? ''}:${workerId}`);
         return { workerId, time, alarmId: metadata?.alarmId };
       },

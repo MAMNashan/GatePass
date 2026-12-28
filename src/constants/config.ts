@@ -35,6 +35,7 @@ export const APP_CONFIG = {
 export const MQTT_TOPICS = {
   evacuation: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/evacuation`,
   safe: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/safe`,
+  safeConfirmedPrefix: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/safe-confirmed`,
   gateUnlock: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/gate/unlock`,
   presencePrefix: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/presence`,
   attendancePrefix: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/attendance`,
@@ -51,6 +52,11 @@ export function getPresenceTopic(clientId: string): string {
 /** Each worker has their own topic, so a phone only receives its own scans. */
 export function getAttendanceTopic(workerId: string): string {
   return `${MQTT_TOPICS.attendancePrefix}/${workerId}`;
+}
+
+/** Tells one worker's phone that a manager checked them in as safe. */
+export function getSafeConfirmedTopic(workerId: string): string {
+  return `${MQTT_TOPICS.safeConfirmedPrefix}/${workerId}`;
 }
 
 /**
