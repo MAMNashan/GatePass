@@ -20,15 +20,14 @@ import {
   countOccupancy,
   getDayStart,
   matchesAttendanceSearch,
-  summarizeAttendance,
   summarizeWorkerDay,
   WorkerAttendanceSummary,
 } from '../utils/attendance-summary';
 import { formatDate } from '../utils/date-formatter';
 import { useNow } from './use-now';
 import { useSelection } from './use-selection';
+import { useSiteAttendance } from './use-site-attendance';
 import { useSignedInWorkerId } from './use-signed-in-worker-id';
-import { useWorkerRoster } from './use-worker-roster';
 
 export type ActivityFilter = 'ALL' | AttendanceAction;
 
@@ -226,7 +225,6 @@ export function useActivityLog() {
     select: selectWorker,
     clear: clearWorker,
   } = useSelection<string>();
-  const { roster, reloadRoster } = useWorkerRoster(isManager);
   const tick = useNow(LIVE_DURATION_TICK_MS);
 
   const signedInWorkerId = useSignedInWorkerId();
@@ -279,30 +277,10 @@ export function useActivityLog() {
   // A scan can land between ticks, so never let "now" trail the newest entry.
   const now = Math.max(tick, activityLog[0]?.timestamp ?? 0);
 
-  /** Site-wide summaries. Always empty in worker mode. */
-  const workerSummaries = useMemo(() => {
-    if (!isManager) {
-      return [];
-    }
-    const rosterIds = new Set(roster.map(worker => worker.workerId));
-    return summarizeAttendance({
-      entries: activityLog,
-      roster,
-      attendanceByWorker,
-      now,
-    }).map(summary => ({
-      summary,
-      // Only rostered workers are expected on site, so only they can be absent.
-      isListed:
-        summary.currentStatus !== 'not_arrived' ||
-        rosterIds.has(summary.workerId),
-    }));
-  }, [activityLog, attendanceByWorker, isManager, now, roster]);
-
-  const listedWorkers = useMemo(
-    () =>
-      workerSummaries.filter(item => item.isListed).map(item => item.summary),
-    [workerSummaries],
+  /** Always empty in worker mode. */
+  const { knownWorkers, listedWorkers, reloadRoster } = useSiteAttendance(
+    isManager,
+    now,
   );
 
   /** The signed-in worker's own day. Null for managers. */
@@ -384,14 +362,14 @@ export function useActivityLog() {
 
   const todayMovement = useMemo(
     () =>
-      workerSummaries.reduce(
-        (totals, { summary }) => ({
+      knownWorkers.reduce(
+        (totals, summary) => ({
           arrivals: totals.arrivals + summary.checkInCount,
           departures: totals.departures + summary.checkOutCount,
         }),
         { arrivals: 0, departures: 0 },
       ),
-    [workerSummaries],
+    [knownWorkers],
   );
 
   const checkInCount = useMemo(
@@ -418,8 +396,7 @@ export function useActivityLog() {
   }, [isManager, listedWorkers, now, occupancy]);
 
   const selectedWorker =
-    workerSummaries.find(({ summary }) => summary.workerId === selectedWorkerId)
-      ?.summary ?? null;
+    knownWorkers.find(summary => summary.workerId === selectedWorkerId) ?? null;
 
   /** Summary cards open their full list, so drop any leftover narrowing. */
   const openDrillDown = useCallback((view: ManagerView) => {

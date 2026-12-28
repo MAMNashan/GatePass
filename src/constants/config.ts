@@ -13,7 +13,9 @@ export const APP_CONFIG = {
   CURRENT_SITE_ID: 'SITE-1',
   QR_VALIDITY_MS: 30_000,
   QR_REFRESH_TICK_MS: 250,
+  /** A worker just accepted is ignored until out of view this long. */
   SCAN_LOCK_DURATION_MS: 2_500,
+  SCAN_RESULT_VISIBLE_MS: 5_000,
   EVACUATION_CONFIRM_PASSCODE: '1234',
 
   // Replace 'nashan' with your approved project identifier if instructed.

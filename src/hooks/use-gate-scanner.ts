@@ -16,7 +16,11 @@ import { APP_CONFIG } from '../constants/config';
 import { findCachedProfileByWorkerId } from '../db';
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useGateStore } from '../store/use-gate-store';
-import { ScanFeedback } from '../types/gatepass';
+import {
+  AttendanceAction,
+  QrPassPayload,
+  ScanFeedback,
+} from '../types/gatepass';
 import { createQrPassPayload, validateQrCode } from '../utils/qr-validator';
 
 interface UseGateScannerOptions {
@@ -35,12 +39,15 @@ export function useGateScanner(
   const [permissionDeniedOnce, setPermissionDeniedOnce] = useState(false);
   const [isScanLocked, setIsScanLocked] = useState(false);
   const [scanFeedback, setScanFeedback] = useState<ScanFeedback | null>(null);
-  const scanLockRef = useRef(false);
   const unlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastScanRef = useRef<{ value: string; at: number } | null>(null);
+  /** Codes already handled, by when they were read. */
+  const recentValuesRef = useRef(new Map<string, number>());
+  /** Workers just accepted, by when their pass was last in view. */
+  const acceptedWorkersRef = useRef(new Map<string, number>());
+  const scanSequenceRef = useRef(0);
+  const shownSequenceRef = useRef(0);
   const recordAccessScan = useGateStore(state => state.recordAccessScan);
   const isPassAlreadyUsed = useGateStore(state => state.isPassAlreadyUsed);
-  const activityLog = useGateStore(state => state.activityLog);
 
   const systemPermissionStatus = hasPermission
     ? 'granted'
@@ -61,7 +68,6 @@ export function useGateScanner(
 
   const unlockScanner = useCallback(() => {
     clearUnlockTimer();
-    scanLockRef.current = false;
     setIsScanLocked(false);
   }, [clearUnlockTimer]);
 
@@ -84,36 +90,101 @@ export function useGateScanner(
     return Linking.openSettings();
   }, []);
 
+  /** Shows a result unless a newer scan has already shown its own. */
+  const showFeedback = useCallback((sequence: number, next: ScanFeedback) => {
+    if (sequence >= shownSequenceRef.current) {
+      shownSequenceRef.current = sequence;
+      setScanFeedback(next);
+    }
+  }, []);
+
+  const beginScan = useCallback(() => {
+    scanSequenceRef.current += 1;
+    clearUnlockTimer();
+    setIsScanLocked(true);
+    unlockTimerRef.current = setTimeout(() => {
+      unlockTimerRef.current = null;
+      setIsScanLocked(false);
+    }, APP_CONFIG.SCAN_LOCK_DURATION_MS);
+    return scanSequenceRef.current;
+  }, [clearUnlockTimer]);
+
+  const showDenied = useCallback(
+    (
+      sequence: number,
+      now: number,
+      reason: string,
+      payload?: Partial<QrPassPayload>,
+    ) => {
+      showFeedback(sequence, {
+        id: `denied-${sequence}`,
+        status: 'DENIED',
+        workerId: payload?.workerId,
+        workerName: payload?.workerId
+          ? findCachedProfileByWorkerId(payload.workerId)?.name
+          : undefined,
+        siteId: payload?.siteId,
+        reason,
+        scannedAt: now,
+      });
+    },
+    [showFeedback],
+  );
+
+  /** Shared by QR and manual checks: record, sync to other phones, show. */
+  const acceptPass = useCallback(
+    (sequence: number, payload: QrPassPayload, now: number) => {
+      const entry = recordAccessScan(payload, now);
+      acceptedWorkersRef.current.set(payload.workerId, now);
+      shareAttendanceEntry(entry).catch(() => undefined);
+      showFeedback(sequence, {
+        id: entry.id,
+        status: 'ALLOWED',
+        workerId: entry.workerId,
+        workerName: entry.workerName,
+        siteId: entry.siteId,
+        action: entry.action,
+        scannedAt: now,
+      });
+    },
+    [recordAccessScan, showFeedback],
+  );
+
   const processScannedValue = useCallback(
     (rawValue: string) => {
-      if (scanLockRef.current) {
-        return;
-      }
-
       const now = Date.now();
-      const lastScan = lastScanRef.current;
+      const evacuationPayload = parseEvacuationQrPayload(rawValue);
+      const validation = evacuationPayload
+        ? null
+        : validateQrCode(rawValue, APP_CONFIG.CURRENT_SITE_ID, now);
+
+      // A pass refreshes every 30 s. While an accepted worker's phone stays in
+      // view, its next pass must not check them straight back out.
+      const passWorkerId = validation?.payload?.workerId;
+      const acceptedAt = passWorkerId
+        ? acceptedWorkersRef.current.get(passWorkerId)
+        : undefined;
       if (
-        lastScan &&
-        lastScan.value === rawValue &&
-        now - lastScan.at < APP_CONFIG.QR_VALIDITY_MS
+        passWorkerId &&
+        acceptedAt !== undefined &&
+        now - acceptedAt < APP_CONFIG.SCAN_LOCK_DURATION_MS
       ) {
+        acceptedWorkersRef.current.set(passWorkerId, now);
         return;
       }
 
-      lastScanRef.current = { value: rawValue, at: now };
-      scanLockRef.current = true;
-      setIsScanLocked(true);
+      // Codes already handled stay ignored, even with several in view.
+      for (const [value, readAt] of recentValuesRef.current) {
+        if (now - readAt >= APP_CONFIG.QR_VALIDITY_MS) {
+          recentValuesRef.current.delete(value);
+        }
+      }
+      if (recentValuesRef.current.has(rawValue)) {
+        return;
+      }
+      recentValuesRef.current.set(rawValue, now);
+      const sequence = beginScan();
 
-      const scheduleUnlock = () => {
-        clearUnlockTimer();
-        unlockTimerRef.current = setTimeout(() => {
-          unlockTimerRef.current = null;
-          scanLockRef.current = false;
-          setIsScanLocked(false);
-        }, APP_CONFIG.SCAN_LOCK_DURATION_MS);
-      };
-
-      const evacuationPayload = parseEvacuationQrPayload(rawValue);
       if (evacuationPayload) {
         verifyEvacuationQrForManagerScan(rawValue, activeAlarmId, now)
           .then(result => {
@@ -127,8 +198,8 @@ export function useGateScanner(
                 },
                 result.scannedAt,
               );
-              setScanFeedback({
-                id: `evac-safe-${result.workerId}-${now}`,
+              showFeedback(sequence, {
+                id: `evac-safe-${sequence}`,
                 status: 'ALLOWED',
                 workerId: result.workerId,
                 workerName: result.workerName,
@@ -137,84 +208,109 @@ export function useGateScanner(
                 scannedAt: now,
               });
             } else {
-              setScanFeedback({
-                id: `evac-denied-${now}`,
-                status: 'DENIED',
+              showDenied(sequence, now, result.message, {
                 workerId: result.workerId ?? evacuationPayload.workerId,
                 siteId: result.siteId ?? evacuationPayload.siteId,
-                reason: result.message,
-                scannedAt: now,
               });
             }
           })
           .catch(() => {
-            setScanFeedback({
-              id: `evac-denied-${now}`,
-              status: 'DENIED',
-              workerId: evacuationPayload.workerId,
-              siteId: evacuationPayload.siteId,
-              reason: 'Unable to verify evacuation QR against local database.',
-              scannedAt: now,
-            });
-          })
-          .finally(scheduleUnlock);
+            showDenied(
+              sequence,
+              now,
+              'Unable to verify evacuation QR against local database.',
+              evacuationPayload,
+            );
+          });
         return;
       }
 
+      if (!validation?.valid) {
+        showDenied(
+          sequence,
+          now,
+          validation?.message ?? 'Invalid QR format.',
+          validation?.payload,
+        );
+      } else if (isPassAlreadyUsed(validation.payload)) {
+        showDenied(
+          sequence,
+          now,
+          'Pass already used. Wait for the QR to refresh.',
+          validation.payload,
+        );
+      } else {
+        acceptPass(sequence, validation.payload, now);
+      }
+    },
+    [
+      acceptPass,
+      activeAlarmId,
+      beginScan,
+      isPassAlreadyUsed,
+      showDenied,
+      showFeedback,
+    ],
+  );
+
+  /** Checks someone in or out without a pass, under the same site rule. */
+  const submitManualCheck = useCallback(
+    (
+      { workerId, siteId }: { workerId: string; siteId: string },
+      action: AttendanceAction,
+    ) => {
+      const now = Date.now();
+      const sequence = beginScan();
+      const payload = createQrPassPayload(workerId, siteId, now);
       const validation = validateQrCode(
-        rawValue,
+        JSON.stringify(payload),
         APP_CONFIG.CURRENT_SITE_ID,
         now,
       );
+      const isCheckedIn =
+        useGateStore.getState().getWorkerStatus(workerId) === 'CHECKED_IN';
 
-      if (validation.valid && isPassAlreadyUsed(validation.payload)) {
-        setScanFeedback({
-          id: `denied-${now}`,
-          status: 'DENIED',
-          workerId: validation.payload.workerId,
-          siteId: validation.payload.siteId,
-          reason: 'Pass already used. Wait for the QR to refresh.',
-          scannedAt: now,
-        });
-      } else if (validation.valid) {
-        const entry = recordAccessScan(validation.payload, now);
-        shareAttendanceEntry(entry).catch(() => undefined);
-        setScanFeedback({
-          id: entry.id,
-          status: 'ALLOWED',
-          workerId: entry.workerId,
-          workerName:
-            entry.workerName ??
-            findCachedProfileByWorkerId(entry.workerId)?.name,
-          siteId: entry.siteId,
-          action: entry.action,
-          scannedAt: now,
-        });
+      if (!validation.valid) {
+        showDenied(sequence, now, validation.message, payload);
+      } else if (isCheckedIn !== (action === 'CHECK_OUT')) {
+        // Another phone got there first; recording would do the opposite.
+        showDenied(
+          sequence,
+          now,
+          isCheckedIn ? 'Already checked in.' : 'Already checked out.',
+          payload,
+        );
       } else {
-        setScanFeedback({
-          id: `denied-${now}`,
-          status: 'DENIED',
-          workerId: validation.payload?.workerId,
-          siteId: validation.payload?.siteId,
-          reason: validation.message,
-          scannedAt: now,
-        });
+        acceptPass(sequence, validation.payload, now);
       }
-
-      scheduleUnlock();
     },
-    [activeAlarmId, clearUnlockTimer, isPassAlreadyUsed, recordAccessScan],
+    [acceptPass, beginScan, showDenied],
   );
 
+  const dismissFeedback = useCallback(() => setScanFeedback(null), []);
+
+  // Every new result restarts the countdown.
+  useEffect(() => {
+    if (!scanFeedback) {
+      return;
+    }
+    const timer = setTimeout(
+      dismissFeedback,
+      APP_CONFIG.SCAN_RESULT_VISIBLE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [dismissFeedback, scanFeedback]);
+
   const handleResetScanner = useCallback(() => {
-    lastScanRef.current = null;
+    recentValuesRef.current.clear();
+    acceptedWorkersRef.current.clear();
     unlockScanner();
   }, [unlockScanner]);
 
   const handleScanAgain = useCallback(() => {
     handleResetScanner();
-    setScanFeedback(null);
-  }, [handleResetScanner]);
+    dismissFeedback();
+  }, [dismissFeedback, handleResetScanner]);
 
   const simulateScan = useCallback(
     (rawValue: string) => {
@@ -267,12 +363,11 @@ export function useGateScanner(
   const codeScanner = useCodeScanner({
     codeTypes: ['qr'],
     onCodeScanned: codes => {
-      if (scanLockRef.current || codes.length === 0) {
-        return;
-      }
-      const firstValue = codes[0]?.value;
-      if (typeof firstValue === 'string' && firstValue.length > 0) {
-        processScannedValue(firstValue);
+      // Handled codes are skipped, so one left in view cannot hide another.
+      for (const { value } of codes) {
+        if (value) {
+          processScannedValue(value);
+        }
       }
     },
   });
@@ -284,11 +379,12 @@ export function useGateScanner(
     isScanLocked,
     scanFeedback,
     cameraReady,
-    recentEntries: activityLog.slice(0, 3),
     codeScanner,
     handleRequestPermission,
     handleOpenSettings,
     handleScanAgain,
+    dismissFeedback,
+    submitManualCheck,
     simulateValidScan,
     simulateExpiredScan,
     simulateWrongSiteScan,

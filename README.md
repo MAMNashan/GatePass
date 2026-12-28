@@ -13,9 +13,10 @@ GatePass is a React Native CLI + TypeScript mobile application for site access c
 2. **Gate Scanner (`GateScannerScreen`)**
    - Uses `react-native-vision-camera` (`useCodeScanner`) on a physical iPhone camera.
    - Validates QR JSON format, required fields, timestamp integrity, `siteId`, and 30-second expiration via pure validation logic (`src/utils/qr-validator.ts`).
-   - Shows **ALLOWED** (green) or **DENIED** (red with exact reason).
+   - A floating result card shows **CHECKED IN** (green), **CHECKED OUT** (blue) or **DENIED** (red with exact reason). It closes after 5 s, and a new scan replaces it at once.
+   - **Manual check-in** finds a worker or known visitor by name or ID and checks them in or out without a QR, under the same site rule. The **Gate activity** card switches between **Recent** scans and **Today active**, everyone on site now.
    - Each pass is **single-use**: scanning an already-accepted pass again (e.g. a screenshot) is DENIED with _"Pass already used"_.
-   - The camera stays on and the scanner **resumes automatically** after 2.5 s. A phone that is still held in front of the camera is ignored instead of being re-scanned; **Scan next pass** resets this manually.
+   - The camera keeps scanning while a result is shown. A worker who was just accepted is ignored until their phone has been out of view for 2.5 s, even if their QR refreshes meanwhile; **Scan next pass** resets this manually.
    - Handles camera permission denial: if iOS permission was already denied, **Open iPhone Settings** is shown straight away (iOS does not show the prompt twice).
 3. **Check-In / Check-Out & Activity Log (`useGateStore` + `ActivityLogScreen`)**
    - Alternates valid scans: `CHECK_IN` → `CHECK_OUT` → `CHECK_IN`.

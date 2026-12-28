@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react-native';
 import { issueWorkerEvacuationQrToken } from '../src/api/services/evacuation-qr-service';
 import { APP_CONFIG, MQTT_TOPICS } from '../src/constants/config';
@@ -48,6 +49,11 @@ jest.mock(
 jest.mock('mqtt', () => ({
   __esModule: true,
   default: { connect: jest.fn() },
+}));
+
+const mockShareAttendanceEntry = jest.fn(async () => undefined);
+jest.mock('../src/api/services/attendance-sync-service', () => ({
+  shareAttendanceEntry: (...args: []) => mockShareAttendanceEntry(...args),
 }));
 
 jest.mock('../src/components/bottom-sheet', () => {
@@ -116,6 +122,7 @@ describe('GateScannerScreen', () => {
     mockSystemPermissionStatus = 'not-determined';
     capturedOnCodeScanned = null;
     lastCameraProps = {};
+    mockShareAttendanceEntry.mockClear();
     mockRequestPermission.mockReset();
     mockRequestPermission.mockResolvedValue(false);
     useGateStore.setState({
@@ -188,8 +195,7 @@ describe('GateScannerScreen', () => {
     );
     await scanCode(validPass);
 
-    expect(screen.getByText('ALLOWED')).toBeTruthy();
-    expect(screen.getByText('Employee Checked In')).toBeTruthy();
+    expect(screen.getByText('CHECKED IN')).toBeTruthy();
     expect(useGateStore.getState().activityLog).toHaveLength(1);
     expect(useGateStore.getState().activityLog[0]).toMatchObject({
       workerId: 'W001',
@@ -245,7 +251,7 @@ describe('GateScannerScreen', () => {
       callback([{ value: validPass }]);
     });
     expect(useGateStore.getState().activityLog).toHaveLength(1);
-    expect(screen.getByText('ALLOWED')).toBeTruthy();
+    expect(screen.getByText('CHECKED IN')).toBeTruthy();
 
     await fireEvent.press(
       screen.getByRole('button', { name: 'Scan next pass' }),
@@ -267,23 +273,386 @@ describe('GateScannerScreen', () => {
     expect(onOpenActivityLog).toHaveBeenCalledTimes(1);
   });
 
-  test('opens recent activity details when its row is selected', async () => {
+  describe('scan result pop-up', () => {
+    const passFor = (workerId: string, now = Date.now()) =>
+      JSON.stringify(
+        createQrPassPayload(workerId, APP_CONFIG.CURRENT_SITE_ID, now),
+      );
+    const popup = () => within(screen.getByTestId('scan-result-popup'));
+    const renderScanner = () =>
+      render(<GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />);
+
+    test('shows who was scanned, where and when', async () => {
+      await renderScanner();
+      await scanCode(passFor('W002'));
+
+      const [entry] = useGateStore.getState().activityLog;
+      expect(popup().getByText('CHECKED IN')).toBeTruthy();
+      expect(popup().getByText('Maya Silva')).toBeTruthy();
+      expect(popup().getByText('W002 · SITE-1')).toBeTruthy();
+      expect(popup().getByText(formatTime(entry.timestamp))).toBeTruthy();
+      expect(
+        popup().getByText('MS', { includeHiddenElements: true }),
+      ).toBeTruthy();
+    });
+
+    test('a different pass replaces the result at once', async () => {
+      await renderScanner();
+      await scanCode(passFor('W001'));
+      expect(popup().getByText('Alex Perera')).toBeTruthy();
+
+      await scanCode(passFor('W002'));
+      expect(popup().getByText('Maya Silva')).toBeTruthy();
+      expect(popup().queryByText('Alex Perera')).toBeNull();
+
+      await scanCode('INVALID-QR-STRING');
+      expect(popup().getByText('DENIED')).toBeTruthy();
+      expect(popup().getByText('Unknown worker')).toBeTruthy();
+      expect(lastCameraProps.isActive).toBe(true);
+      expect(useGateStore.getState().activityLog).toHaveLength(2);
+    });
+
+    test('names the worker on a denied pass', async () => {
+      await renderScanner();
+      await scanCode(JSON.stringify(createQrPassPayload('W003', 'SITE-2')));
+      expect(popup().getByText('Liam Fernando')).toBeTruthy();
+      expect(
+        popup().getByText('Wrong site. Expected SITE-1, got SITE-2.'),
+      ).toBeTruthy();
+    });
+
+    test('a phone held in view is not checked out when its QR refreshes', async () => {
+      const clock = jest.spyOn(Date, 'now');
+      const start = 1_798_000_000_000;
+      const at = async (offset: number, value: string) => {
+        clock.mockReturnValue(start + offset);
+        await scanCode(value);
+      };
+      try {
+        clock.mockReturnValue(start);
+        await renderScanner();
+        const first = passFor('W001', start - 29_000);
+        const refreshed = passFor('W001', start + 1_000);
+        await at(0, first);
+        await at(1_000, refreshed);
+        await at(3_000, refreshed);
+        await at(5_000, refreshed);
+        expect(useGateStore.getState().activityLog).toHaveLength(1);
+
+        // Out of view for longer than the cooldown: a deliberate check-out.
+        await at(8_000, refreshed);
+        expect(useGateStore.getState().activityLog).toHaveLength(2);
+        expect(popup().getByText('CHECKED OUT')).toBeTruthy();
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    test('two codes in view are each handled once', async () => {
+      await renderScanner();
+      const codes = [{ value: passFor('W001') }, { value: passFor('W002') }];
+      for (let frame = 0; frame < 5; frame += 1) {
+        await act(async () => {
+          getScannerCallback()(codes);
+        });
+      }
+      expect(useGateStore.getState().activityLog).toHaveLength(2);
+      expect(screen.queryByText('DENIED')).toBeNull();
+    });
+
+    test('closes by itself, restarting the countdown on each scan', async () => {
+      await renderScanner();
+      jest.useFakeTimers();
+      const wait = (ms: number) =>
+        act(async () => {
+          jest.advanceTimersByTime(ms);
+        });
+      await scanCode(passFor('W001'));
+      await wait(APP_CONFIG.SCAN_RESULT_VISIBLE_MS - 1_000);
+      await scanCode(passFor('W002'));
+      await wait(APP_CONFIG.SCAN_RESULT_VISIBLE_MS - 1_000);
+      expect(popup().getByText('Maya Silva')).toBeTruthy();
+      await wait(1_000);
+      expect(screen.queryByTestId('scan-result-popup')).toBeNull();
+    });
+
+    test('can be dismissed', async () => {
+      await renderScanner();
+      await scanCode(passFor('W001'));
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Dismiss scan result' }),
+      );
+      expect(screen.queryByTestId('scan-result-popup')).toBeNull();
+    });
+  });
+
+  test('Today active follows check-ins and check-outs from any phone', async () => {
     await render(
       <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
     );
+    const card = activityCard;
+    await fireEvent.press(card().getByRole('tab', { name: 'Today active, 0' }));
+    expect(card().getByText(/Nobody is on site/u)).toBeTruthy();
 
+    const now = Date.now();
+    const received = (
+      id: string,
+      workerId: string,
+      action: 'CHECK_IN' | 'CHECK_OUT',
+      timestamp: number,
+    ) => ({
+      id,
+      workerId,
+      workerName: workerId === 'W001' ? 'Alex Perera' : 'Maya Silva',
+      siteId: 'SITE-1',
+      action,
+      timestamp,
+      result: 'ALLOWED' as const,
+    });
+    const receive = (...entries: ReturnType<typeof received>[]) =>
+      act(async () => {
+        useGateStore.getState().receiveAttendanceEntries(entries);
+      });
+
+    await receive(
+      received('a', 'W001', 'CHECK_IN', now - 2),
+      received('b', 'W002', 'CHECK_IN', now - 1),
+    );
+    expect(card().getByRole('tab', { name: 'Today active, 2' })).toBeTruthy();
+    expect(card().getByText('W001')).toBeTruthy();
+    expect(card().getAllByText(`In ${formatTime(now)}`).length).toBeGreaterThan(
+      0,
+    );
+    // Latest arrival first.
+    expect(
+      card()
+        .getAllByRole('button', { name: /attendance$/u })
+        .map(row => row.props.accessibilityLabel),
+    ).toEqual(['View Maya Silva attendance', 'View Alex Perera attendance']);
+
+    await fireEvent.press(
+      card().getByRole('button', { name: 'View Maya Silva attendance' }),
+    );
+    expect(screen.getByText('Today’s timeline')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+
+    await receive(received('c', 'W002', 'CHECK_OUT', now));
+    expect(card().getByRole('tab', { name: 'Today active, 1' })).toBeTruthy();
+    expect(card().queryByText('Maya Silva')).toBeNull();
+  });
+
+  test('switches between recent scans and who is on site', async () => {
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
+    const isSelected = (name: string) =>
+      activityCard().getByRole('tab', { name }).props.accessibilityState
+        .selected;
+    const rows = () =>
+      activityCard()
+        .queryAllByRole('button', { name: /^View / })
+        .map(row => row.props.accessibilityLabel);
+    expect(isSelected('Recent')).toBe(true);
+    expect(activityCard().getByText(/No scans yet/u)).toBeTruthy();
+
+    // The count is live even while the other tab is open.
+    for (const [workerId, count] of [
+      ['W001', 1],
+      ['W002', 2],
+    ] as const) {
+      await scanCode(
+        JSON.stringify(
+          createQrPassPayload(workerId, APP_CONFIG.CURRENT_SITE_ID),
+        ),
+      );
+      expect(isSelected(`Today active, ${count}`)).toBe(false);
+    }
     await act(async () => {
       useGateStore
         .getState()
-        .recordAccessScan(
-          createQrPassPayload('W002', APP_CONFIG.CURRENT_SITE_ID),
-        );
+        .recordAccessScan(createQrPassPayload('W001', 'SITE-1'));
     });
-    expect(screen.queryByText('Pass verified at the gate')).toBeNull();
+    expect(rows()).toEqual([
+      'View Alex Perera details',
+      'View Maya Silva details',
+      'View Alex Perera details',
+    ]);
+
+    await fireEvent.press(
+      activityCard().getByRole('tab', { name: 'Today active, 1' }),
+    );
+    expect(isSelected('Today active, 1')).toBe(true);
+    expect(rows()).toEqual(['View Maya Silva attendance']);
+
+    await fireEvent.press(activityCard().getByRole('tab', { name: 'Recent' }));
+    expect(rows()).toHaveLength(3);
+  });
+
+  test('a recent row leads to the event, then the worker attendance', async () => {
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
+    await act(async () => {
+      useGateStore
+        .getState()
+        .recordAccessScan(createQrPassPayload('W002', 'SITE-1'));
+    });
     await fireEvent.press(
       screen.getByRole('button', { name: 'View Maya Silva details' }),
     );
     expect(screen.getByText('Pass verified at the gate')).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('View worker attendance'));
+    expect(screen.getByText('Today’s timeline')).toBeTruthy();
+    expect(screen.queryByText('Pass verified at the gate')).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByText('Today’s timeline')).toBeNull();
+    expect(screen.queryByText('Pass verified at the gate')).toBeNull();
+  });
+
+  test('both tabs show 20 rows and count the rest', async () => {
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
+    const now = Date.now();
+    await act(async () => {
+      useGateStore.getState().receiveAttendanceEntries(
+        Array.from({ length: 23 }, (_, index) => ({
+          id: `visitor-${index}`,
+          workerId: `V${index}`,
+          siteId: 'SITE-1',
+          action: 'CHECK_IN' as const,
+          timestamp: now - index,
+          result: 'ALLOWED' as const,
+        })),
+      );
+    });
+    const countRows = () =>
+      activityCard().getAllByRole('button', { name: /^View / }).length;
+
+    expect(countRows()).toBe(20);
+    expect(activityCard().getByText('And 3 more')).toBeTruthy();
+    await fireEvent.press(
+      activityCard().getByRole('tab', { name: 'Today active, 23' }),
+    );
+    expect(countRows()).toBe(20);
+    expect(activityCard().getByText('And 3 more')).toBeTruthy();
+  });
+
+  describe('manual check-in', () => {
+    const openSheet = async () => {
+      await render(
+        <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+      );
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Manual check-in' }),
+      );
+      // The roster loads from the database.
+      await waitFor(() => {
+        expect(
+          screen.getByRole('button', { name: 'Check in Priya Nair' }),
+        ).toBeTruthy();
+      });
+    };
+    const search = (text: string) =>
+      fireEvent.changeText(
+        screen.getByLabelText('Find a worker or visitor'),
+        text,
+      );
+
+    test('finds a worker, checks them in and out, and shows the result', async () => {
+      await openSheet();
+      expect(lastCameraProps.isActive).toBe(false);
+      await search('priya');
+      expect(
+        screen.queryByRole('button', { name: 'Check in Maya Silva' }),
+      ).toBeNull();
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Check in Priya Nair' }),
+      );
+
+      expect(screen.queryByTestId('manual-check-in-sheet')).toBeNull();
+      expect(lastCameraProps.isActive).toBe(true);
+      expect(screen.getByText('CHECKED IN')).toBeTruthy();
+      expect(screen.getByRole('tab', { name: 'Today active, 1' })).toBeTruthy();
+      expect(mockShareAttendanceEntry).toHaveBeenCalledWith(
+        useGateStore.getState().activityLog[0],
+      );
+
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Manual check-in' }),
+      );
+      await search('w004');
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Check out Priya Nair' }),
+      );
+      expect(screen.getByText('CHECKED OUT')).toBeTruthy();
+      expect(screen.getByRole('tab', { name: 'Today active, 0' })).toBeTruthy();
+      expect(
+        useGateStore.getState().activityLog.map(entry => entry.action),
+      ).toEqual(['CHECK_OUT', 'CHECK_IN']);
+      expect(mockShareAttendanceEntry).toHaveBeenCalledTimes(2);
+    });
+
+    test('applies the same site rule as a QR scan', async () => {
+      await openSheet();
+      await search('liam');
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Check in Liam Fernando' }),
+      );
+      expect(screen.getByText('DENIED')).toBeTruthy();
+      expect(
+        screen.getByText('Wrong site. Expected SITE-1, got SITE-2.'),
+      ).toBeTruthy();
+      expect(useGateStore.getState().activityLog).toHaveLength(0);
+    });
+
+    test('never records the opposite action if another phone was first', async () => {
+      await openSheet();
+      const staleButton = screen.getByRole('button', {
+        name: 'Check in Priya Nair',
+      });
+      // Both land before the button can redraw as "Check out".
+      await act(async () => {
+        useGateStore
+          .getState()
+          .recordAccessScan(createQrPassPayload('W004', 'SITE-1'));
+        staleButton.props.onClick({ stopPropagation: jest.fn() });
+      });
+      expect(useGateStore.getState().activityLog).toHaveLength(1);
+      expect(screen.getByText('Already checked in.')).toBeTruthy();
+    });
+
+    test('is not offered during an evacuation', async () => {
+      await render(
+        <GateScannerScreen
+          isActiveTab
+          onOpenActivityLog={jest.fn()}
+          isEvacuationActive
+        />,
+      );
+      expect(screen.queryByText('Manual check-in')).toBeNull();
+    });
+  });
+
+  test('practice triggers stay collapsed until opened', async () => {
+    await render(
+      <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
+    );
+    const header = () =>
+      screen.getByRole('button', { name: 'Practice triggers, dev only' });
+    expect(screen.queryByText('Valid pass')).toBeNull();
+    expect(header().props.accessibilityState.expanded).toBe(false);
+
+    await fireEvent.press(header());
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Simulate valid pass' }),
+    );
+    expect(screen.getByText('CHECKED IN')).toBeTruthy();
+
+    await fireEvent.press(header());
+    expect(screen.queryByText('Valid pass')).toBeNull();
   });
 
   test('renders Evacuation Scanner mode with live Marked as Safe list and End Evacuation confirmation', async () => {
@@ -353,10 +722,12 @@ describe('GateScannerScreen', () => {
     await ensureDatabaseSeeded();
     const now = 1_798_100_000_000;
 
-    useAlarmStore.getState().receiveAlarm(
-      { alarmId: 'EVAC-UI-01', message: 'Evacuate now', issuedAt: now },
-      now,
-    );
+    useAlarmStore
+      .getState()
+      .receiveAlarm(
+        { alarmId: 'EVAC-UI-01', message: 'Evacuate now', issuedAt: now },
+        now,
+      );
     const token = await issueWorkerEvacuationQrToken({
       alarmId: 'EVAC-UI-01',
       workerId: 'W002',
@@ -408,6 +779,10 @@ describe('GateScannerScreen', () => {
     });
   });
 });
+
+function activityCard() {
+  return within(screen.getByTestId('scanner-activity-card'));
+}
 
 async function scanCode(value: string): Promise<void> {
   const callback = getScannerCallback();

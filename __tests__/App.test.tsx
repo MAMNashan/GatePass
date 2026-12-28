@@ -10,6 +10,7 @@ import NetInfo, {
   NetInfoStateType,
 } from '@react-native-community/netinfo';
 import App from '../App';
+import { BottomTabNavigator } from '../src/navigation/bottom-tab-navigator';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -315,9 +316,7 @@ test('completes onboarding, email OTP login, and logout navigation', async () =>
   // Manager is locked onto Evacuation Scanner and the Bottom Tab Bar is hidden.
   expect(getAllText(tree)).toContain('Evacuation Scanner');
   expect(getAllText(tree)).toContain('Marked as Safe');
-  expect(
-    tree.root.findAllByProps({ accessibilityRole: 'tab' }),
-  ).toHaveLength(0);
+  expect(tree.root.findAllByType(BottomTabNavigator)).toHaveLength(0);
 
   // Ending evacuation clears state and restores the normal Bottom Tab Bar.
   await pressButton('End Evacuation');
@@ -328,6 +327,7 @@ test('completes onboarding, email OTP login, and logout navigation', async () =>
   const restoredTabLabels = [
     ...new Set(
       tree.root
+        .findByType(BottomTabNavigator)
         .findAllByProps({ accessibilityRole: 'tab' })
         .map(tab => tab.props.accessibilityLabel),
     ),

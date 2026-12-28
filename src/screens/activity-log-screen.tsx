@@ -16,6 +16,7 @@ import { Icon, IconName } from '../components/icon';
 import { LoadingIndicator } from '../components/loading-indicator';
 import { ManagerActivityControls } from '../components/manager-activity-controls';
 import { ScreenHeader } from '../components/screen-header';
+import { SegmentedTabs } from '../components/segmented-tabs';
 import { ShiftSummaryCard } from '../components/shift-summary-card';
 import { StatusBadge } from '../components/status-badge';
 import { StatusBanner } from '../components/status-banner';
@@ -108,6 +109,11 @@ export function ActivityLogScreen() {
   }
 
   const isManager = role === 'manager';
+  const filterCounts: Record<ActivityFilter, number> = {
+    ALL: checkInCount + checkOutCount,
+    CHECK_IN: checkInCount,
+    CHECK_OUT: checkOutCount,
+  };
   const isEventFeed = managerView === 'events';
   const isSearching = isManager && searchQuery.trim().length > 0;
   const listSections: ActivityListSection[] = isEventFeed
@@ -233,14 +239,13 @@ export function ActivityLogScreen() {
           ) : null}
 
           {isEventFeed && activityLog.length > 0 ? (
-            <FilterChips
+            <SegmentedTabs
+              tabs={FILTERS.map(tab => ({
+                ...tab,
+                count: filterCounts[tab.key],
+              }))}
               value={filter}
               onChange={setFilter}
-              counts={{
-                ALL: checkInCount + checkOutCount,
-                CHECK_IN: checkInCount,
-                CHECK_OUT: checkOutCount,
-              }}
             />
           ) : null}
 
@@ -463,44 +468,6 @@ const FILTERS: Array<{ key: ActivityFilter; label: string }> = [
   { key: 'CHECK_OUT', label: 'Check-outs' },
 ];
 
-interface FilterChipsProps {
-  value: ActivityFilter;
-  onChange: (filter: ActivityFilter) => void;
-  counts: Record<ActivityFilter, number>;
-}
-
-/** Segmented control for filtering the log by action. */
-function FilterChips({ value, onChange, counts }: FilterChipsProps) {
-  return (
-    <View accessibilityRole="tablist" style={styles.filterTrack}>
-      {FILTERS.map(({ key, label }) => {
-        const isActive = key === value;
-        return (
-          <Pressable
-            key={key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: isActive }}
-            accessibilityLabel={`${label}, ${counts[key]}`}
-            onPress={() => onChange(key)}
-            style={[styles.filterChip, isActive && styles.filterChipActive]}
-          >
-            <Text
-              style={[styles.filterLabel, isActive && styles.filterLabelActive]}
-            >
-              {label}
-            </Text>
-            <Text
-              style={[styles.filterCount, isActive && styles.filterCountActive]}
-            >
-              {counts[key]}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   list: {
     flex: 1,
@@ -558,40 +525,6 @@ const styles = StyleSheet.create({
     fontSize: 26,
     lineHeight: 32,
     letterSpacing: 0,
-  },
-  filterTrack: {
-    flexDirection: 'row',
-    padding: SPACING.xs,
-    gap: SPACING.xs,
-    borderRadius: RADIUS.md + 2,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  filterChip: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs + 2,
-    paddingVertical: SPACING.sm,
-    borderRadius: RADIUS.md - 2,
-  },
-  filterChipActive: {
-    backgroundColor: COLORS.primary,
-  },
-  filterLabel: {
-    ...TYPOGRAPHY.label,
-  },
-  filterLabelActive: {
-    color: COLORS.white,
-  },
-  filterCount: {
-    ...TYPOGRAPHY.caption,
-    fontVariant: ['tabular-nums'],
-  },
-  filterCountActive: {
-    color: COLORS.primaryLight,
   },
   statLabel: {
     ...TYPOGRAPHY.caption,

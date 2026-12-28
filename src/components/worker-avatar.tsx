@@ -4,14 +4,22 @@ import { COLORS } from '../constants/theme';
 import { AttendanceAction } from '../types/gatepass';
 import { WorkerDayStatus } from '../utils/attendance-summary';
 import { getInitials } from '../utils/get-initials';
-import { Icon } from './icon';
+import { Icon, IconName } from './icon';
 import { MockProfileAvatar } from './mock-profile-avatar';
 import { WORKER_STATUS_STYLES } from './worker-status-badge';
 
+/** Current status as a dot, or the result of one scan as an icon. */
+export type AvatarIndicator = WorkerDayStatus | AttendanceAction | 'DENIED';
+
+const SCAN_ICONS: Partial<Record<AvatarIndicator, IconName>> = {
+  CHECK_IN: 'checkIn',
+  CHECK_OUT: 'checkOut',
+  DENIED: 'x',
+};
+
 interface WorkerAvatarProps {
   name: string;
-  /** Current status as a dot, or one scan as a check-in/out icon. */
-  indicator: WorkerDayStatus | AttendanceAction;
+  indicator: AvatarIndicator;
   size?: number;
   /**
    * Uses the profile portrait instead of initials. For the signed-in user
@@ -20,12 +28,14 @@ interface WorkerAvatarProps {
   showPortrait?: boolean;
 }
 
-function getAccent(indicator: WorkerAvatarProps['indicator']): string {
+function getAccent(indicator: AvatarIndicator): string {
   switch (indicator) {
     case 'CHECK_IN':
       return COLORS.success;
     case 'CHECK_OUT':
       return COLORS.primary;
+    case 'DENIED':
+      return COLORS.danger;
     default:
       return WORKER_STATUS_STYLES[indicator].accent;
   }
@@ -42,8 +52,8 @@ export function WorkerAvatar({
   showPortrait = false,
 }: WorkerAvatarProps) {
   const accent = getAccent(indicator);
-  const isScan = indicator === 'CHECK_IN' || indicator === 'CHECK_OUT';
-  const badgeSize = Math.round(size * (isScan ? 0.44 : 0.3));
+  const scanIcon = SCAN_ICONS[indicator];
+  const badgeSize = Math.round(size * (scanIcon ? 0.44 : 0.3));
 
   return (
     <View
@@ -77,9 +87,9 @@ export function WorkerAvatar({
           },
         ]}
       >
-        {isScan ? (
+        {scanIcon ? (
           <Icon
-            name={indicator === 'CHECK_IN' ? 'checkIn' : 'checkOut'}
+            name={scanIcon}
             size={Math.round(badgeSize * 0.55)}
             color={COLORS.white}
             strokeWidth={2.6}
