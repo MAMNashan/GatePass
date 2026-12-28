@@ -14,7 +14,11 @@ import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { issueWorkerEvacuationQrToken } from '../api/services/evacuation-qr-service';
-import { publishMarkSafe } from '../api/services/mqtt-service';
+import {
+  OFFLINE_PENDING_MESSAGE,
+  retryMarkSafeQueueItem,
+  submitMarkSafeConfirmation,
+} from '../api/services/mark-safe-queue-service';
 import {
   buildEvacuationQrToken,
   createEvacuationQrPayload,
@@ -24,9 +28,14 @@ import { useAlarmSound } from '../hooks/use-alarm-sound';
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useAuthStore } from '../store/use-auth-store';
 import { useGateStore } from '../store/use-gate-store';
+import {
+  buildMarkSafeQueueKey,
+  useMarkSafeQueueStore,
+} from '../store/use-mark-safe-queue-store';
 import { formatDateTime, formatTime } from '../utils/date-formatter';
 import { AppButton } from './app-button';
 import { Icon } from './icon';
+import { StatusBadge } from './status-badge';
 
 export function EmergencyOverlay() {
   const activeAlarm = useAlarmStore(state => state.activeAlarm);
@@ -35,24 +44,36 @@ export function EmergencyOverlay() {
   const markSafeStatus = useAlarmStore(state => state.markSafeStatus);
   const markSafeError = useAlarmStore(state => state.markSafeError);
   const lastSafeConfirmedAt = useAlarmStore(state => state.lastSafeConfirmedAt);
-  const setMarkSafePublishing = useAlarmStore(
-    state => state.setMarkSafePublishing,
-  );
-  const setMarkSafeConfirmed = useAlarmStore(
-    state => state.setMarkSafeConfirmed,
-  );
-  const setMarkSafeFailed = useAlarmStore(state => state.setMarkSafeFailed);
   const advanceAlarmQueue = useAlarmStore(state => state.advanceAlarmQueue);
 
   const currentWorker = useGateStore(state => state.currentWorker);
   const authEmail = useAuthStore(state => state.user?.email);
+  const markSafeQueueItems = useMarkSafeQueueStore(state => state.items);
+  const isFlushingMarkSafe = useMarkSafeQueueStore(state => state.isFlushing);
   const [evacuationQrJson, setEvacuationQrJson] = useState<string | null>(null);
   const [evacuationQrToken, setEvacuationQrToken] = useState<string | null>(
     null,
   );
 
+  const currentQueueItem = useMemo(() => {
+    if (!activeAlarm) {
+      return undefined;
+    }
+    const key = buildMarkSafeQueueKey(
+      activeAlarm.alarmId,
+      currentWorker.workerId,
+    );
+    return markSafeQueueItems.find(item => item.id === key);
+  }, [activeAlarm, currentWorker.workerId, markSafeQueueItems]);
+
   const pulse = useRef(new Animated.Value(0)).current;
-  const isConfirmed = markSafeStatus === 'confirmed';
+  const isConfirmed =
+    markSafeStatus === 'confirmed' || currentQueueItem?.status === 'sent';
+  const isQueuedPending =
+    !isConfirmed && currentQueueItem?.status === 'pending';
+  const isQueuedFailed =
+    !isConfirmed &&
+    (currentQueueItem?.status === 'failed' || markSafeStatus === 'failed');
   const { isMuted, toggleMute } = useAlarmSound(
     Boolean(activeAlarm) && !isConfirmed,
     activeAlarm?.alarmId ?? null,
@@ -143,26 +164,25 @@ export function EmergencyOverlay() {
       return;
     }
 
-    setMarkSafePublishing();
-    try {
-      const now = Date.now();
-      const confirmedPayload = await publishMarkSafe(
-        currentWorker.workerId,
-        now,
-        {
-          alarmId: activeAlarm.alarmId,
-          name: cleanWorkerName,
-          timestamp: now,
-        },
-      );
-      setMarkSafeConfirmed(confirmedPayload.workerId, confirmedPayload.time);
-    } catch (err) {
-      setMarkSafeFailed(
-        err instanceof Error
-          ? err.message
-          : 'Failed to publish safety confirmation.',
-      );
+    await submitMarkSafeConfirmation({
+      alarmId: activeAlarm.alarmId,
+      workerId: currentWorker.workerId,
+      workerName: cleanWorkerName,
+      timestamp: Date.now(),
+    });
+  };
+
+  const handleRetryMarkSafe = async () => {
+    if (!activeAlarm || markSafeStatus === 'publishing') {
+      return;
     }
+
+    if (currentQueueItem) {
+      await retryMarkSafeQueueItem(currentQueueItem.id);
+      return;
+    }
+
+    await handleMarkSafe();
   };
 
   if (!activeAlarm) {
@@ -333,37 +353,91 @@ export function EmergencyOverlay() {
               area, tap MARK SAFE.
             </Text>
           ) : (
-            <View style={styles.confirmedBox}>
-              <Text style={styles.confirmedTitle}>
-                Safety Confirmed by Broker
-              </Text>
+            <View style={styles.confirmedBox} testID="mark-safe-sent-card">
+              <View style={styles.statusHeaderRow}>
+                <Text style={styles.confirmedTitle}>
+                  Safety Confirmed by Broker
+                </Text>
+                <StatusBadge label="Sent" tone="success" />
+              </View>
               <Text style={styles.confirmedText}>
                 The alarm server received your Mark Safe at{' '}
-                {lastSafeConfirmedAt
-                  ? formatDateTime(lastSafeConfirmedAt)
+                {lastSafeConfirmedAt ?? currentQueueItem?.sentAt
+                  ? formatDateTime(
+                      lastSafeConfirmedAt ?? currentQueueItem?.sentAt ?? 0,
+                    )
                   : 'now'}
                 .
               </Text>
             </View>
           )}
 
-          {markSafeStatus === 'failed' && markSafeError ? (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorTitle}>Not sent yet</Text>
-              <Text style={styles.errorText}>{markSafeError}</Text>
+          {isQueuedPending ? (
+            <View style={styles.pendingBox} testID="mark-safe-pending-card">
+              <View style={styles.statusHeaderRow}>
+                <Text style={styles.pendingTitle}>
+                  Queued Offline (Pending)
+                </Text>
+                <StatusBadge label="Pending" tone="warning" />
+              </View>
+              <Text style={styles.pendingText}>
+                {currentQueueItem?.lastError ?? OFFLINE_PENDING_MESSAGE}
+              </Text>
+            </View>
+          ) : null}
+
+          {isQueuedFailed ? (
+            <View style={styles.errorBox} testID="mark-safe-failed-card">
+              <View style={styles.statusHeaderRow}>
+                <Text style={styles.errorTitle}>Delivery Failed</Text>
+                <StatusBadge label="Failed" tone="danger" />
+              </View>
+              <Text style={styles.errorText}>
+                {currentQueueItem?.lastError ??
+                  markSafeError ??
+                  'Failed to publish safety confirmation.'}
+              </Text>
             </View>
           ) : null}
 
           {!isConfirmed ? (
-            <AppButton
-              label={isPublishing ? 'Sending…' : 'MARK SAFE'}
-              icon="shield"
-              variant="light"
-              size="lg"
-              loading={isPublishing}
-              disabled={isPublishing}
-              onPress={handleMarkSafe}
-            />
+            isQueuedFailed ? (
+              <AppButton
+                label={isPublishing ? 'Retrying…' : 'Retry Mark Safe'}
+                icon="refresh"
+                variant="light"
+                size="lg"
+                loading={isPublishing}
+                disabled={isPublishing}
+                onPress={handleRetryMarkSafe}
+                accessibilityLabel="Retry Mark Safe"
+              />
+            ) : isQueuedPending ? (
+              <AppButton
+                label={
+                  isPublishing || isFlushingMarkSafe
+                    ? 'Syncing…'
+                    : 'Pending Sync · Tap to Retry'
+                }
+                icon="refresh"
+                variant="light"
+                size="lg"
+                loading={isPublishing || isFlushingMarkSafe}
+                disabled={isPublishing || isFlushingMarkSafe}
+                onPress={handleRetryMarkSafe}
+                accessibilityLabel="Retry Mark Safe"
+              />
+            ) : (
+              <AppButton
+                label={isPublishing ? 'Sending…' : 'MARK SAFE'}
+                icon="shield"
+                variant="light"
+                size="lg"
+                loading={isPublishing}
+                disabled={isPublishing}
+                onPress={handleMarkSafe}
+              />
+            )
           ) : (
             <AppButton
               label={
@@ -544,7 +618,28 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
     borderRadius: RADIUS.md,
     padding: SPACING.md,
-    gap: 2,
+    gap: 6,
+  },
+  statusHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  pendingBox: {
+    backgroundColor: COLORS.warningLight,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    gap: 6,
+  },
+  pendingTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.warning,
+  },
+  pendingText: {
+    fontSize: 13,
+    color: COLORS.textPrimary,
   },
   errorTitle: {
     fontSize: 14,
@@ -559,7 +654,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.16)',
     borderRadius: RADIUS.md,
     padding: SPACING.md,
-    gap: 2,
+    gap: 6,
   },
   confirmedTitle: {
     fontSize: 15,

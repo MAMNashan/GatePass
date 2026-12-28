@@ -31,6 +31,7 @@ import {
   triggerManagerEvacuation,
 } from './src/api/services/mqtt-service';
 import { issueSiteEvacuationQrTokens } from './src/api/services/evacuation-qr-service';
+import { flushPendingMarkSafeQueue } from './src/api/services/mark-safe-queue-service';
 import {
   flushPendingPushNotifications,
   initializePushNotifications,
@@ -39,6 +40,7 @@ import { ensureDatabaseSeeded } from './src/db';
 import { useAlarmStore } from './src/store/use-alarm-store';
 import { useAuthStore } from './src/store/use-auth-store';
 import { useGateStore } from './src/store/use-gate-store';
+import { useMarkSafeQueueStore } from './src/store/use-mark-safe-queue-store';
 import { RootTab } from './src/types/gatepass';
 import { stopAlarmSound } from './src/api/services/alarm-sound';
 import { registerEvacuationDevMenu } from './src/utils/evacuation-dev-tools';
@@ -71,6 +73,9 @@ export function App() {
   const activeAlarm = useAlarmStore(state => state.activeAlarm);
   const alarmQueue = useAlarmStore(state => state.alarmQueue);
   const alarmHasHydrated = useAlarmStore(state => state.hasHydrated);
+  const pendingMarkSafeCount = useMarkSafeQueueStore(
+    state => state.items.filter(item => item.status === 'pending').length,
+  );
   const isManagerEvacuationActive = useAlarmStore(
     state => state.isManagerEvacuationActive,
   );
@@ -239,6 +244,21 @@ export function App() {
       reconnectMQTT();
     }
   }, [isAuthenticated, isOnline, mqttStatus]);
+
+  // Automatically flush any queued offline Mark Safe confirmations once
+  // network and MQTT broker connectivity are restored.
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      !isOnline ||
+      mqttStatus !== 'connected' ||
+      pendingMarkSafeCount === 0
+    ) {
+      return;
+    }
+
+    flushPendingMarkSafeQueue().catch(() => undefined);
+  }, [isAuthenticated, isOnline, mqttStatus, pendingMarkSafeCount]);
 
   const hideSplash = useCallback(() => setShowSplash(false), []);
 

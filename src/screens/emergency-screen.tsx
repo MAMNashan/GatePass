@@ -27,10 +27,15 @@ export function EmergencyScreen() {
     alarmQueue,
     seenAlarmIds,
     confirmedAlarms,
+    markSafeQueueItems,
+    pendingMarkSafeCount,
+    isFlushingMarkSafe,
     isConnected,
     connectionView: view,
     devStatusNote,
     reconnect,
+    retryMarkSafeItem,
+    flushPendingMarkSafe,
     simulateAlarm,
     simulateDuplicateAlarm,
     simulateStaleAlarm,
@@ -98,13 +103,117 @@ export function EmergencyScreen() {
         />
       </View>
 
-      {/* Confirmed responses */}
+      {/* Mark Safe submissions & offline sync queue */}
       <CustomCard style={styles.card}>
-        <Text style={styles.cardTitle}>Marked safe</Text>
-        {confirmedAlarms.length === 0 ? (
+        <View style={styles.cardHeaderRow}>
+          <Text style={styles.cardTitle}>Marked safe</Text>
+          {pendingMarkSafeCount > 0 ? (
+            <StatusBadge
+              label={`${pendingMarkSafeCount} pending`}
+              tone="warning"
+            />
+          ) : null}
+        </View>
+        {markSafeQueueItems.length === 0 && confirmedAlarms.length === 0 ? (
           <Text style={styles.helperText}>
             No Mark Safe responses sent in this session yet.
           </Text>
+        ) : markSafeQueueItems.length > 0 ? (
+          <>
+            {markSafeQueueItems.map(item => {
+              const badgeLabel =
+                item.status === 'sent'
+                  ? 'Sent'
+                  : item.status === 'failed'
+                  ? 'Failed'
+                  : 'Pending';
+              const badgeTone =
+                item.status === 'sent'
+                  ? 'success'
+                  : item.status === 'failed'
+                  ? 'danger'
+                  : 'warning';
+              const iconBg =
+                item.status === 'sent'
+                  ? COLORS.successLight
+                  : item.status === 'failed'
+                  ? COLORS.dangerLight
+                  : COLORS.warningLight;
+              const iconColor =
+                item.status === 'sent'
+                  ? COLORS.success
+                  : item.status === 'failed'
+                  ? COLORS.danger
+                  : COLORS.warning;
+
+              return (
+                <View key={item.id} style={styles.queueItemBlock}>
+                  <View style={styles.confirmedRow}>
+                    <View
+                      style={[
+                        styles.confirmedIcon,
+                        { backgroundColor: iconBg },
+                      ]}
+                    >
+                      <Icon
+                        name={
+                          item.status === 'sent'
+                            ? 'check'
+                            : item.status === 'failed'
+                            ? 'wifiOff'
+                            : 'refresh'
+                        }
+                        size={16}
+                        color={iconColor}
+                        strokeWidth={2.4}
+                      />
+                    </View>
+                    <View style={styles.flex}>
+                      <Text style={styles.confirmedId}>
+                        Alarm {item.alarmId}
+                      </Text>
+                      <Text style={styles.confirmedTime}>
+                        {`${item.workerId} · ${formatDateTime(
+                          item.sentAt ?? item.timestamp,
+                        )}`}
+                      </Text>
+                      {item.lastError && item.status !== 'sent' ? (
+                        <Text style={styles.queueErrorText}>
+                          {item.lastError}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <StatusBadge label={badgeLabel} tone={badgeTone} />
+                  </View>
+                  {item.status === 'failed' ? (
+                    <AppButton
+                      label="Retry"
+                      icon="refresh"
+                      variant="outline"
+                      size="md"
+                      onPress={() => {
+                        retryMarkSafeItem(item.id).catch(() => undefined);
+                      }}
+                      accessibilityLabel={`Retry Mark Safe ${item.alarmId}`}
+                    />
+                  ) : null}
+                </View>
+              );
+            })}
+            {pendingMarkSafeCount > 0 && isConnected ? (
+              <AppButton
+                label={isFlushingMarkSafe ? 'Syncing…' : 'Sync pending now'}
+                icon="refresh"
+                variant="outline"
+                size="md"
+                loading={isFlushingMarkSafe}
+                disabled={isFlushingMarkSafe}
+                onPress={() => {
+                  flushPendingMarkSafe().catch(() => undefined);
+                }}
+              />
+            ) : null}
+          </>
         ) : (
           confirmedAlarms.map((item, index) => (
             <View
@@ -292,6 +401,20 @@ const styles = StyleSheet.create({
   },
   card: {
     gap: SPACING.md,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  queueItemBlock: {
+    gap: SPACING.sm,
+  },
+  queueErrorText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.dangerDark,
+    marginTop: 2,
   },
   cardTitle: {
     ...TYPOGRAPHY.heading,

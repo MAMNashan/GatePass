@@ -92,6 +92,21 @@ export type MqttIndicatorState = 'connected' | 'reconnecting' | 'offline';
 
 export type MarkSafeStatus = 'idle' | 'publishing' | 'confirmed' | 'failed';
 
+export type MarkSafeQueueItemStatus = 'pending' | 'sent' | 'failed';
+
+export interface MarkSafeQueueItem {
+  id: string;
+  alarmId: string;
+  workerId: string;
+  workerName?: string;
+  timestamp: number;
+  status: MarkSafeQueueItemStatus;
+  attempts: number;
+  lastAttemptAt: number | null;
+  sentAt: number | null;
+  lastError: string | null;
+}
+
 export interface MarkSafePayload {
   workerId: string;
   time: number;

@@ -1,8 +1,13 @@
 import { useCallback, useState } from 'react';
 import { IconName } from '../components/icon';
 import { COLORS } from '../constants/theme';
+import {
+  flushPendingMarkSafeQueue,
+  retryMarkSafeQueueItem,
+} from '../api/services/mark-safe-queue-service';
 import { reconnectMQTT } from '../api/services/mqtt-service';
 import { useAlarmStore } from '../store/use-alarm-store';
+import { useMarkSafeQueueStore } from '../store/use-mark-safe-queue-store';
 import { MqttConnectionStatus } from '../types/gatepass';
 import {
   clearDevEvacuationState,
@@ -64,10 +69,23 @@ export function useEmergencyScreen() {
   const alarmQueue = useAlarmStore(state => state.alarmQueue);
   const seenAlarmIds = useAlarmStore(state => state.seenAlarmIds);
   const confirmedAlarms = useAlarmStore(state => state.confirmedAlarms);
+  const markSafeQueueItems = useMarkSafeQueueStore(state => state.items);
+  const isFlushingMarkSafe = useMarkSafeQueueStore(state => state.isFlushing);
   const [devStatusNote, setDevStatusNote] = useState<string | null>(null);
 
   const isConnected = mqttStatus === 'connected';
   const connectionView = getConnectionView(mqttStatus);
+  const pendingMarkSafeCount = markSafeQueueItems.filter(
+    item => item.status === 'pending',
+  ).length;
+
+  const retryMarkSafeItem = useCallback(async (itemId: string) => {
+    await retryMarkSafeQueueItem(itemId);
+  }, []);
+
+  const flushPendingMarkSafe = useCallback(async () => {
+    await flushPendingMarkSafeQueue();
+  }, []);
 
   const simulateAlarm = useCallback(() => {
     const result = fireDevEvacuationAlarm();
@@ -100,10 +118,15 @@ export function useEmergencyScreen() {
     alarmQueue,
     seenAlarmIds,
     confirmedAlarms,
+    markSafeQueueItems,
+    pendingMarkSafeCount,
+    isFlushingMarkSafe,
     isConnected,
     connectionView,
     devStatusNote,
     reconnect: reconnectMQTT,
+    retryMarkSafeItem,
+    flushPendingMarkSafe,
     simulateAlarm,
     simulateDuplicateAlarm,
     simulateStaleAlarm,
