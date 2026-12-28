@@ -35,10 +35,16 @@ export const MQTT_TOPICS = {
   safe: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/safe`,
   gateUnlock: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/gate/unlock`,
   presencePrefix: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/presence`,
+  attendancePrefix: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/attendance`,
 } as const;
 
 export function getPresenceTopic(clientId: string): string {
   return `${MQTT_TOPICS.presencePrefix}/${clientId}`;
+}
+
+/** Each worker has their own topic, so a phone only receives its own scans. */
+export function getAttendanceTopic(workerId: string): string {
+  return `${MQTT_TOPICS.attendancePrefix}/${workerId}`;
 }
 
 /**

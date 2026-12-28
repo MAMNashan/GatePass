@@ -60,6 +60,22 @@ export interface ActivityLogEntry {
   result: 'ALLOWED';
 }
 
+export interface AttendancePayload {
+  id: string;
+  workerId: string;
+  siteId: string;
+  action: AttendanceAction;
+  timestamp: number;
+}
+
+export interface RawAttendancePayload {
+  id?: unknown;
+  workerId?: unknown;
+  siteId?: unknown;
+  action?: unknown;
+  timestamp?: unknown;
+}
+
 export type EvacuationEventStatus = 'ACTIVE' | 'CLEARED';
 
 export interface EmergencyAlarm {

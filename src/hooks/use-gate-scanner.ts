@@ -6,6 +6,7 @@ import {
   useCameraPermission,
   useCodeScanner,
 } from 'react-native-vision-camera';
+import { shareAttendanceEntry } from '../api/services/attendance-sync-service';
 import {
   issueWorkerEvacuationQrToken,
   parseEvacuationQrPayload,
@@ -177,6 +178,7 @@ export function useGateScanner(
         });
       } else if (validation.valid) {
         const entry = recordAccessScan(validation.payload, now);
+        shareAttendanceEntry(entry).catch(() => undefined);
         setScanFeedback({
           id: entry.id,
           status: 'ALLOWED',

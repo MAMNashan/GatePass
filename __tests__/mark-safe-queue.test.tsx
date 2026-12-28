@@ -98,6 +98,7 @@ jest.mock('../src/api/services/mqtt-service', () => ({
   triggerManagerEvacuation: jest.fn(),
   clearRetainedEvacuation: jest.fn(async () => undefined),
   publishMarkSafe: jest.fn(),
+  subscribeToAttendance: jest.fn(() => jest.fn()),
   getMqttIndicatorState: (status: string) =>
     status === 'connected'
       ? 'connected'

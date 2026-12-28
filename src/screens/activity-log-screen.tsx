@@ -13,9 +13,12 @@ import { ConfirmSheet } from '../components/confirm-sheet';
 import { CustomCard } from '../components/custom-card';
 import { Icon, IconName } from '../components/icon';
 import { LoadingIndicator } from '../components/loading-indicator';
+import { ManagerActivityControls } from '../components/manager-activity-controls';
 import { ScreenHeader } from '../components/screen-header';
+import { ShiftSummaryCard } from '../components/shift-summary-card';
 import { StatusBadge } from '../components/status-badge';
 import { StatusBanner } from '../components/status-banner';
+import { WorkerAttendanceRow } from '../components/worker-attendance-row';
 import {
   COLORS,
   RADIUS,
@@ -26,14 +29,36 @@ import {
 import {
   ActivityEvacuationItem,
   ActivityFilter,
+  ManagerView,
   useActivityLog,
 } from '../hooks/use-activity-log';
+import { ActivityLogEntry } from '../types/gatepass';
+import { WorkerAttendanceSummary } from '../utils/attendance-summary';
 import { formatDateTime } from '../utils/date-formatter';
 
 const WORKER_EMPTY_MESSAGE =
   'No attendance history yet. Your check-ins and check-outs will appear here once scanned by a manager.';
 const MANAGER_EMPTY_MESSAGE =
   'Scan a valid pass in the Scanner tab. Check-ins and check-outs are saved on this device and stay after the app restarts.';
+
+const WORKER_LIST_TITLES: Record<Exclude<ManagerView, 'events'>, string> = {
+  all: 'All workers',
+  on_site: 'On site now',
+  checked_out: 'Checked out today',
+  not_arrived: 'Not arrived today',
+  today: 'Checked in today',
+};
+
+type ActivityListItem = ActivityLogEntry | WorkerAttendanceSummary;
+
+interface ActivityListSection {
+  title: string;
+  data: ActivityListItem[];
+}
+
+function isActivityEntry(item: ActivityListItem): item is ActivityLogEntry {
+  return 'action' in item;
+}
 
 export function ActivityLogScreen() {
   const {
@@ -58,7 +83,18 @@ export function ActivityLogScreen() {
     confirmClear,
     selectedEntry,
     selectEntry,
-    closeEntry,
+    closeDetails,
+    managerView,
+    setManagerView,
+    openDrillDown,
+    searchQuery,
+    setSearchQuery,
+    workerList,
+    workerCounts,
+    todayMovement,
+    shiftSummary,
+    selectedWorker,
+    selectWorker,
   } = useActivityLog();
 
   if (!hasHydrated) {
@@ -70,11 +106,19 @@ export function ActivityLogScreen() {
   }
 
   const isManager = role === 'manager';
+  const isEventFeed = managerView === 'events';
+  const isSearching = searchQuery.trim().length > 0;
+  const listSections: ActivityListSection[] = isEventFeed
+    ? sections
+    : workerList.length > 0
+    ? [{ title: WORKER_LIST_TITLES[managerView], data: workerList }]
+    : [];
 
   return (
     <SectionList
-      sections={sections}
-      keyExtractor={item => item.id}
+      sections={listSections}
+      keyExtractor={item => (isActivityEntry(item) ? item.id : item.workerId)}
+      keyboardShouldPersistTaps="handled"
       style={styles.list}
       contentContainerStyle={styles.listContent}
       stickySectionHeadersEnabled={false}
@@ -97,12 +141,20 @@ export function ActivityLogScreen() {
             index === section.data.length - 1 && styles.rowLast,
           ]}
         >
-          <ActivityRow
-            entry={item}
-            showDate
-            isFirst={index === 0}
-            onPress={() => selectEntry(item)}
-          />
+          {isActivityEntry(item) ? (
+            <ActivityRow
+              entry={item}
+              showDate
+              isFirst={index === 0}
+              onPress={() => selectEntry(item)}
+            />
+          ) : (
+            <WorkerAttendanceRow
+              summary={item}
+              isFirst={index === 0}
+              onPress={() => selectWorker(item.workerId)}
+            />
+          )}
         </View>
       )}
       ListHeaderComponent={
@@ -132,6 +184,8 @@ export function ActivityLogScreen() {
             }
           />
 
+          {shiftSummary ? <ShiftSummaryCard summary={shiftSummary} /> : null}
+
           <View style={styles.statsRow}>
             <StatTile
               icon="usersRound"
@@ -139,6 +193,8 @@ export function ActivityLogScreen() {
               value={checkedInCount}
               tint={COLORS.success}
               tintBackground={COLORS.successLight}
+              isSelected={isManager && managerView === 'on_site'}
+              onPress={isManager ? () => openDrillDown('on_site') : undefined}
             />
             <StatTile
               icon="calendarDays"
@@ -146,6 +202,8 @@ export function ActivityLogScreen() {
               value={todayCount}
               tint={COLORS.primary}
               tintBackground={COLORS.primaryLight}
+              isSelected={isManager && managerView === 'today'}
+              onPress={isManager ? () => openDrillDown('today') : undefined}
             />
             <StatTile
               icon="listChecks"
@@ -153,15 +211,28 @@ export function ActivityLogScreen() {
               value={activityLog.length}
               tint={COLORS.brandNavy}
               tintBackground={COLORS.surfaceAlt}
+              isSelected={isManager && isEventFeed}
+              onPress={isManager ? () => openDrillDown('events') : undefined}
             />
           </View>
 
-          {activityLog.length > 0 ? (
+          {isManager ? (
+            <ManagerActivityControls
+              searchQuery={searchQuery}
+              onSearch={setSearchQuery}
+              view={managerView}
+              onSelectView={setManagerView}
+              counts={workerCounts}
+              movement={todayMovement}
+            />
+          ) : null}
+
+          {isEventFeed && activityLog.length > 0 ? (
             <FilterChips
               value={filter}
               onChange={setFilter}
               counts={{
-                ALL: activityLog.length,
+                ALL: checkInCount + checkOutCount,
                 CHECK_IN: checkInCount,
                 CHECK_OUT: checkOutCount,
               }}
@@ -178,13 +249,23 @@ export function ActivityLogScreen() {
         </View>
       }
       ListEmptyComponent={
-        activityLog.length > 0 ? (
+        !isEventFeed || activityLog.length > 0 ? (
           <CustomCard style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>
-              {filter === 'CHECK_IN' ? 'No check-ins yet' : 'No check-outs yet'}
+              {isSearching
+                ? 'No matches'
+                : !isEventFeed
+                ? 'No workers to show'
+                : filter === 'CHECK_IN'
+                ? 'No check-ins yet'
+                : 'No check-outs yet'}
             </Text>
             <Text style={styles.emptyText}>
-              Try another filter to see the rest of the history.
+              {isSearching
+                ? 'Try another name, worker ID or site, or change the filter.'
+                : isEventFeed
+                ? 'Try another filter to see the rest of the history.'
+                : 'No workers have this status right now.'}
             </Text>
           </CustomCard>
         ) : (
@@ -207,7 +288,12 @@ export function ActivityLogScreen() {
               isManager={isManager}
             />
           ) : null}
-          <ActivityDetailSheet entry={selectedEntry} onClose={closeEntry} />
+          <ActivityDetailSheet
+            entry={selectedEntry}
+            worker={selectedWorker}
+            onViewWorker={isManager ? selectWorker : undefined}
+            onClose={closeDetails}
+          />
           <ConfirmSheet
             visible={isClearSheetVisible}
             icon="trash"
@@ -298,11 +384,22 @@ interface StatTileProps {
   value: number;
   tint: string;
   tintBackground: string;
+  isSelected?: boolean;
+  /** When set, the tile opens the list behind its number. */
+  onPress?: () => void;
 }
 
-function StatTile({ icon, label, value, tint, tintBackground }: StatTileProps) {
-  return (
-    <View style={styles.statTile}>
+function StatTile({
+  icon,
+  label,
+  value,
+  tint,
+  tintBackground,
+  isSelected = false,
+  onPress,
+}: StatTileProps) {
+  const content = (
+    <>
       <View style={[styles.statIcon, { backgroundColor: tintBackground }]}>
         <Icon name={icon} size={16} color={tint} />
       </View>
@@ -310,7 +407,27 @@ function StatTile({ icon, label, value, tint, tintBackground }: StatTileProps) {
       <Text style={styles.statLabel} numberOfLines={1}>
         {label}
       </Text>
-    </View>
+    </>
+  );
+
+  if (!onPress) {
+    return <View style={styles.statTile}>{content}</View>;
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: isSelected }}
+      accessibilityLabel={`${label}, ${value}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.statTile,
+        isSelected && styles.statTileSelected,
+        pressed && styles.pressed,
+      ]}
+    >
+      {content}
+    </Pressable>
   );
 }
 
@@ -373,8 +490,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
   },
   headerBlock: {
-    gap: SPACING.lg,
-    marginBottom: SPACING.sm,
+    gap: SPACING.md,
+    marginBottom: SPACING.xs,
   },
   iconButton: {
     width: 40,
@@ -398,6 +515,9 @@ const styles = StyleSheet.create({
     gap: 4,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  statTileSelected: {
+    borderColor: COLORS.primary,
   },
   statIcon: {
     width: 30,
@@ -453,7 +573,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...TYPOGRAPHY.overline,
-    marginTop: SPACING.lg,
+    marginTop: SPACING.md,
     marginBottom: SPACING.sm,
     marginLeft: SPACING.xs,
   },

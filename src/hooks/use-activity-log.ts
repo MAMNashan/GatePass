@@ -3,7 +3,6 @@ import {
   evacuationHistoryRepository,
   evacuationQrTokenRepository,
   EvacuationHistoryRecord,
-  findCachedProfileByEmail,
   QrTokenRecord,
   QrTokenStatus,
 } from '../db';
@@ -16,10 +15,47 @@ import {
   AttendanceAction,
   EvacuationEventStatus,
 } from '../types/gatepass';
+import {
+  matchesAttendanceSearch,
+  summarizeAttendance,
+  summarizeWorkerDay,
+  WorkerAttendanceSummary,
+} from '../utils/attendance-summary';
 import { formatDate } from '../utils/date-formatter';
+import { useNow } from './use-now';
 import { useSelection } from './use-selection';
+import { useSignedInWorkerId } from './use-signed-in-worker-id';
+import { useWorkerRoster } from './use-worker-roster';
 
 export type ActivityFilter = 'ALL' | AttendanceAction;
+
+/** Manager worker lists; `today` is reached from the Today card. */
+export type WorkerListFilter =
+  | 'all'
+  | 'on_site'
+  | 'checked_out'
+  | 'not_arrived'
+  | 'today';
+
+/** `events` is the event feed; every other view is a list of workers. */
+export type ManagerView = 'events' | WorkerListFilter;
+
+/** Durations are shown in minutes, so a coarse tick is enough. */
+const LIVE_DURATION_TICK_MS = 15_000;
+
+function matchesWorkerFilter(
+  summary: WorkerAttendanceSummary,
+  filter: WorkerListFilter,
+): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'today':
+      return summary.checkInCount > 0;
+    default:
+      return summary.currentStatus === filter;
+  }
+}
 
 interface DaySection {
   title: string;
@@ -168,6 +204,8 @@ export function useActivityLog() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<ActivityFilter>('ALL');
+  const [managerView, setManagerView] = useState<ManagerView>('events');
+  const [searchQuery, setSearchQuery] = useState('');
   const [isClearSheetVisible, setIsClearSheetVisible] = useState(false);
   const [evacuationItems, setEvacuationItems] = useState<
     ActivityEvacuationItem[]
@@ -177,16 +215,16 @@ export function useActivityLog() {
     select: selectEntry,
     clear: closeEntry,
   } = useSelection<ActivityLogEntry>();
+  const {
+    selected: selectedWorkerId,
+    select: selectWorker,
+    clear: clearWorker,
+  } = useSelection<string>();
+  const { roster, reloadRoster } = useWorkerRoster(isManager);
+  const tick = useNow(LIVE_DURATION_TICK_MS);
 
-  const currentWorkerId = useMemo(() => {
-    if (authUser?.email) {
-      const cached = findCachedProfileByEmail(authUser.email);
-      if (cached) {
-        return cached.workerId;
-      }
-    }
-    return currentWorker.workerId;
-  }, [authUser?.email, currentWorker.workerId]);
+  const signedInWorkerId = useSignedInWorkerId();
+  const currentWorkerId = signedInWorkerId ?? currentWorker.workerId;
 
   const activityLog = useMemo(
     () =>
@@ -232,40 +270,152 @@ export function useActivityLog() {
     };
   }, [activeAlarmId, lastClearedAt, loadEvacuationItems, safeReportCount]);
 
-  const allSections = useMemo(() => groupByDay(activityLog), [activityLog]);
+  // A scan can land between ticks, so never let "now" trail the newest entry.
+  const now = Math.max(tick, activityLog[0]?.timestamp ?? 0);
+
+  /** Site-wide summaries. Always empty in worker mode. */
+  const workerSummaries = useMemo(() => {
+    if (!isManager) {
+      return [];
+    }
+    const rosterIds = new Set(roster.map(worker => worker.workerId));
+    return summarizeAttendance({
+      entries: activityLog,
+      roster,
+      attendanceByWorker,
+      now,
+    }).map(summary => ({
+      summary,
+      // Only rostered workers are expected on site, so only they can be absent.
+      isListed:
+        summary.currentStatus !== 'not_arrived' ||
+        rosterIds.has(summary.workerId),
+    }));
+  }, [activityLog, attendanceByWorker, isManager, now, roster]);
+
+  const listedWorkers = useMemo(
+    () =>
+      workerSummaries.filter(item => item.isListed).map(item => item.summary),
+    [workerSummaries],
+  );
+
+  /** The signed-in worker's own day. Null for managers. */
+  const shiftSummary = useMemo(
+    () =>
+      isManager
+        ? null
+        : summarizeWorkerDay({
+            worker: {
+              workerId: currentWorkerId,
+              name: currentWorkerId,
+              siteId: '',
+            },
+            entries: activityLog,
+            now,
+            attendanceStatus: attendanceByWorker[currentWorkerId],
+          }),
+    [activityLog, attendanceByWorker, currentWorkerId, isManager, now],
+  );
+
+  const searchedLog = useMemo(
+    () =>
+      isManager
+        ? activityLog.filter(entry =>
+            matchesAttendanceSearch(entry, searchQuery),
+          )
+        : activityLog,
+    [activityLog, isManager, searchQuery],
+  );
+  const searchedWorkers = useMemo(
+    () =>
+      listedWorkers.filter(summary =>
+        matchesAttendanceSearch(summary, searchQuery),
+      ),
+    [listedWorkers, searchQuery],
+  );
+
   const sections = useMemo(
     () =>
-      filter === 'ALL'
-        ? allSections
-        : groupByDay(activityLog.filter(entry => entry.action === filter)),
-    [activityLog, allSections, filter],
+      groupByDay(
+        filter === 'ALL'
+          ? searchedLog
+          : searchedLog.filter(entry => entry.action === filter),
+      ),
+    [filter, searchedLog],
+  );
+  const workerList = useMemo(
+    () =>
+      managerView === 'events'
+        ? []
+        : searchedWorkers.filter(summary =>
+            matchesWorkerFilter(summary, managerView),
+          ),
+    [managerView, searchedWorkers],
+  );
+
+  const workerCounts = useMemo(() => {
+    const count = (target: WorkerListFilter) =>
+      searchedWorkers.filter(summary => matchesWorkerFilter(summary, target))
+        .length;
+    return {
+      all: count('all'),
+      on_site: count('on_site'),
+      checked_out: count('checked_out'),
+      not_arrived: count('not_arrived'),
+      today: count('today'),
+    };
+  }, [searchedWorkers]);
+
+  const todayMovement = useMemo(
+    () =>
+      workerSummaries.reduce(
+        (totals, { summary }) => ({
+          arrivals: totals.arrivals + summary.checkInCount,
+          departures: totals.departures + summary.checkOutCount,
+        }),
+        { arrivals: 0, departures: 0 },
+      ),
+    [workerSummaries],
   );
 
   const checkInCount = useMemo(
-    () => activityLog.filter(entry => entry.action === 'CHECK_IN').length,
-    [activityLog],
+    () => searchedLog.filter(entry => entry.action === 'CHECK_IN').length,
+    [searchedLog],
   );
 
-  const checkedInCount = useMemo(() => {
-    if (isManager) {
-      return Object.values(attendanceByWorker).filter(
-        status => status === 'CHECKED_IN',
-      ).length;
-    }
-    return attendanceByWorker[currentWorkerId] === 'CHECKED_IN' ? 1 : 0;
-  }, [attendanceByWorker, currentWorkerId, isManager]);
+  const checkedInCount = shiftSummary
+    ? Number(shiftSummary.currentStatus === 'on_site')
+    : listedWorkers.filter(summary => matchesWorkerFilter(summary, 'on_site'))
+        .length;
 
-  const todayCount = useMemo(() => {
-    const today = formatDate(Date.now());
-    return activityLog.filter(entry => formatDate(entry.timestamp) === today)
-      .length;
-  }, [activityLog]);
+  // Managers count people; workers count their own scans.
+  const todayCount = shiftSummary
+    ? shiftSummary.checkInCount + shiftSummary.checkOutCount
+    : listedWorkers.filter(summary => matchesWorkerFilter(summary, 'today'))
+        .length;
+
+  const selectedWorker =
+    workerSummaries.find(({ summary }) => summary.workerId === selectedWorkerId)
+      ?.summary ?? null;
+
+  /** Summary cards open their full list, so drop any leftover narrowing. */
+  const openDrillDown = useCallback((view: ManagerView) => {
+    setManagerView(view);
+    setSearchQuery('');
+    setFilter('ALL');
+  }, []);
+
+  const closeDetails = useCallback(() => {
+    closeEntry();
+    clearWorker();
+  }, [clearWorker, closeEntry]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
       await useGateStore.persist.rehydrate();
       await useGateStore.getState().hydrateFromDatabase(authUser?.email);
+      await reloadRoster();
       const nextEvacuations = await loadEvacuationItems();
       setEvacuationItems(nextEvacuations);
       setStorageError(null);
@@ -278,15 +428,15 @@ export function useActivityLog() {
     } finally {
       setRefreshing(false);
     }
-  }, [authUser?.email, loadEvacuationItems, setStorageError]);
+  }, [authUser?.email, loadEvacuationItems, reloadRoster, setStorageError]);
 
   const openClearSheet = useCallback(() => setIsClearSheetVisible(true), []);
   const closeClearSheet = useCallback(() => setIsClearSheetVisible(false), []);
   const confirmClear = useCallback(() => {
     clearHistory();
-    setFilter('ALL');
+    openDrillDown('events');
     setIsClearSheetVisible(false);
-  }, [clearHistory]);
+  }, [clearHistory, openDrillDown]);
 
   return {
     role,
@@ -304,13 +454,27 @@ export function useActivityLog() {
     filter,
     setFilter,
     checkInCount,
-    checkOutCount: activityLog.length - checkInCount,
+    checkOutCount: searchedLog.length - checkInCount,
     isClearSheetVisible,
     openClearSheet,
     closeClearSheet,
     confirmClear,
-    selectedEntry,
+    selectedEntry:
+      isManager || selectedEntry?.workerId === currentWorkerId
+        ? selectedEntry
+        : null,
     selectEntry,
-    closeEntry,
+    closeDetails,
+    managerView: isManager ? managerView : ('events' as const),
+    setManagerView,
+    openDrillDown,
+    searchQuery,
+    setSearchQuery,
+    workerList,
+    workerCounts,
+    todayMovement,
+    shiftSummary,
+    selectedWorker,
+    selectWorker,
   };
 }

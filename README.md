@@ -23,6 +23,8 @@ GatePass is a React Native CLI + TypeScript mobile application for site access c
    - Persists attendance status and latest-first activity history using Zustand `persist` + `@react-native-async-storage/async-storage` so logs survive app restarts (capped at the latest 500 events).
    - If saved data cannot be read, the screen shows a storage error instead of loading forever.
    - Activity Log is its own tab, grouped by day (Today / Yesterday / date), with "On site now" and "Today" counters.
+   - Managers can tap a counter to open its worker list, search by name / worker ID / site, filter by status (including not arrived today) and open any worker's trips, hours and timeline. Workers see only their own shift summary.
+   - An accepted scan is also sent (QoS 1) to `gatepass-nashan/site-1/attendance/<workerId>`, so the worker's own phone updates live. The message holds the entry ID, worker ID, site, action and time. On the public practice broker anyone can read or publish on these topics, so production needs an authenticated broker with per-worker topic permissions.
 4. **Emergency Management & Edge Cases (`useAlarmStore`, `mqttService`, `EmergencyOverlay`)**
    - Connects over WebSockets to `wss://broker.hivemq.com:8884/mqtt` using `mqtt` with `buffer`, `process`, and `react-native-url-polyfill` loaded before `App` in `index.js`.
    - Subscribes to `gatepass-nashan/site-1/evacuation` and displays a full-screen evacuation modal when an alarm arrives.

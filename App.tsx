@@ -17,6 +17,7 @@ import { StatusBanner } from './src/components/status-banner';
 import { APP_CONFIG } from './src/constants/config';
 import { COLORS, SPACING } from './src/constants/theme';
 import { useNetworkStatus } from './src/hooks/use-network-status';
+import { useSignedInWorkerId } from './src/hooks/use-signed-in-worker-id';
 import { BottomTabNavigator } from './src/navigation/bottom-tab-navigator';
 import { ActivityLogScreen } from './src/screens/activity-log-screen';
 import { EmergencyScreen } from './src/screens/emergency-screen';
@@ -30,6 +31,10 @@ import {
   reconnectMQTT,
   triggerManagerEvacuation,
 } from './src/api/services/mqtt-service';
+import {
+  flushPendingAttendance,
+  listenForOwnAttendance,
+} from './src/api/services/attendance-sync-service';
 import { issueSiteEvacuationQrTokens } from './src/api/services/evacuation-qr-service';
 import { flushPendingMarkSafeQueue } from './src/api/services/mark-safe-queue-service';
 import {
@@ -65,6 +70,7 @@ export function App() {
     state => state.role ?? state.user?.role ?? 'worker',
   );
   const isManager = authRole === 'manager';
+  const signedInWorkerId = useSignedInWorkerId();
   const isRestoring = useAuthStore(state => state.isRestoring);
   const restoreSession = useAuthStore(state => state.restoreSession);
   const isAuthenticated = authUser !== null;
@@ -114,7 +120,10 @@ export function App() {
         await useAlarmStore.getState().hydrateFromDatabase();
       })
       .catch(error => {
-        console.error('Unable to initialize the local GatePass database.', error);
+        console.error(
+          'Unable to initialize the local GatePass database.',
+          error,
+        );
       });
   }, [restoreSession]);
 
@@ -209,6 +218,21 @@ export function App() {
     receiveSafeReport,
     setMqttStatus,
   ]);
+
+  // Workers receive their own gate scans live. Managers record scans here.
+  useEffect(() => {
+    if (!isAuthenticated || isManager || !signedInWorkerId) {
+      return;
+    }
+    return listenForOwnAttendance(signedInWorkerId);
+  }, [isAuthenticated, isManager, signedInWorkerId]);
+
+  // Send scans made while the broker was unreachable.
+  useEffect(() => {
+    if (isAuthenticated && mqttStatus === 'connected') {
+      flushPendingAttendance().catch(() => undefined);
+    }
+  }, [isAuthenticated, mqttStatus]);
 
   // Attach foreground, background-open, and killed-state push notification hooks
   // immediately on app mount so cold-start taps are never dropped before auth or

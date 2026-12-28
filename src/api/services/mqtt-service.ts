@@ -3,16 +3,19 @@ import { Buffer } from 'buffer';
 import mqtt, { MqttClient } from 'mqtt';
 import {
   APP_CONFIG,
+  getAttendanceTopic,
   getPresenceTopic,
   MQTT_TOPICS,
 } from '../../constants/config';
 import {
+  AttendancePayload,
   EvacuationPublishPayload,
   GateUnlockPayload,
   MarkSafePayload,
   MqttConnectionStatus,
   MqttIndicatorState,
   PresencePayload,
+  RawAttendancePayload,
   RawEvacuationPayload,
   RawMarkSafePayload,
 } from '../../types/gatepass';
@@ -279,6 +282,64 @@ export function subscribeToEvacuation(
   });
 }
 
+interface AttendanceSubscription {
+  topic: string;
+  onEntry: (payload: RawAttendancePayload) => void;
+}
+
+let attendanceSubscription: AttendanceSubscription | null = null;
+
+/** Scanned IDs are untrusted, so keep MQTT wildcards and separators out. */
+export function isAttendanceWorkerId(workerId: string): boolean {
+  return /^[\w-]{1,64}$/u.test(workerId);
+}
+
+/**
+ * Best effort: a failure here must not change the alarm connection status.
+ * Runs again on every reconnect.
+ */
+function subscribeAttendanceTopic(client: MqttClient | null): void {
+  if (client?.connected && attendanceSubscription) {
+    client.subscribe(attendanceSubscription.topic, { qos: 1 }, () => undefined);
+  }
+}
+
+/** Receives one worker's scans. Returns a function that stops listening. */
+export function subscribeToAttendance(
+  workerId: string,
+  onEntry: AttendanceSubscription['onEntry'],
+): () => void {
+  if (!isAttendanceWorkerId(workerId)) {
+    return () => undefined;
+  }
+  const subscription = { topic: getAttendanceTopic(workerId), onEntry };
+  attendanceSubscription = subscription;
+  subscribeAttendanceTopic(clientInstance);
+  return () => {
+    if (attendanceSubscription === subscription) {
+      attendanceSubscription = null;
+    }
+  };
+}
+
+function handleAttendanceMessage(topic: string, rawText: string): void {
+  if (attendanceSubscription?.topic !== topic) {
+    return;
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawText);
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      !Array.isArray(parsed)
+    ) {
+      attendanceSubscription.onEntry(parsed as RawAttendancePayload);
+    }
+  } catch {
+    // Ignore malformed JSON payloads on the attendance topic.
+  }
+}
+
 function publishOnlinePresence(client: MqttClient, clientId: string): void {
   if (!client.connected) {
     return;
@@ -382,6 +443,7 @@ export function connectMQTT(
       }
       currentCallbacks?.onStatusChange('connected', null);
       subscribeToEvacuation(client);
+      subscribeAttendanceTopic(client);
       publishOnlinePresence(client, clientId);
     });
 
@@ -468,6 +530,7 @@ export function connectMQTT(
       }
 
       if (topic !== MQTT_TOPICS.evacuation) {
+        handleAttendanceMessage(topic, messageBuffer.toString());
         return;
       }
 
@@ -565,6 +628,25 @@ export async function publishMarkSafe(
   }
   await publishQos1(MQTT_TOPICS.safe, JSON.stringify(payload), false);
   return payload;
+}
+
+/** Sends one accepted scan to the scanned worker's own topic (QoS 1). */
+export async function publishAttendance({
+  id,
+  workerId,
+  siteId,
+  action,
+  timestamp,
+}: AttendancePayload): Promise<void> {
+  // Built field by field so the worker's name never reaches the broker.
+  const payload: AttendancePayload = {
+    id,
+    workerId,
+    siteId,
+    action,
+    timestamp,
+  };
+  await publishQos1(getAttendanceTopic(workerId), JSON.stringify(payload));
 }
 
 export async function publishEvacuationTrigger(input: {
@@ -752,5 +834,6 @@ export function disconnectMQTT(): void {
  */
 export function resetMqttServiceForTests(): void {
   disconnectMQTT();
+  attendanceSubscription = null;
   cachedClientIds.clear();
 }

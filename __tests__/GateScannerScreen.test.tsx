@@ -45,6 +45,11 @@ jest.mock(
   () => require('react-native-safe-area-context/jest/mock').default,
 );
 
+jest.mock('mqtt', () => ({
+  __esModule: true,
+  default: { connect: jest.fn() },
+}));
+
 jest.mock('../src/components/bottom-sheet', () => {
   const ReactLib = require('react');
   const { Text, View } = require('react-native');

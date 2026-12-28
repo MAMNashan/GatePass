@@ -8,35 +8,55 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { ActivityLogEntry } from '../types/gatepass';
+import {
+  cleanWorkerName,
+  WorkerAttendanceSummary,
+} from '../utils/attendance-summary';
 import { formatDate, formatTime } from '../utils/date-formatter';
 import { AppButton } from './app-button';
 import { BottomSheet } from './bottom-sheet';
 import { Icon } from './icon';
 import { ListRow } from './list-row';
 import { StatusBadge } from './status-badge';
+import { WorkerAttendanceDetail } from './worker-attendance-detail';
 
 interface ActivityDetailSheetProps {
   entry: ActivityLogEntry | null;
   onClose: () => void;
+  /** Manager only: shows this worker's day in place of the event. */
+  worker?: WorkerAttendanceSummary | null;
+  /** Manager only: opens the attendance of the worker behind the event. */
+  onViewWorker?: (workerId: string) => void;
 }
 
-/** Read-only details for one attendance event (Activity and Scanner). */
+/**
+ * Read-only details for one attendance event (Activity and Scanner), or for
+ * one worker's day. Both share a single modal because iOS can drop a modal
+ * that is presented while another one is closing.
+ */
 export function ActivityDetailSheet({
   entry,
   onClose,
+  worker = null,
+  onViewWorker,
 }: ActivityDetailSheetProps) {
   const isCheckIn = entry?.action === 'CHECK_IN';
   const tint = isCheckIn ? COLORS.success : COLORS.primary;
   const displayName =
-    entry?.workerName?.replace(' (Sample)', '') ?? entry?.workerId ?? '';
+    cleanWorkerName(entry?.workerName ?? '') || (entry?.workerId ?? '');
 
   return (
     <BottomSheet
-      visible={entry !== null}
+      visible={entry !== null || worker !== null}
       onClose={onClose}
-      testID="activity-detail-sheet"
+      testID={worker ? 'worker-attendance-sheet' : 'activity-detail-sheet'}
     >
-      {entry ? (
+      {worker ? (
+        <>
+          <WorkerAttendanceDetail summary={worker} />
+          <AppButton label="Done" onPress={onClose} />
+        </>
+      ) : entry ? (
         <>
           <View style={styles.hero}>
             <View
@@ -85,6 +105,17 @@ export function ActivityDetailSheet({
               badge="Allowed"
               badgeTone="success"
             />
+            {onViewWorker ? (
+              <>
+                <View style={styles.divider} />
+                <ListRow
+                  icon="user"
+                  title="View worker attendance"
+                  subtitle="Today’s trips, hours and timeline"
+                  onPress={() => onViewWorker(entry.workerId)}
+                />
+              </>
+            ) : null}
           </View>
 
           <AppButton label="Done" onPress={onClose} />

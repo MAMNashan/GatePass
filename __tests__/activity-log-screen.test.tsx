@@ -50,7 +50,24 @@ function createActivityLogState(
     confirmClear: jest.fn(),
     selectedEntry: null,
     selectEntry: jest.fn(),
-    closeEntry: jest.fn(),
+    closeDetails: jest.fn(),
+    managerView: 'events',
+    setManagerView: jest.fn(),
+    openDrillDown: jest.fn(),
+    searchQuery: '',
+    setSearchQuery: jest.fn(),
+    workerList: [],
+    workerCounts: {
+      all: 0,
+      on_site: 0,
+      checked_out: 0,
+      not_arrived: 0,
+      today: 0,
+    },
+    todayMovement: { arrivals: 0, departures: 0 },
+    shiftSummary: null,
+    selectedWorker: null,
+    selectWorker: jest.fn(),
     ...overrides,
   };
 }
@@ -264,13 +281,13 @@ describe('ActivityLogScreen states', () => {
   });
 
   test('shows the detail sheet for the selected entry and closes it', async () => {
-    const closeEntry = jest.fn();
+    const closeDetails = jest.fn();
     jest.mocked(useActivityLog).mockReturnValue(
       createActivityLogState({
         activityLog: [entry],
         sections: [{ title: 'Today', data: [entry] }],
         selectedEntry: entry,
-        closeEntry,
+        closeDetails,
       }),
     );
 
@@ -283,7 +300,7 @@ describe('ActivityLogScreen states', () => {
     await ReactTestRenderer.act(async () => {
       doneButton.props.onPress();
     });
-    expect(closeEntry).toHaveBeenCalledTimes(1);
+    expect(closeDetails).toHaveBeenCalledTimes(1);
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();
