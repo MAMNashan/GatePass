@@ -11,6 +11,12 @@ import {
   shareAttendanceEntry,
 } from '../src/api/services/attendance-sync-service';
 import {
+  listenForSiteOccupancy,
+  parseSiteOccupancy,
+  resetSiteOccupancyForTests,
+  shareSiteOccupancy,
+} from '../src/api/services/site-occupancy-service';
+import {
   connectMQTT,
   resetMqttServiceForTests,
 } from '../src/api/services/mqtt-service';
@@ -111,6 +117,7 @@ function attendanceMessages() {
 beforeEach(async () => {
   resetMqttServiceForTests();
   resetAttendanceSyncForTests();
+  resetSiteOccupancyForTests();
   onStatusChange.mockClear();
   client = createClient();
   jest.mocked(mqtt.connect).mockReturnValue(client as unknown as MqttClient);
@@ -215,10 +222,10 @@ describe('receiving scans', () => {
   });
 
   test('orders late arrivals by scan time and ignores repeats', async () => {
-    const { receiveAttendanceEntry } = useGateStore.getState();
-    receiveAttendanceEntry(scan('out', 'CHECK_OUT', START));
-    receiveAttendanceEntry(scan('in', 'CHECK_IN', START - 1_000));
-    receiveAttendanceEntry(scan('out', 'CHECK_OUT', START));
+    const { receiveAttendanceEntries } = useGateStore.getState();
+    receiveAttendanceEntries([scan('out', 'CHECK_OUT', START)]);
+    receiveAttendanceEntries([scan('in', 'CHECK_IN', START - 1_000)]);
+    receiveAttendanceEntries([scan('out', 'CHECK_OUT', START)]);
 
     const { activityLog, attendanceByWorker } = useGateStore.getState();
     expect(activityLog.map(entry => entry.id)).toEqual(['out', 'in']);
@@ -264,16 +271,16 @@ test('worker Activity follows check-in and check-out without a refresh', async (
     });
 
   expect(text()).toContain('Not arrived');
-  expect(text()).toContain('0 On site now');
+  expect(text()).toContain('— On site now — Today 0 All events');
 
   await deliver(scan('in', 'CHECK_IN', START));
   expect(text()).toContain('Still on site');
-  expect(text()).toContain('1 On site now 1 Today');
+  expect(text()).toContain('1 All events');
   expect(text()).toContain('Checked in');
 
   await deliver(scan('out', 'CHECK_OUT', START + 1_000));
   expect(text()).not.toContain('Still on site');
-  expect(text()).toContain('0 On site now 2 Today');
+  expect(text()).toContain('2 All events');
   expect(text()).toContain('Checked out');
 
   // Another worker's scan is dropped, whichever topic it arrives on.
@@ -286,6 +293,140 @@ test('worker Activity follows check-in and check-out without a refresh', async (
     tree.unmount();
   });
   stop();
+});
+
+describe('site totals', () => {
+  const totals = () =>
+    client.publish.mock.calls.filter(
+      ([topic]) => topic === MQTT_TOPICS.occupancy,
+    );
+  const latestTotals = () => JSON.parse(totals()[totals().length - 1][1]);
+  const scanPass = (workerId: string, now: number) =>
+    useGateStore
+      .getState()
+      .recordAccessScan(createQrPassPayload(workerId, 'SITE-1', now), now);
+
+  test('worker cards follow every scan and match the manager', async () => {
+    await connect();
+    const stopSharing = shareSiteOccupancy();
+    const stopListening = listenForSiteOccupancy();
+    // The manager's scans happen on "another phone": record what it sends.
+    scanPass('W001', START);
+    const first = totals()[0][1];
+    scanPass('W002', START + 1);
+    const second = totals()[1][1];
+    scanPass('W001', START + 2);
+    const third = totals()[2][1];
+    stopSharing();
+    expect(totals()).toHaveLength(3);
+    expect(totals()[0][2]).toEqual({ qos: 1, retain: true });
+
+    const signIn = (role: 'manager' | 'worker', email: string) =>
+      useAuthStore.setState({
+        user: { id: email, email, name: 'Someone', role },
+        role,
+      });
+    const cards = (tree: ReactTestRenderer.ReactTestRenderer) =>
+      ['On site now', 'Today', 'All events'].map(label => {
+        const [tile] = tree.root.findAll(node =>
+          String(node.props.accessibilityLabel).startsWith(`${label}, `),
+        );
+        return tile.props;
+      });
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    const render = () =>
+      ReactTestRenderer.act(async () => {
+        tree = ReactTestRenderer.create(<ActivityLogScreen />);
+      });
+    const unmount = () =>
+      ReactTestRenderer.act(async () => {
+        tree.unmount();
+      });
+
+    signIn('manager', 'site.manager@example.com');
+    await render();
+    const managerLabels = cards(tree)
+      .slice(0, 2)
+      .map(card => card.accessibilityLabel);
+    expect(managerLabels).toEqual(['On site now, 1', 'Today, 2']);
+    await unmount();
+
+    // A worker phone: no site log, only what the broker delivers.
+    resetSiteOccupancyForTests();
+    useGateStore.setState({ activityLog: [], attendanceByWorker: {} });
+    signIn('worker', 'priya.nair@example.com');
+    await render();
+    const seen: string[][] = [];
+    for (const body of [first, second, third, first]) {
+      await ReactTestRenderer.act(async () => {
+        client.emit('message', MQTT_TOPICS.occupancy, Buffer.from(body), {});
+      });
+      seen.push(cards(tree).map(card => card.accessibilityLabel));
+    }
+    expect(seen).toEqual([
+      ['On site now, 1', 'Today, 1', 'All events, 0'],
+      ['On site now, 2', 'Today, 2', 'All events, 0'],
+      [...managerLabels, 'All events, 0'],
+      // A repeated old message changes nothing.
+      [...managerLabels, 'All events, 0'],
+    ]);
+    for (const card of cards(tree)) {
+      expect(card.onPress).toBeUndefined();
+      expect(card.accessibilityRole).toBeUndefined();
+    }
+    await unmount();
+    stopListening();
+  });
+
+  test('sends numbers only', async () => {
+    await connect();
+    const stop = shareSiteOccupancy();
+    scanPass('W001', START);
+    stop();
+    expect(latestTotals()).toEqual({
+      onSite: 1,
+      checkedInToday: 1,
+      asOf: START,
+      countedAt: expect.any(Number),
+    });
+    expect(
+      parseSiteOccupancy({ ...latestTotals(), workerIds: ['W001'] } as object),
+    ).not.toHaveProperty('workerIds');
+  });
+
+  test('a phone without scans never resets the site totals', async () => {
+    await connect();
+    await useGateStore.getState().hydrateFromDatabase();
+    // Only the sample history is saved here.
+    expect(useGateStore.getState().activityLog.length).toBeGreaterThan(0);
+    shareSiteOccupancy()();
+    expect(totals()).toHaveLength(0);
+  });
+
+  test('shares current totals after a reconnect and after clearing', async () => {
+    scanPass('W001', START);
+    await connect();
+    const stop = shareSiteOccupancy();
+    expect(latestTotals()).toMatchObject({ onSite: 1, checkedInToday: 1 });
+
+    useGateStore.getState().clearHistory();
+    stop();
+    expect(latestTotals()).toMatchObject({ onSite: 0, checkedInToday: 0 });
+  });
+
+  test('rejects malformed totals', () => {
+    const valid = { onSite: 1, checkedInToday: 1, asOf: 5, countedAt: 5 };
+    expect(parseSiteOccupancy(valid, 10)).toEqual(valid);
+    for (const change of [
+      { onSite: -1 },
+      { onSite: 1.5 },
+      { checkedInToday: '1' },
+      { asOf: 6 },
+      { countedAt: 60 * 60_000 },
+    ]) {
+      expect(parseSiteOccupancy({ ...valid, ...change }, 10)).toBeNull();
+    }
+  });
 });
 
 describe('loading saved history', () => {

@@ -35,6 +35,11 @@ import {
   flushPendingAttendance,
   listenForOwnAttendance,
 } from './src/api/services/attendance-sync-service';
+import {
+  listenForSiteAttendance,
+  shareSiteAttendance,
+} from './src/api/services/manager-sync-service';
+import { listenForSiteOccupancy } from './src/api/services/site-occupancy-service';
 import { issueSiteEvacuationQrTokens } from './src/api/services/evacuation-qr-service';
 import { flushPendingMarkSafeQueue } from './src/api/services/mark-safe-queue-service';
 import {
@@ -219,13 +224,42 @@ export function App() {
     setMqttStatus,
   ]);
 
-  // Workers receive their own gate scans live. Managers record scans here.
+  // Workers receive their own gate scans live, and nobody else's.
   useEffect(() => {
     if (!isAuthenticated || isManager || !signedInWorkerId) {
       return;
     }
     return listenForOwnAttendance(signedInWorkerId);
   }, [isAuthenticated, isManager, signedInWorkerId]);
+
+  // Workers follow the site totals (numbers only, never who is on site).
+  useEffect(() => {
+    if (!isAuthenticated || isManager) {
+      return;
+    }
+    return listenForSiteOccupancy();
+  }, [isAuthenticated, isManager]);
+
+  // Manager phones merge each other's scans.
+  useEffect(() => {
+    if (!isAuthenticated || !isManager) {
+      return;
+    }
+    return listenForSiteAttendance();
+  }, [isAuthenticated, isManager]);
+
+  // Managers share the scan log and totals on every (re)connect and change.
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      !isManager ||
+      !hasHydrated ||
+      mqttStatus !== 'connected'
+    ) {
+      return;
+    }
+    return shareSiteAttendance();
+  }, [hasHydrated, isAuthenticated, isManager, mqttStatus]);
 
   // Send scans made while the broker was unreachable.
   useEffect(() => {

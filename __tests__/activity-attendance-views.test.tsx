@@ -11,6 +11,7 @@ import { WorkerAvatar } from '../src/components/worker-avatar';
 import { ActivityLogScreen } from '../src/screens/activity-log-screen';
 import { useAuthStore } from '../src/store/use-auth-store';
 import { useGateStore } from '../src/store/use-gate-store';
+import { useSiteOccupancyStore } from '../src/store/use-site-occupancy-store';
 import { UserRole } from '../src/types/auth';
 import { ActivityLogEntry, AttendanceAction } from '../src/types/gatepass';
 
@@ -108,6 +109,7 @@ function listedWorkers(): string[] {
 }
 
 beforeEach(async () => {
+  useSiteOccupancyStore.getState().resetOccupancy();
   jest.spyOn(Date, 'now').mockReturnValue(NOW);
   clearProfileCacheForTests();
   await resetDatabaseForTests();
@@ -174,7 +176,7 @@ describe('manager activity view', () => {
     const avatars = (status: string) =>
       tree.root
         .findAll(
-          node => node.type === WorkerAvatar && node.props.status === status,
+          node => node.type === WorkerAvatar && node.props.indicator === status,
         )
         .map(node => node.findByType(Text).props.children);
 
@@ -185,6 +187,82 @@ describe('manager activity view', () => {
     // The sheet header repeats the avatar.
     await press('View Alex Perera attendance');
     expect(avatars('on_site')).toEqual(['AP', 'AP']);
+  });
+
+  test('event rows and the detail sheet show the scanned worker', async () => {
+    const avatars = () =>
+      tree.root.findAllByType(WorkerAvatar).map(node => ({
+        initials: node.findByType(Text).props.children,
+        indicator: node.props.indicator,
+        size: node.props.size,
+      }));
+
+    // Newest first, including yesterday's entries.
+    expect(
+      avatars().map(({ initials, indicator }) => `${initials} ${indicator}`),
+    ).toEqual([
+      'AP CHECK_IN',
+      'AP CHECK_OUT',
+      'MS CHECK_OUT',
+      'MS CHECK_IN',
+      'AP CHECK_IN',
+      'PN CHECK_OUT',
+      'PN CHECK_IN',
+    ]);
+
+    await press('View Priya Nair details');
+    expect(avatars()).toContainEqual({
+      initials: 'PN',
+      indicator: 'CHECK_OUT',
+      size: 80,
+    });
+  });
+
+  test('suggests workers from two characters and opens their sheet', async () => {
+    const suggestions = () =>
+      tree.root.findAll(
+        node => /^Open .+ attendance$/.test(node.props.accessibilityLabel),
+        { deep: false },
+      );
+
+    await search('p');
+    expect(suggestions()).toHaveLength(0);
+    await search(' p ');
+    expect(suggestions()).toHaveLength(0);
+
+    await search('pr');
+    const [priya, ...others] = suggestions();
+    expect(others).toHaveLength(0);
+    expect(priya.findByType(WorkerAvatar).props.name).toBe('Priya Nair');
+    const content = priya.findAllByType(Text).map(node => node.props.children);
+    expect(content).toEqual([
+      'PN',
+      'Priya Nair',
+      'W004 · SITE-1',
+      'Not arrived',
+    ]);
+
+    await search('W002');
+    expect(suggestions()).toHaveLength(1);
+    // Every rostered worker except Liam is on SITE-1; the list is capped.
+    await search('site-1');
+    expect(suggestions()).toHaveLength(5);
+    expect(getText()).toContain('Showing 5 of 7');
+
+    await search('alex');
+    await press('Open Alex Perera attendance');
+    expect(getText()).toContain('Today’s timeline');
+    expect(
+      tree.root.findAllByProps({ testID: 'worker-attendance-sheet' }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  test('clears a search that matches nothing', async () => {
+    await search('nobody');
+    expect(getText()).toContain('No matches');
+    await press('Clear search');
+    expect(tree.root.findByType(TextInput).props.value).toBe('');
+    expect(getText()).toContain('Alex Perera');
   });
 
   test('searches by name, worker ID and site', async () => {
@@ -270,10 +348,37 @@ describe('worker activity view', () => {
       expect(text).not.toContain(hidden);
     }
     expect(tree.root.findAllByType(TextInput)).toHaveLength(0);
-    // Alex is on site, but Maya's own tile must not count them.
+    const [avatar] = tree.root.findAllByType(WorkerAvatar);
+    expect(avatar.props).toMatchObject({
+      name: 'Maya Silva',
+      indicator: 'checked_out',
+      showPortrait: true,
+    });
+    // Totals for the site come from the manager; until then none are guessed.
     expect(
-      tree.root.findAllByProps({ accessibilityLabel: 'On site now, 1' }),
-    ).toHaveLength(0);
+      tree.root.findAllByProps({
+        accessibilityLabel: 'On site now, not available yet',
+      }).length,
+    ).toBeGreaterThan(0);
+    await ReactTestRenderer.act(async () => {
+      useSiteOccupancyStore.getState().receiveOccupancy({
+        onSite: 4,
+        checkedInToday: 6,
+        asOf: NOW,
+        countedAt: NOW,
+      });
+    });
+    // Site totals, next to Maya's own check-in and check-out.
+    for (const label of ['On site now, 4', 'Today, 6', 'All events, 2']) {
+      const tiles = tree.root.findAllByProps({ accessibilityLabel: label });
+      expect(tiles.length).toBeGreaterThan(0);
+      for (const tile of tiles) {
+        expect(tile.props.onPress).toBeUndefined();
+        expect(tile.props.onClick).toBeUndefined();
+        expect(tile.props.accessibilityRole).toBeUndefined();
+      }
+    }
+    expect(listedWorkers()).toEqual([]);
 
     await press('View Maya Silva details');
     expect(getText()).not.toContain('View worker attendance');

@@ -234,6 +234,17 @@ export function summarizeAttendance({
     .sort((a, b) => a.workerName.localeCompare(b.workerName));
 }
 
+/** Headcounts behind the "On site now" and "Today" cards. */
+export function countOccupancy(summaries: readonly WorkerAttendanceSummary[]): {
+  onSite: number;
+  checkedInToday: number;
+} {
+  return {
+    onSite: summaries.filter(item => item.currentStatus === 'on_site').length,
+    checkedInToday: summaries.filter(item => item.checkInCount > 0).length,
+  };
+}
+
 /** Case-insensitive match on worker name, worker ID or site. */
 export function matchesAttendanceSearch(
   target: { workerId: string; workerName?: string; siteId: string },

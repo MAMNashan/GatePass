@@ -32,7 +32,7 @@ export function WorkerAttendanceRow({
         pressed && styles.pressed,
       ]}
     >
-      <WorkerAvatar name={workerName} status={summary.currentStatus} />
+      <WorkerAvatar name={workerName} indicator={summary.currentStatus} />
       <View style={styles.copy}>
         <Text style={styles.name} numberOfLines={1}>
           {workerName}

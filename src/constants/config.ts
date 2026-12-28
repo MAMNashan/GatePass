@@ -36,6 +36,10 @@ export const MQTT_TOPICS = {
   gateUnlock: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/gate/unlock`,
   presencePrefix: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/presence`,
   attendancePrefix: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/attendance`,
+  occupancy: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/occupancy`,
+  // Manager phones only: these carry every worker's scans.
+  attendanceFeed: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/manager/attendance-feed`,
+  attendanceLog: `gatepass-${APP_CONFIG.MQTT_PROJECT_ID}/${APP_CONFIG.MQTT_SITE_SEGMENT}/manager/attendance-log`,
 } as const;
 
 export function getPresenceTopic(clientId: string): string {

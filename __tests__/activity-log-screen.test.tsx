@@ -56,6 +56,7 @@ function createActivityLogState(
     openDrillDown: jest.fn(),
     searchQuery: '',
     setSearchQuery: jest.fn(),
+    searchSuggestions: [],
     workerList: [],
     workerCounts: {
       all: 0,

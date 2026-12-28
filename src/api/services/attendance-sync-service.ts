@@ -4,52 +4,62 @@ import { ActivityLogEntry, RawAttendancePayload } from '../../types/gatepass';
 import {
   isAttendanceWorkerId,
   publishAttendance,
+  publishAttendanceFeed,
   subscribeToAttendance,
 } from './mqtt-service';
 
-const MAX_PENDING_ENTRIES = 100;
+const MAX_PENDING_SCANS = 200;
 /** Tolerated clock difference between the scanning and receiving phones. */
 const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 
-/** Scans not yet accepted by the broker. In memory only. */
-let pendingEntries: ActivityLogEntry[] = [];
+interface PendingScan {
+  entry: ActivityLogEntry;
+  publish: (entry: ActivityLogEntry) => Promise<void>;
+}
+
+/** Messages not yet accepted by the broker. In memory only. */
+let pendingScans: PendingScan[] = [];
 
 /**
- * Sends waiting scans, oldest first. Entries go back in the queue if the
- * broker is unreachable; receivers ignore repeats by entry ID.
+ * Sends waiting scans, oldest first. They go back in the queue if the broker
+ * is unreachable; receivers ignore repeats by entry ID.
  */
 export async function flushPendingAttendance(): Promise<void> {
-  const batch = pendingEntries;
-  pendingEntries = [];
+  const batch = pendingScans;
+  pendingScans = [];
   await Promise.all(
-    batch.map(entry =>
-      publishAttendance(entry).catch(() => {
-        pendingEntries = [...pendingEntries, entry].slice(-MAX_PENDING_ENTRIES);
+    batch.map(scan =>
+      scan.publish(scan.entry).catch(() => {
+        pendingScans = [...pendingScans, scan].slice(-MAX_PENDING_SCANS);
       }),
     ),
   );
 }
 
-/** Tells the scanned worker's own phone about an accepted scan. */
+/** Tells the scanned worker's phone and the other managers about a scan. */
 export function shareAttendanceEntry(entry: ActivityLogEntry): Promise<void> {
   if (!isAttendanceWorkerId(entry.workerId)) {
     return Promise.resolve();
   }
-  pendingEntries = [...pendingEntries, entry].slice(-MAX_PENDING_ENTRIES);
+  pendingScans = [
+    ...pendingScans,
+    { entry, publish: publishAttendance },
+    { entry, publish: publishAttendanceFeed },
+  ].slice(-MAX_PENDING_SCANS);
   return flushPendingAttendance();
 }
 
-/** Returns null unless the message is a valid scan for `workerId`. */
-export function parseAttendancePayload(
+/** Returns null unless the message is a valid scan. */
+export function parseAttendanceEntry(
   payload: RawAttendancePayload,
-  workerId: string,
   now: number = Date.now(),
 ): ActivityLogEntry | null {
-  const { id, siteId, action, timestamp } = payload;
+  const { id, workerId, siteId, action, timestamp } = payload;
   if (
-    payload.workerId !== workerId ||
     typeof id !== 'string' ||
     !id ||
+    typeof workerId !== 'string' ||
+    !isAttendanceWorkerId(workerId) ||
     typeof siteId !== 'string' ||
     !siteId ||
     (action !== 'CHECK_IN' && action !== 'CHECK_OUT') ||
@@ -71,16 +81,26 @@ export function parseAttendancePayload(
   };
 }
 
+/** Returns null unless the message is a valid scan of `workerId`. */
+export function parseAttendancePayload(
+  payload: RawAttendancePayload,
+  workerId: string,
+  now: number = Date.now(),
+): ActivityLogEntry | null {
+  const entry = parseAttendanceEntry(payload, now);
+  return entry?.workerId === workerId ? entry : null;
+}
+
 /** Applies scans of this worker, made on a manager's phone, as they arrive. */
 export function listenForOwnAttendance(workerId: string): () => void {
   return subscribeToAttendance(workerId, payload => {
     const entry = parseAttendancePayload(payload, workerId);
     if (entry) {
-      useGateStore.getState().receiveAttendanceEntry(entry);
+      useGateStore.getState().receiveAttendanceEntries([entry]);
     }
   });
 }
 
 export function resetAttendanceSyncForTests(): void {
-  pendingEntries = [];
+  pendingScans = [];
 }

@@ -40,8 +40,8 @@ function scheduleGateDbFlush(): Promise<void> {
       .then(async () => {
         while (pendingClear || pendingScans.length > 0) {
           if (pendingClear) {
+            // Scans queued before the clear are already gone; keep newer ones.
             pendingClear = false;
-            pendingScans = [];
             await checkInOutHistoryRepository.clearAll().catch(() => undefined);
             continue;
           }
@@ -102,8 +102,8 @@ export interface GateState {
   setCurrentWorker: (worker: EmployeeProfile) => void;
   hydrateFromDatabase: (workerEmail?: string) => Promise<void>;
   recordAccessScan: (payload: QrPassPayload, now?: number) => ActivityLogEntry;
-  /** Adds a scan of this worker made on another phone. Repeats are ignored. */
-  receiveAttendanceEntry: (entry: ActivityLogEntry) => void;
+  /** Merges scans made on other phones. Repeats are ignored by entry ID. */
+  receiveAttendanceEntries: (entries: readonly ActivityLogEntry[]) => void;
   getWorkerStatus: (workerId: string) => AttendanceStatus;
   clearHistory: () => void;
   setHasHydrated: (hydrated: boolean) => void;
@@ -242,30 +242,41 @@ export const useGateStore = create<GateState>()(
         return entry;
       },
 
-      receiveAttendanceEntry: (entry: ActivityLogEntry) => {
+      receiveAttendanceEntries: (entries: readonly ActivityLogEntry[]) => {
         const { activityLog, attendanceByWorker } = get();
-        if (activityLog.some(item => item.id === entry.id)) {
+        const knownIds = new Set(activityLog.map(entry => entry.id));
+        const unseen = new Map(
+          entries
+            .filter(entry => !knownIds.has(entry.id))
+            .map(entry => [entry.id, entry]),
+        );
+
+        // Messages can arrive late, so place entries by scan time. The ID
+        // settles ties, so every phone keeps the same entries at the cap.
+        const nextLog = [...unseen.values(), ...activityLog]
+          .sort((a, b) => b.timestamp - a.timestamp || (a.id < b.id ? 1 : -1))
+          .slice(0, MAX_ACTIVITY_LOG_ENTRIES);
+        const added = nextLog.filter(entry => unseen.has(entry.id));
+        if (added.length === 0) {
           return;
         }
 
-        // Queued messages can arrive late, so place the entry by scan time.
-        const nextLog = [entry, ...activityLog]
-          .sort((a, b) => b.timestamp - a.timestamp)
-          .slice(0, MAX_ACTIVITY_LOG_ENTRIES);
-        const latest = nextLog.find(item => item.workerId === entry.workerId);
-        set({
-          activityLog: nextLog,
-          attendanceByWorker: latest
-            ? {
-                ...attendanceByWorker,
-                [entry.workerId]:
-                  latest.action === 'CHECK_IN' ? 'CHECKED_IN' : 'CHECKED_OUT',
-              }
-            : attendanceByWorker,
-        });
+        const nextAttendance = { ...attendanceByWorker };
+        for (const { workerId } of added) {
+          const latest = nextLog.find(item => item.workerId === workerId);
+          nextAttendance[workerId] =
+            latest?.action === 'CHECK_IN' ? 'CHECKED_IN' : 'CHECKED_OUT';
+        }
+        set({ activityLog: nextLog, attendanceByWorker: nextAttendance });
 
         gateRevision += 1;
-        pendingScans.push({ entry, payload: null, scannedAt: entry.timestamp });
+        pendingScans.push(
+          ...added.map(entry => ({
+            entry,
+            payload: null,
+            scannedAt: entry.timestamp,
+          })),
+        );
         scheduleGateDbFlush().catch(() => undefined);
       },
 

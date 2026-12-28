@@ -2,13 +2,17 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { ActivityLogEntry } from '../types/gatepass';
+import { cleanWorkerName } from '../utils/attendance-summary';
 import { formatDate, formatTime } from '../utils/date-formatter';
 import { Icon } from './icon';
+import { WorkerAvatar } from './worker-avatar';
 
 interface ActivityRowProps {
   entry: ActivityLogEntry;
   showDate?: boolean;
   isFirst?: boolean;
+  /** Shows who was scanned, for lists that mix workers. */
+  showAvatar?: boolean;
   /** When set, the row becomes pressable (e.g. to open entry details). */
   onPress?: () => void;
 }
@@ -18,31 +22,35 @@ export function ActivityRow({
   entry,
   showDate = false,
   isFirst = false,
+  showAvatar = false,
   onPress,
 }: ActivityRowProps) {
   const isCheckIn = entry.action === 'CHECK_IN';
   const tint = isCheckIn ? COLORS.success : COLORS.primary;
-  const displayName =
-    entry.workerName?.replace(' (Sample)', '') ?? entry.workerId;
+  const displayName = cleanWorkerName(entry.workerName ?? '') || entry.workerId;
 
   const content = (
     <View style={[styles.row, !isFirst && styles.divider]}>
-      <View
-        style={[
-          styles.iconCircle,
-          {
-            backgroundColor: isCheckIn
-              ? COLORS.successLight
-              : COLORS.primaryLight,
-          },
-        ]}
-      >
-        <Icon
-          name={isCheckIn ? 'checkIn' : 'checkOut'}
-          size={18}
-          color={tint}
-        />
-      </View>
+      {showAvatar ? (
+        <WorkerAvatar name={displayName} indicator={entry.action} />
+      ) : (
+        <View
+          style={[
+            styles.iconCircle,
+            {
+              backgroundColor: isCheckIn
+                ? COLORS.successLight
+                : COLORS.primaryLight,
+            },
+          ]}
+        >
+          <Icon
+            name={isCheckIn ? 'checkIn' : 'checkOut'}
+            size={18}
+            color={tint}
+          />
+        </View>
+      )}
 
       <View style={styles.middle}>
         <Text style={styles.name} numberOfLines={1}>

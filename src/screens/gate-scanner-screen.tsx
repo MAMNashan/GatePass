@@ -300,6 +300,7 @@ export function GateScannerScreen({
               <ActivityRow
                 key={entry.id}
                 entry={entry}
+                showAvatar
                 isFirst={index === 0}
                 onPress={() => selectEntry(entry)}
               />

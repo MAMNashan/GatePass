@@ -1,12 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import {
-  COLORS,
-  RADIUS,
-  SPACING,
-  SURFACES,
-  TYPOGRAPHY,
-} from '../constants/theme';
+import { COLORS, SPACING, SURFACES, TYPOGRAPHY } from '../constants/theme';
 import { ActivityLogEntry } from '../types/gatepass';
 import {
   cleanWorkerName,
@@ -15,10 +9,10 @@ import {
 import { formatDate, formatTime } from '../utils/date-formatter';
 import { AppButton } from './app-button';
 import { BottomSheet } from './bottom-sheet';
-import { Icon } from './icon';
 import { ListRow } from './list-row';
 import { StatusBadge } from './status-badge';
 import { WorkerAttendanceDetail } from './worker-attendance-detail';
+import { WorkerAvatar } from './worker-avatar';
 
 interface ActivityDetailSheetProps {
   entry: ActivityLogEntry | null;
@@ -41,7 +35,6 @@ export function ActivityDetailSheet({
   onViewWorker,
 }: ActivityDetailSheetProps) {
   const isCheckIn = entry?.action === 'CHECK_IN';
-  const tint = isCheckIn ? COLORS.success : COLORS.primary;
   const displayName =
     cleanWorkerName(entry?.workerName ?? '') || (entry?.workerId ?? '');
 
@@ -59,25 +52,11 @@ export function ActivityDetailSheet({
       ) : entry ? (
         <>
           <View style={styles.hero}>
-            <View
-              style={[
-                styles.heroIcon,
-                {
-                  backgroundColor: isCheckIn
-                    ? COLORS.successLight
-                    : COLORS.primaryLight,
-                  borderColor: isCheckIn
-                    ? COLORS.successBorder
-                    : COLORS.primaryBorder,
-                },
-              ]}
-            >
-              <Icon
-                name={isCheckIn ? 'checkIn' : 'checkOut'}
-                size={26}
-                color={tint}
-              />
-            </View>
+            <WorkerAvatar
+              name={displayName}
+              indicator={entry.action}
+              size={80}
+            />
             <Text accessibilityRole="header" style={styles.name}>
               {displayName}
             </Text>
@@ -129,15 +108,6 @@ const styles = StyleSheet.create({
   hero: {
     alignItems: 'center',
     gap: SPACING.xs + 2,
-  },
-  heroIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: RADIUS.full,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.xs,
   },
   name: {
     ...TYPOGRAPHY.heading,

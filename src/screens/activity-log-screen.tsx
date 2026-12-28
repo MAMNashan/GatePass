@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { ActivityDetailSheet } from '../components/activity-detail-sheet';
 import { ActivityRow } from '../components/activity-row';
+import { AppButton } from '../components/app-button';
 import { ConfirmSheet } from '../components/confirm-sheet';
 import { CustomCard } from '../components/custom-card';
 import { Icon, IconName } from '../components/icon';
@@ -89,6 +90,7 @@ export function ActivityLogScreen() {
     openDrillDown,
     searchQuery,
     setSearchQuery,
+    searchSuggestions,
     workerList,
     workerCounts,
     todayMovement,
@@ -107,7 +109,7 @@ export function ActivityLogScreen() {
 
   const isManager = role === 'manager';
   const isEventFeed = managerView === 'events';
-  const isSearching = searchQuery.trim().length > 0;
+  const isSearching = isManager && searchQuery.trim().length > 0;
   const listSections: ActivityListSection[] = isEventFeed
     ? sections
     : workerList.length > 0
@@ -145,6 +147,7 @@ export function ActivityLogScreen() {
             <ActivityRow
               entry={item}
               showDate
+              showAvatar={isManager}
               isFirst={index === 0}
               onPress={() => selectEntry(item)}
             />
@@ -224,6 +227,8 @@ export function ActivityLogScreen() {
               onSelectView={setManagerView}
               counts={workerCounts}
               movement={todayMovement}
+              suggestions={searchSuggestions}
+              onSelectWorker={selectWorker}
             />
           ) : null}
 
@@ -249,7 +254,7 @@ export function ActivityLogScreen() {
         </View>
       }
       ListEmptyComponent={
-        !isEventFeed || activityLog.length > 0 ? (
+        isSearching || !isEventFeed || activityLog.length > 0 ? (
           <CustomCard style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>
               {isSearching
@@ -262,11 +267,22 @@ export function ActivityLogScreen() {
             </Text>
             <Text style={styles.emptyText}>
               {isSearching
-                ? 'Try another name, worker ID or site, or change the filter.'
+                ? searchSuggestions.length > 0
+                  ? 'Nothing in this list matches. Pick a worker suggested above, or change the filter.'
+                  : 'Try another name, worker ID or site.'
                 : isEventFeed
                 ? 'Try another filter to see the rest of the history.'
                 : 'No workers have this status right now.'}
             </Text>
+            {isSearching ? (
+              <AppButton
+                label="Clear search"
+                variant="outline"
+                size="sm"
+                icon="x"
+                onPress={() => setSearchQuery('')}
+              />
+            ) : null}
           </CustomCard>
         ) : (
           <CustomCard style={styles.emptyCard}>
@@ -298,7 +314,7 @@ export function ActivityLogScreen() {
             visible={isClearSheetVisible}
             icon="trash"
             title="Clear activity log?"
-            message="This removes all check-in and check-out history saved on this device. This can’t be undone."
+            message="This removes all check-in and check-out history saved on this device. Scans that other manager phones still have will sync back. This can’t be undone."
             confirmLabel="Clear all"
             confirmAccessibilityLabel="Confirm clear activity log"
             onConfirm={confirmClear}
@@ -381,7 +397,8 @@ function EvacuationActivitySection({
 interface StatTileProps {
   icon: IconName;
   label: string;
-  value: number;
+  /** Null until the number is known. */
+  value: number | null;
   tint: string;
   tintBackground: string;
   isSelected?: boolean;
@@ -398,12 +415,13 @@ function StatTile({
   isSelected = false,
   onPress,
 }: StatTileProps) {
+  const accessibilityLabel = `${label}, ${value ?? 'not available yet'}`;
   const content = (
     <>
       <View style={[styles.statIcon, { backgroundColor: tintBackground }]}>
         <Icon name={icon} size={16} color={tint} />
       </View>
-      <Text style={styles.statValue}>{value}</Text>
+      <Text style={styles.statValue}>{value ?? '—'}</Text>
       <Text style={styles.statLabel} numberOfLines={1}>
         {label}
       </Text>
@@ -411,14 +429,22 @@ function StatTile({
   );
 
   if (!onPress) {
-    return <View style={styles.statTile}>{content}</View>;
+    return (
+      <View
+        accessible
+        accessibilityLabel={accessibilityLabel}
+        style={styles.statTile}
+      >
+        {content}
+      </View>
+    );
   }
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: isSelected }}
-      accessibilityLabel={`${label}, ${value}`}
+      accessibilityLabel={accessibilityLabel}
       onPress={onPress}
       style={({ pressed }) => [
         styles.statTile,

@@ -15,9 +15,12 @@ import {
   MqttConnectionStatus,
   MqttIndicatorState,
   PresencePayload,
+  RawAttendanceLog,
   RawAttendancePayload,
   RawEvacuationPayload,
   RawMarkSafePayload,
+  RawSiteOccupancy,
+  SiteOccupancy,
 } from '../../types/gatepass';
 
 export interface MqttCallbacks {
@@ -282,12 +285,10 @@ export function subscribeToEvacuation(
   });
 }
 
-interface AttendanceSubscription {
-  topic: string;
-  onEntry: (payload: RawAttendancePayload) => void;
-}
+type DataTopicHandler = (payload: object) => void;
 
-let attendanceSubscription: AttendanceSubscription | null = null;
+/** Non-alarm topics this phone follows, such as its own gate scans. */
+const dataTopicHandlers = new Map<string, DataTopicHandler>();
 
 /** Scanned IDs are untrusted, so keep MQTT wildcards and separators out. */
 export function isAttendanceWorkerId(workerId: string): boolean {
@@ -298,32 +299,63 @@ export function isAttendanceWorkerId(workerId: string): boolean {
  * Best effort: a failure here must not change the alarm connection status.
  * Runs again on every reconnect.
  */
-function subscribeAttendanceTopic(client: MqttClient | null): void {
-  if (client?.connected && attendanceSubscription) {
-    client.subscribe(attendanceSubscription.topic, { qos: 1 }, () => undefined);
+function subscribeDataTopics(
+  client: MqttClient | null,
+  topics: Iterable<string> = dataTopicHandlers.keys(),
+): void {
+  if (!client?.connected) {
+    return;
   }
+  for (const topic of topics) {
+    client.subscribe(topic, { qos: 1 }, () => undefined);
+  }
+}
+
+function followDataTopic(topic: string, handler: DataTopicHandler): () => void {
+  dataTopicHandlers.set(topic, handler);
+  subscribeDataTopics(clientInstance, [topic]);
+  return () => {
+    if (dataTopicHandlers.get(topic) === handler) {
+      dataTopicHandlers.delete(topic);
+    }
+  };
 }
 
 /** Receives one worker's scans. Returns a function that stops listening. */
 export function subscribeToAttendance(
   workerId: string,
-  onEntry: AttendanceSubscription['onEntry'],
+  onEntry: (payload: RawAttendancePayload) => void,
 ): () => void {
   if (!isAttendanceWorkerId(workerId)) {
     return () => undefined;
   }
-  const subscription = { topic: getAttendanceTopic(workerId), onEntry };
-  attendanceSubscription = subscription;
-  subscribeAttendanceTopic(clientInstance);
-  return () => {
-    if (attendanceSubscription === subscription) {
-      attendanceSubscription = null;
-    }
-  };
+  return followDataTopic(getAttendanceTopic(workerId), onEntry);
 }
 
-function handleAttendanceMessage(topic: string, rawText: string): void {
-  if (attendanceSubscription?.topic !== topic) {
+/** Receives site-wide totals. Returns a function that stops listening. */
+export function subscribeToSiteOccupancy(
+  onOccupancy: (payload: RawSiteOccupancy) => void,
+): () => void {
+  return followDataTopic(MQTT_TOPICS.occupancy, onOccupancy);
+}
+
+/** Every worker's scans, live. Manager phones only. */
+export function subscribeToAttendanceFeed(
+  onEntry: (payload: RawAttendancePayload) => void,
+): () => void {
+  return followDataTopic(MQTT_TOPICS.attendanceFeed, onEntry);
+}
+
+/** The retained scan log. Manager phones only. */
+export function subscribeToAttendanceLog(
+  onLog: (payload: RawAttendanceLog) => void,
+): () => void {
+  return followDataTopic(MQTT_TOPICS.attendanceLog, onLog);
+}
+
+function handleDataMessage(topic: string, rawText: string): void {
+  const handler = dataTopicHandlers.get(topic);
+  if (!handler) {
     return;
   }
   try {
@@ -333,10 +365,10 @@ function handleAttendanceMessage(topic: string, rawText: string): void {
       parsed !== null &&
       !Array.isArray(parsed)
     ) {
-      attendanceSubscription.onEntry(parsed as RawAttendancePayload);
+      handler(parsed);
     }
   } catch {
-    // Ignore malformed JSON payloads on the attendance topic.
+    // Ignore malformed JSON payloads on data topics.
   }
 }
 
@@ -443,7 +475,7 @@ export function connectMQTT(
       }
       currentCallbacks?.onStatusChange('connected', null);
       subscribeToEvacuation(client);
-      subscribeAttendanceTopic(client);
+      subscribeDataTopics(client);
       publishOnlinePresence(client, clientId);
     });
 
@@ -530,7 +562,7 @@ export function connectMQTT(
       }
 
       if (topic !== MQTT_TOPICS.evacuation) {
-        handleAttendanceMessage(topic, messageBuffer.toString());
+        handleDataMessage(topic, messageBuffer.toString());
         return;
       }
 
@@ -630,23 +662,57 @@ export async function publishMarkSafe(
   return payload;
 }
 
-/** Sends one accepted scan to the scanned worker's own topic (QoS 1). */
-export async function publishAttendance({
+/** Copied field by field so workers' names never reach the broker. */
+function toAttendancePayload({
   id,
   workerId,
   siteId,
   action,
   timestamp,
-}: AttendancePayload): Promise<void> {
-  // Built field by field so the worker's name never reaches the broker.
-  const payload: AttendancePayload = {
-    id,
-    workerId,
-    siteId,
-    action,
-    timestamp,
-  };
-  await publishQos1(getAttendanceTopic(workerId), JSON.stringify(payload));
+}: AttendancePayload): AttendancePayload {
+  return { id, workerId, siteId, action, timestamp };
+}
+
+/** Sends one accepted scan to the scanned worker's own topic (QoS 1). */
+export async function publishAttendance(
+  entry: AttendancePayload,
+): Promise<void> {
+  await publishQos1(
+    getAttendanceTopic(entry.workerId),
+    JSON.stringify(toAttendancePayload(entry)),
+  );
+}
+
+/** Broadcasts one accepted scan to the other manager phones (QoS 1). */
+export async function publishAttendanceFeed(
+  entry: AttendancePayload,
+): Promise<void> {
+  await publishQos1(
+    MQTT_TOPICS.attendanceFeed,
+    JSON.stringify(toAttendancePayload(entry)),
+  );
+}
+
+/** Retains the scan log, so manager phones that connect later catch up. */
+export async function publishAttendanceLog(
+  entries: readonly AttendancePayload[],
+): Promise<void> {
+  await publishQos1(
+    MQTT_TOPICS.attendanceLog,
+    JSON.stringify({ entries: entries.map(toAttendancePayload) }),
+    true,
+  );
+}
+
+/** Shares site-wide totals. Retained, so phones that connect later get them. */
+export async function publishSiteOccupancy({
+  onSite,
+  checkedInToday,
+  asOf,
+  countedAt,
+}: SiteOccupancy): Promise<void> {
+  const payload: SiteOccupancy = { onSite, checkedInToday, asOf, countedAt };
+  await publishQos1(MQTT_TOPICS.occupancy, JSON.stringify(payload), true);
 }
 
 export async function publishEvacuationTrigger(input: {
@@ -834,6 +900,6 @@ export function disconnectMQTT(): void {
  */
 export function resetMqttServiceForTests(): void {
   disconnectMQTT();
-  attendanceSubscription = null;
+  dataTopicHandlers.clear();
   cachedClientIds.clear();
 }

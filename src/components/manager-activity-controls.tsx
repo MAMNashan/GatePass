@@ -2,8 +2,10 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { ManagerView, WorkerListFilter } from '../hooks/use-activity-log';
+import { WorkerAttendanceSummary } from '../utils/attendance-summary';
 import { AppTextInput } from './app-text-input';
 import { Icon } from './icon';
+import { WorkerSearchSuggestions } from './worker-search-suggestions';
 
 const STATUS_CHIPS: ReadonlyArray<{
   key: Exclude<WorkerListFilter, 'today'>;
@@ -22,6 +24,8 @@ interface ManagerActivityControlsProps {
   onSelectView: (view: ManagerView) => void;
   counts: Record<WorkerListFilter, number>;
   movement: { arrivals: number; departures: number };
+  suggestions: readonly WorkerAttendanceSummary[];
+  onSelectWorker: (workerId: string) => void;
 }
 
 /** Today's movement, search and worker status chips. Manager only. */
@@ -32,6 +36,8 @@ export function ManagerActivityControls({
   onSelectView,
   counts,
   movement,
+  suggestions,
+  onSelectWorker,
 }: ManagerActivityControlsProps) {
   return (
     <>
@@ -60,6 +66,10 @@ export function ManagerActivityControls({
         autoCorrect={false}
         clearButtonMode="while-editing"
         returnKeyType="search"
+      />
+      <WorkerSearchSuggestions
+        workers={suggestions}
+        onSelect={onSelectWorker}
       />
 
       <View accessibilityRole="tablist" style={styles.chips}>

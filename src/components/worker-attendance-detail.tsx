@@ -22,8 +22,8 @@ export function WorkerAttendanceDetail({
       <View style={styles.header}>
         <WorkerAvatar
           name={summary.workerName}
-          status={summary.currentStatus}
-          size={52}
+          indicator={summary.currentStatus}
+          size={60}
         />
         <View style={styles.identity}>
           <Text accessibilityRole="header" style={styles.name}>

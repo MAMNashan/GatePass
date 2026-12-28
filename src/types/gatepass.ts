@@ -76,6 +76,23 @@ export interface RawAttendancePayload {
   timestamp?: unknown;
 }
 
+/** Scans shared between manager phones. */
+export interface RawAttendanceLog {
+  entries?: unknown;
+}
+
+/** Site-wide totals shared with workers. Must never identify anyone. */
+export interface SiteOccupancy {
+  onSite: number;
+  /** Unique workers who checked in on the day of `countedAt`. */
+  checkedInToday: number;
+  /** Time of the latest scan (or log clear) included in the totals. */
+  asOf: number;
+  countedAt: number;
+}
+
+export type RawSiteOccupancy = { [Key in keyof SiteOccupancy]?: unknown };
+
 export type EvacuationEventStatus = 'ACTIVE' | 'CLEARED';
 
 export interface EmergencyAlarm {

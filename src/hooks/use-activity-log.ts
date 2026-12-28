@@ -9,6 +9,7 @@ import {
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useAuthStore } from '../store/use-auth-store';
 import { useGateStore } from '../store/use-gate-store';
+import { useSiteOccupancyStore } from '../store/use-site-occupancy-store';
 import { UserRole } from '../types/auth';
 import {
   ActivityLogEntry,
@@ -16,6 +17,8 @@ import {
   EvacuationEventStatus,
 } from '../types/gatepass';
 import {
+  countOccupancy,
+  getDayStart,
   matchesAttendanceSearch,
   summarizeAttendance,
   summarizeWorkerDay,
@@ -42,6 +45,8 @@ export type ManagerView = 'events' | WorkerListFilter;
 
 /** Durations are shown in minutes, so a coarse tick is enough. */
 const LIVE_DURATION_TICK_MS = 15_000;
+
+const MIN_SUGGESTION_CHARS = 2;
 
 function matchesWorkerFilter(
   summary: WorkerAttendanceSummary,
@@ -195,6 +200,7 @@ export function useActivityLog() {
     state => state.role ?? state.user?.role ?? 'worker',
   );
   const isManager = role === 'manager';
+  const occupancy = useSiteOccupancyStore(state => state.occupancy);
 
   const activeAlarmId = useAlarmStore(state => state.activeAlarm?.alarmId);
   const safeReportCount = useAlarmStore(
@@ -307,14 +313,21 @@ export function useActivityLog() {
         : summarizeWorkerDay({
             worker: {
               workerId: currentWorkerId,
-              name: currentWorkerId,
+              name: authUser?.name ?? currentWorkerId,
               siteId: '',
             },
             entries: activityLog,
             now,
             attendanceStatus: attendanceByWorker[currentWorkerId],
           }),
-    [activityLog, attendanceByWorker, currentWorkerId, isManager, now],
+    [
+      activityLog,
+      attendanceByWorker,
+      authUser?.name,
+      currentWorkerId,
+      isManager,
+      now,
+    ],
   );
 
   const searchedLog = useMemo(
@@ -333,6 +346,9 @@ export function useActivityLog() {
       ),
     [listedWorkers, searchQuery],
   );
+
+  const searchSuggestions =
+    searchQuery.trim().length >= MIN_SUGGESTION_CHARS ? searchedWorkers : [];
 
   const sections = useMemo(
     () =>
@@ -383,16 +399,23 @@ export function useActivityLog() {
     [searchedLog],
   );
 
-  const checkedInCount = shiftSummary
-    ? Number(shiftSummary.currentStatus === 'on_site')
-    : listedWorkers.filter(summary => matchesWorkerFilter(summary, 'on_site'))
-        .length;
-
-  // Managers count people; workers count their own scans.
-  const todayCount = shiftSummary
-    ? shiftSummary.checkInCount + shiftSummary.checkOutCount
-    : listedWorkers.filter(summary => matchesWorkerFilter(summary, 'today'))
-        .length;
+  // Both roles show the same site-wide totals. Workers only ever get the
+  // numbers, sent by the manager's phone, and see none until they arrive.
+  const siteTotals = useMemo(() => {
+    if (isManager) {
+      return countOccupancy(listedWorkers);
+    }
+    if (!occupancy) {
+      return null;
+    }
+    return {
+      onSite: occupancy.onSite,
+      checkedInToday:
+        getDayStart(occupancy.countedAt) === getDayStart(now)
+          ? occupancy.checkedInToday
+          : 0,
+    };
+  }, [isManager, listedWorkers, now, occupancy]);
 
   const selectedWorker =
     workerSummaries.find(({ summary }) => summary.workerId === selectedWorkerId)
@@ -445,8 +468,8 @@ export function useActivityLog() {
     activityLog,
     evacuationItems,
     sections,
-    checkedInCount,
-    todayCount,
+    checkedInCount: siteTotals?.onSite ?? null,
+    todayCount: siteTotals?.checkedInToday ?? null,
     hasHydrated,
     storageError,
     refreshing,
@@ -470,6 +493,7 @@ export function useActivityLog() {
     openDrillDown,
     searchQuery,
     setSearchQuery,
+    searchSuggestions,
     workerList,
     workerCounts,
     todayMovement,
