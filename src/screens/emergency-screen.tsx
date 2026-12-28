@@ -146,8 +146,21 @@ export function EmergencyScreen() {
                   ? COLORS.danger
                   : COLORS.warning;
 
+              const statusDescription =
+                item.status === 'sent'
+                  ? 'Confirmed with alarm server'
+                  : item.status === 'failed'
+                  ? item.lastError ?? 'Could not send safety confirmation.'
+                  : item.lastError ??
+                    'Saved on this phone. Will send automatically once connected.';
+
               return (
-                <View key={item.id} style={styles.queueItemBlock}>
+                <View
+                  key={item.id}
+                  style={styles.queueItemBlock}
+                  testID={`mark-safe-queue-item-${item.alarmId}`}
+                  accessibilityLabel={`Mark Safe for ${item.alarmId}, status ${badgeLabel}`}
+                >
                   <View style={styles.confirmedRow}>
                     <View
                       style={[
@@ -177,11 +190,15 @@ export function EmergencyScreen() {
                           item.sentAt ?? item.timestamp,
                         )}`}
                       </Text>
-                      {item.lastError && item.status !== 'sent' ? (
-                        <Text style={styles.queueErrorText}>
-                          {item.lastError}
-                        </Text>
-                      ) : null}
+                      <Text
+                        style={
+                          item.status === 'failed'
+                            ? styles.queueErrorText
+                            : styles.confirmedTime
+                        }
+                      >
+                        {statusDescription}
+                      </Text>
                     </View>
                     <StatusBadge label={badgeLabel} tone={badgeTone} />
                   </View>
@@ -211,6 +228,7 @@ export function EmergencyScreen() {
                 onPress={() => {
                   flushPendingMarkSafe().catch(() => undefined);
                 }}
+                accessibilityLabel="Sync pending now"
               />
             ) : null}
           </>

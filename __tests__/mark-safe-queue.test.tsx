@@ -2,6 +2,7 @@ import React from 'react';
 import { Animated, Text } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import App from '../App';
 import {
   flushPendingMarkSafeQueue,
   MAX_AUTO_FLUSH_ATTEMPTS,
@@ -13,10 +14,12 @@ import { publishMarkSafe } from '../src/api/services/mqtt-service';
 import { resetAlarmSoundForTests } from '../src/api/services/alarm-sound';
 import { EmergencyOverlay } from '../src/components/emergency-overlay';
 import { resetDatabaseForTests } from '../src/db';
+import { EmergencyScreen } from '../src/screens/emergency-screen';
 import {
   flushAlarmDatabaseWrites,
   useAlarmStore,
 } from '../src/store/use-alarm-store';
+import { useAuthStore } from '../src/store/use-auth-store';
 import {
   buildMarkSafeQueueKey,
   MARK_SAFE_QUEUE_STORAGE_KEY,
@@ -32,6 +35,32 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+jest.mock('@react-native-community/netinfo', () => ({
+  __esModule: true,
+  NetInfoStateType: {
+    none: 'none',
+    bluetooth: 'bluetooth',
+    cellular: 'cellular',
+  },
+  NetInfoCellularGeneration: {
+    '2g': '2g',
+    '3g': '3g',
+  },
+  default: {
+    fetch: jest.fn(async () => ({
+      isConnected: true,
+      isInternetReachable: true,
+      type: 'wifi',
+    })),
+    refresh: jest.fn(async () => ({
+      isConnected: true,
+      isInternetReachable: true,
+      type: 'wifi',
+    })),
+    addEventListener: jest.fn(() => jest.fn()),
+  },
+}));
+
 jest.mock(
   'react-native-safe-area-context',
   () => require('react-native-safe-area-context/jest/mock').default,
@@ -44,8 +73,37 @@ jest.mock('react-native-qrcode-svg', () => {
     ReactLib.createElement(View, { testID: 'qr-code', ...props });
 });
 
+jest.mock('react-native-vision-camera', () => {
+  const ReactLib = require('react');
+  const { View } = require('react-native');
+  return {
+    Camera: () => ReactLib.createElement(View),
+    useCameraDevice: () => ({ id: 'back' }),
+    useCameraPermission: () => ({
+      hasPermission: true,
+      requestPermission: jest.fn(async () => true),
+    }),
+    useCodeScanner: jest.fn(() => ({})),
+  };
+});
+
+jest.mock('../src/components/splash-screen', () => ({
+  AnimatedSplashScreen: () => null,
+}));
+
 jest.mock('../src/api/services/mqtt-service', () => ({
+  connectMQTT: jest.fn(async () => null),
+  disconnectMQTT: jest.fn(),
+  reconnectMQTT: jest.fn(),
+  triggerManagerEvacuation: jest.fn(),
+  clearRetainedEvacuation: jest.fn(async () => undefined),
   publishMarkSafe: jest.fn(),
+  getMqttIndicatorState: (status: string) =>
+    status === 'connected'
+      ? 'connected'
+      : status === 'connecting' || status === 'reconnecting'
+      ? 'reconnecting'
+      : 'offline',
 }));
 
 function getAllText(tree: ReactTestRenderer.ReactTestRenderer): string {
@@ -62,6 +120,7 @@ describe('W2-08: Offline Mark Safe Queue', () => {
     resetAlarmSoundForTests();
     await resetDatabaseForTests();
     useAlarmStore.getState().resetAlarms();
+    useAuthStore.getState().clearSession();
     useMarkSafeQueueStore.getState().clearQueue();
   });
 
@@ -69,6 +128,7 @@ describe('W2-08: Offline Mark Safe Queue', () => {
     resetAlarmSoundForTests();
     await flushAlarmDatabaseWrites();
     useAlarmStore.getState().resetAlarms();
+    useAuthStore.getState().clearSession();
     useMarkSafeQueueStore.getState().clearQueue();
     jest.restoreAllMocks();
   });
@@ -320,6 +380,368 @@ describe('W2-08: Offline Mark Safe Queue', () => {
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();
+    });
+  });
+
+  test('survives cold restart via gatepass-mark-safe-queue persistence and suppresses double-publish during concurrent submit + flush', async () => {
+    // 1. Enqueue offline and capture persisted AsyncStorage snapshot.
+    await submitMarkSafeConfirmation({
+      alarmId: 'EVAC-RESTART-1',
+      workerId: 'W001',
+      workerName: 'Alex Perera',
+      timestamp: 1_798_640_000_000,
+      isOnline: false,
+    });
+
+    const writeCalls = jest
+      .mocked(AsyncStorage.setItem)
+      .mock.calls.filter(([key]) => key === MARK_SAFE_QUEUE_STORAGE_KEY);
+    const latestSnapshot = writeCalls[writeCalls.length - 1]?.[1];
+    expect(latestSnapshot).toBeTruthy();
+
+    // 2. Simulate cold app restart: clear in-memory queue and rehydrate from AsyncStorage.
+    useMarkSafeQueueStore.setState({ items: [], hasHydrated: false });
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockResolvedValueOnce(latestSnapshot ?? null);
+    await useMarkSafeQueueStore.persist.rehydrate();
+
+    expect(useMarkSafeQueueStore.getState().items).toHaveLength(1);
+    expect(useMarkSafeQueueStore.getState().items[0]).toMatchObject({
+      id: 'EVAC-RESTART-1:W001',
+      status: 'pending',
+    });
+
+    // 3. Slow in-flight submit + rapid double-tap + simultaneous auto-flush must publish ONLY ONCE per item.
+    const pendingResolvers: Array<() => void> = [];
+    const slowPublisher = jest.fn(
+      (workerId: string, time = Date.now()) =>
+        new Promise<{ workerId: string; time: number }>(resolve => {
+          pendingResolvers.push(() => resolve({ workerId, time }));
+        }),
+    );
+
+    const submitA = submitMarkSafeConfirmation({
+      alarmId: 'EVAC-INFLIGHT-1',
+      workerId: 'W004',
+      timestamp: 1_798_640_010_000,
+      publisher: slowPublisher,
+    });
+    const submitB = submitMarkSafeConfirmation({
+      alarmId: 'EVAC-INFLIGHT-1',
+      workerId: 'W004',
+      timestamp: 1_798_640_010_000,
+      publisher: slowPublisher,
+    });
+    const concurrentFlush = flushPendingMarkSafeQueue(slowPublisher);
+
+    // Flush resolves EVAC-RESTART-1 while EVAC-INFLIGHT-1 is already in flight (skipped by flush).
+    while (pendingResolvers.length > 0) {
+      pendingResolvers.shift()?.();
+      await Promise.resolve();
+    }
+    await Promise.all([submitA, submitB, concurrentFlush]);
+
+    // Publisher called once for EVAC-INFLIGHT-1 + once for EVAC-RESTART-1 = 2 total (never 3).
+    expect(slowPublisher).toHaveBeenCalledTimes(2);
+    expect(
+      useMarkSafeQueueStore
+        .getState()
+        .getItemByAlarmAndWorker('EVAC-INFLIGHT-1', 'W004')?.status,
+    ).toBe('sent');
+    expect(
+      useMarkSafeQueueStore
+        .getState()
+        .getItemByAlarmAndWorker('EVAC-RESTART-1', 'W001')?.status,
+    ).toBe('sent');
+  });
+
+  test('auto-flushes pending Mark Safe queue in App when MQTT reconnects while online and supports manual retry in EmergencyScreen', async () => {
+    jest.spyOn(Animated, 'loop').mockImplementation(() => ({
+      start: jest.fn(),
+      stop: jest.fn(),
+      reset: jest.fn(),
+    }));
+
+    // Enqueue a pending offline confirmation before reconnect.
+    await submitMarkSafeConfirmation({
+      alarmId: 'EVAC-APP-RECONNECT-1',
+      workerId: 'W001',
+      workerName: 'Alex Perera',
+      timestamp: 1_798_650_000_000,
+      isOnline: false,
+    });
+
+    useAuthStore.setState({
+      user: {
+        id: 'user-alex',
+        email: 'alex@example.com',
+        name: 'Alex Perera',
+        role: 'worker',
+      },
+      role: 'worker',
+      tokens: {
+        accessToken: 'token',
+        refreshToken: 'refresh',
+        tokenType: 'Bearer',
+        expiresIn: 3600,
+      },
+      isRestoring: false,
+    });
+    useAlarmStore.setState({
+      hasHydrated: true,
+      mqttStatus: 'disconnected',
+    });
+
+    jest.mocked(publishMarkSafe).mockResolvedValue({
+      workerId: 'W001',
+      time: 1_798_650_000_000,
+      alarmId: 'EVAC-APP-RECONNECT-1',
+    });
+
+    let appTree!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      appTree = ReactTestRenderer.create(<App />);
+    });
+
+    // While disconnected, pending item is NOT published yet.
+    expect(publishMarkSafe).not.toHaveBeenCalled();
+
+    // Once MQTT transitions to connected while online, App auto-flushes once to `sent`.
+    await ReactTestRenderer.act(async () => {
+      useAlarmStore.getState().setMqttStatus('connected');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(publishMarkSafe).toHaveBeenCalledTimes(1);
+    expect(
+      useMarkSafeQueueStore
+        .getState()
+        .getItemByAlarmAndWorker('EVAC-APP-RECONNECT-1', 'W001')?.status,
+    ).toBe('sent');
+
+    await ReactTestRenderer.act(async () => {
+      appTree.unmount();
+    });
+
+    // EmergencyScreen displays failed items with manual Retry button and transitions to Sent.
+    jest
+      .mocked(publishMarkSafe)
+      .mockRejectedValueOnce(new Error('Broker ACL denied'));
+    await submitMarkSafeConfirmation({
+      alarmId: 'EVAC-SCREEN-FAIL-1',
+      workerId: 'W001',
+      timestamp: 1_798_650_020_000,
+    });
+
+    let screenTree!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      screenTree = ReactTestRenderer.create(<EmergencyScreen />);
+    });
+
+    expect(getAllText(screenTree)).toContain('Failed');
+    expect(getAllText(screenTree)).toContain('Broker ACL denied');
+
+    jest.mocked(publishMarkSafe).mockResolvedValueOnce({
+      workerId: 'W001',
+      time: 1_798_650_020_000,
+      alarmId: 'EVAC-SCREEN-FAIL-1',
+    });
+
+    const [retryBtn] = screenTree.root.findAllByProps({
+      accessibilityLabel: 'Retry Mark Safe EVAC-SCREEN-FAIL-1',
+    });
+    await ReactTestRenderer.act(async () => {
+      await retryBtn.props.onPress();
+    });
+
+    expect(
+      useMarkSafeQueueStore
+        .getState()
+        .getItemByAlarmAndWorker('EVAC-SCREEN-FAIL-1', 'W001')?.status,
+    ).toBe('sent');
+
+    await ReactTestRenderer.act(async () => {
+      screenTree.unmount();
+    });
+  });
+
+  test('isolates queued Mark Safe states per worker and shows accessible Pending, Sent, Failed, Retry, and Sync pending now controls', async () => {
+    jest.spyOn(Animated, 'loop').mockImplementation(() => ({
+      start: jest.fn(),
+      stop: jest.fn(),
+      reset: jest.fn(),
+    }));
+
+    // Seed Worker A (W001) entries across all 3 states.
+    await submitMarkSafeConfirmation({
+      alarmId: 'EVAC-W1-PENDING',
+      workerId: 'W001',
+      workerName: 'Alex Perera',
+      timestamp: 1_798_660_000_000,
+      isOnline: false,
+    });
+    jest
+      .mocked(publishMarkSafe)
+      .mockRejectedValueOnce(new Error('W1 secret error'));
+    await submitMarkSafeConfirmation({
+      alarmId: 'EVAC-W1-FAILED',
+      workerId: 'W001',
+      workerName: 'Alex Perera',
+      timestamp: 1_798_660_010_000,
+    });
+
+    // Seed Worker B (W004) entries across Pending, Sent, and Failed.
+    await submitMarkSafeConfirmation({
+      alarmId: 'EVAC-W4-PENDING',
+      workerId: 'W004',
+      workerName: 'Priya Nair',
+      timestamp: 1_798_660_020_000,
+      isOnline: false,
+    });
+    jest.mocked(publishMarkSafe).mockResolvedValueOnce({
+      workerId: 'W004',
+      time: 1_798_660_030_000,
+      alarmId: 'EVAC-W4-SENT',
+    });
+    await submitMarkSafeConfirmation({
+      alarmId: 'EVAC-W4-SENT',
+      workerId: 'W004',
+      workerName: 'Priya Nair',
+      timestamp: 1_798_660_030_000,
+    });
+    jest
+      .mocked(publishMarkSafe)
+      .mockRejectedValueOnce(new Error('W4 delivery rejected'));
+    await submitMarkSafeConfirmation({
+      alarmId: 'EVAC-W4-FAILED',
+      workerId: 'W004',
+      workerName: 'Priya Nair',
+      timestamp: 1_798_660_040_000,
+    });
+
+    // Sign in as Worker B (Priya Nair, W004) while connected.
+    useAuthStore.setState({
+      user: {
+        id: 'user-priya-nair',
+        email: 'priya.nair@example.com',
+        name: 'Priya Nair',
+        role: 'worker',
+      },
+      role: 'worker',
+      isRestoring: false,
+    });
+    useAlarmStore.setState({
+      mqttStatus: 'connected',
+      activeAlarm: {
+        alarmId: 'EVAC-W4-PENDING',
+        message: 'Worker B pending test',
+        receivedAt: 1_798_660_020_000,
+      },
+      markSafeStatus: 'idle',
+      markSafeError: null,
+    });
+
+    // 1. EmergencyScreen shows ONLY W004's Pending, Sent, Failed entries — zero W001 leakage.
+    let screenTree!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      screenTree = ReactTestRenderer.create(<EmergencyScreen />);
+    });
+
+    const screenText = getAllText(screenTree);
+    expect(screenText).toContain('EVAC-W4-PENDING');
+    expect(screenText).toContain('EVAC-W4-SENT');
+    expect(screenText).toContain('EVAC-W4-FAILED');
+    expect(screenText).toContain('1 pending');
+    expect(screenText).toContain('W4 delivery rejected');
+    expect(screenText).not.toContain('EVAC-W1-PENDING');
+    expect(screenText).not.toContain('EVAC-W1-FAILED');
+    expect(screenText).not.toContain('W1 secret error');
+
+    // Accessible labels for each status row + Retry + Sync pending now (when connected).
+    expect(
+      screenTree.root.findByProps({
+        accessibilityLabel: 'Mark Safe for EVAC-W4-PENDING, status Pending',
+      }),
+    ).toBeTruthy();
+    expect(
+      screenTree.root.findByProps({
+        accessibilityLabel: 'Mark Safe for EVAC-W4-SENT, status Sent',
+      }),
+    ).toBeTruthy();
+    expect(
+      screenTree.root.findByProps({
+        accessibilityLabel: 'Mark Safe for EVAC-W4-FAILED, status Failed',
+      }),
+    ).toBeTruthy();
+    expect(
+      screenTree.root.findByProps({
+        accessibilityLabel: 'Retry Mark Safe EVAC-W4-FAILED',
+      }),
+    ).toBeTruthy();
+    expect(
+      screenTree.root.findByProps({
+        accessibilityLabel: 'Sync pending now',
+      }),
+    ).toBeTruthy();
+
+    // When disconnected, Sync pending now is hidden.
+    await ReactTestRenderer.act(async () => {
+      useAlarmStore.getState().setMqttStatus('disconnected');
+    });
+    expect(
+      screenTree.root.findAllByProps({
+        accessibilityLabel: 'Sync pending now',
+      }),
+    ).toHaveLength(0);
+
+    await ReactTestRenderer.act(async () => {
+      screenTree.unmount();
+    });
+
+    // 2. EmergencyOverlay scopes strictly to W004 (never shows W001's status) and exposes Sync pending now when connected.
+    await ReactTestRenderer.act(async () => {
+      useAlarmStore.getState().setMqttStatus('connected');
+    });
+    let overlayTree!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      overlayTree = ReactTestRenderer.create(<EmergencyOverlay />);
+    });
+
+    expect(
+      overlayTree.root.findByProps({
+        accessibilityLabel: 'Mark Safe status: Pending',
+      }),
+    ).toBeTruthy();
+    expect(
+      overlayTree.root.findByProps({
+        accessibilityLabel: 'Sync pending now',
+      }),
+    ).toBeTruthy();
+
+    // Switch active alarm to EVAC-W1-FAILED (where W001 failed, W004 has NOT tapped yet)
+    // -> W004 sees clean MARK SAFE button, never W001's failed error!
+    await ReactTestRenderer.act(async () => {
+      useAlarmStore.setState({
+        activeAlarm: {
+          alarmId: 'EVAC-W1-FAILED',
+          message: 'Shared site alarm',
+          receivedAt: 1_798_660_010_000,
+        },
+        markSafeStatus: 'idle',
+        markSafeError: null,
+      });
+    });
+
+    const overlayText = getAllText(overlayTree);
+    expect(overlayText).not.toContain('W1 secret error');
+    expect(
+      overlayTree.root.findByProps({ accessibilityLabel: 'MARK SAFE' }),
+    ).toBeTruthy();
+
+    await ReactTestRenderer.act(async () => {
+      overlayTree.unmount();
     });
   });
 });

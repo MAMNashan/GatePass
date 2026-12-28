@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { IconName } from '../components/icon';
 import { COLORS } from '../constants/theme';
 import {
@@ -6,7 +6,10 @@ import {
   retryMarkSafeQueueItem,
 } from '../api/services/mark-safe-queue-service';
 import { reconnectMQTT } from '../api/services/mqtt-service';
+import { findCachedProfileByEmail } from '../db';
 import { useAlarmStore } from '../store/use-alarm-store';
+import { useAuthStore } from '../store/use-auth-store';
+import { useGateStore } from '../store/use-gate-store';
 import { useMarkSafeQueueStore } from '../store/use-mark-safe-queue-store';
 import { MqttConnectionStatus } from '../types/gatepass';
 import {
@@ -68,10 +71,46 @@ export function useEmergencyScreen() {
   const activeAlarm = useAlarmStore(state => state.activeAlarm);
   const alarmQueue = useAlarmStore(state => state.alarmQueue);
   const seenAlarmIds = useAlarmStore(state => state.seenAlarmIds);
-  const confirmedAlarms = useAlarmStore(state => state.confirmedAlarms);
-  const markSafeQueueItems = useMarkSafeQueueStore(state => state.items);
+  const rawConfirmedAlarms = useAlarmStore(state => state.confirmedAlarms);
+  const rawMarkSafeQueueItems = useMarkSafeQueueStore(state => state.items);
   const isFlushingMarkSafe = useMarkSafeQueueStore(state => state.isFlushing);
+  const currentWorker = useGateStore(state => state.currentWorker);
+  const authUser = useAuthStore(state => state.user);
+  const authRole = useAuthStore(
+    state => state.role ?? state.user?.role ?? 'worker',
+  );
+  const isManager = authRole === 'manager';
   const [devStatusNote, setDevStatusNote] = useState<string | null>(null);
+
+  const currentWorkerId = useMemo(() => {
+    if (authUser?.email) {
+      const cached = findCachedProfileByEmail(authUser.email);
+      if (cached) {
+        return cached.workerId;
+      }
+    }
+    return currentWorker.workerId;
+  }, [authUser?.email, currentWorker.workerId]);
+
+  // Strictly scope worker views to the signed-in worker so no other worker's
+  // queued Mark Safe entries ever leak into the current worker's view.
+  const markSafeQueueItems = useMemo(
+    () =>
+      isManager
+        ? rawMarkSafeQueueItems
+        : rawMarkSafeQueueItems.filter(
+            item => item.workerId === currentWorkerId,
+          ),
+    [currentWorkerId, isManager, rawMarkSafeQueueItems],
+  );
+
+  const confirmedAlarms = useMemo(
+    () =>
+      isManager
+        ? rawConfirmedAlarms
+        : rawConfirmedAlarms.filter(item => item.workerId === currentWorkerId),
+    [currentWorkerId, isManager, rawConfirmedAlarms],
+  );
 
   const isConnected = mqttStatus === 'connected';
   const connectionView = getConnectionView(mqttStatus);

@@ -46,6 +46,7 @@ export interface FlushMarkSafeQueueResult {
 }
 
 let activeFlushPromise: Promise<FlushMarkSafeQueueResult> | null = null;
+const inFlightDeliveries = new Map<string, Promise<MarkSafeQueueItem>>();
 
 function isOfflineOrDisconnectedError(error: unknown): boolean {
   const message =
@@ -87,6 +88,11 @@ async function deliverQueueItem(
   publisher: MarkSafePublisher,
   options: { isFlushAttempt: boolean; isOnline?: boolean },
 ): Promise<MarkSafeQueueItem> {
+  const existingDelivery = inFlightDeliveries.get(item.id);
+  if (existingDelivery) {
+    return existingDelivery;
+  }
+
   const queueStore = useMarkSafeQueueStore.getState();
 
   if (options.isOnline === false) {
@@ -101,64 +107,79 @@ async function deliverQueueItem(
     );
   }
 
-  try {
-    const confirmed = await publisher(item.workerId, item.timestamp, {
-      alarmId: item.alarmId,
-      ...(item.workerName ? { name: item.workerName } : {}),
-      timestamp: item.timestamp,
-    });
-    const sentAt = Date.now();
-    queueStore.markSent(item.id, sentAt);
-    syncConfirmedToAlarmStore(item.alarmId, confirmed.workerId, confirmed.time);
-
-    if (__DEV__) {
-      console.log(
-        `[MarkSafeQueue] status=sent alarmId=${item.alarmId} workerId=${item.workerId}`,
-      );
-    }
-  } catch (error) {
-    const errorMessage = getErrorMessage(
-      error,
-      'Failed to publish safety confirmation.',
-    );
-    const offlineLike = isOfflineOrDisconnectedError(error);
-    const nextAttempts = item.attempts + 1;
-
-    // Keep item pending for automatic flush when offline/disconnected, unless
-    // repeated reconnect flushes have exhausted auto-retry attempts.
-    if (
-      offlineLike &&
-      (!options.isFlushAttempt || nextAttempts < MAX_AUTO_FLUSH_ATTEMPTS)
-    ) {
-      queueStore.markPending(item.id, {
-        error: OFFLINE_PENDING_MESSAGE,
-        attemptedAt: Date.now(),
-        incrementAttempts: options.isFlushAttempt,
+  const deliveryPromise = (async (): Promise<MarkSafeQueueItem> => {
+    try {
+      const confirmed = await publisher(item.workerId, item.timestamp, {
+        alarmId: item.alarmId,
+        ...(item.workerName ? { name: item.workerName } : {}),
+        timestamp: item.timestamp,
       });
+      const sentAt = Date.now();
+      queueStore.markSent(item.id, sentAt);
+      syncConfirmedToAlarmStore(
+        item.alarmId,
+        confirmed.workerId,
+        confirmed.time,
+      );
+
       if (__DEV__) {
         console.log(
-          `[MarkSafeQueue] status=pending alarmId=${item.alarmId} workerId=${item.workerId} reason=${errorMessage}`,
+          `[MarkSafeQueue] status=sent alarmId=${item.alarmId} workerId=${item.workerId}`,
         );
       }
-    } else {
-      queueStore.markFailed(item.id, errorMessage, Date.now());
-      const alarmStore = useAlarmStore.getState();
-      if (alarmStore.activeAlarm?.alarmId === item.alarmId) {
-        alarmStore.setMarkSafeFailed(errorMessage);
-      }
-      if (__DEV__) {
-        console.warn(
-          `[MarkSafeQueue] status=failed alarmId=${item.alarmId} workerId=${item.workerId} error=${errorMessage}`,
-        );
+    } catch (error) {
+      const errorMessage = getErrorMessage(
+        error,
+        'Failed to publish safety confirmation.',
+      );
+      const offlineLike = isOfflineOrDisconnectedError(error);
+      const nextAttempts = item.attempts + 1;
+
+      // Keep item pending for automatic flush when offline/disconnected, unless
+      // repeated reconnect flushes have exhausted auto-retry attempts.
+      if (
+        offlineLike &&
+        (!options.isFlushAttempt || nextAttempts < MAX_AUTO_FLUSH_ATTEMPTS)
+      ) {
+        queueStore.markPending(item.id, {
+          error: OFFLINE_PENDING_MESSAGE,
+          attemptedAt: Date.now(),
+          incrementAttempts: options.isFlushAttempt,
+        });
+        if (__DEV__) {
+          console.log(
+            `[MarkSafeQueue] status=pending alarmId=${item.alarmId} workerId=${item.workerId} reason=${errorMessage}`,
+          );
+        }
+      } else {
+        queueStore.markFailed(item.id, errorMessage, Date.now());
+        const alarmStore = useAlarmStore.getState();
+        if (alarmStore.activeAlarm?.alarmId === item.alarmId) {
+          alarmStore.setMarkSafeFailed(errorMessage);
+        }
+        if (__DEV__) {
+          console.warn(
+            `[MarkSafeQueue] status=failed alarmId=${item.alarmId} workerId=${item.workerId} error=${errorMessage}`,
+          );
+        }
       }
     }
-  }
 
-  return (
-    useMarkSafeQueueStore
-      .getState()
-      .items.find(entry => entry.id === item.id) ?? item
-  );
+    return (
+      useMarkSafeQueueStore
+        .getState()
+        .items.find(entry => entry.id === item.id) ?? item
+    );
+  })();
+
+  inFlightDeliveries.set(item.id, deliveryPromise);
+  try {
+    return await deliveryPromise;
+  } finally {
+    if (inFlightDeliveries.get(item.id) === deliveryPromise) {
+      inFlightDeliveries.delete(item.id);
+    }
+  }
 }
 
 /**
@@ -255,7 +276,9 @@ export function flushPendingMarkSafeQueue(
   const runFlush = (async (): Promise<FlushMarkSafeQueueResult> => {
     const queueStore = useMarkSafeQueueStore.getState();
     const pendingItems = [...queueStore.items]
-      .filter(item => item.status === 'pending')
+      .filter(
+        item => item.status === 'pending' && !inFlightDeliveries.has(item.id),
+      )
       .sort((a, b) => a.timestamp - b.timestamp);
 
     if (pendingItems.length === 0) {
