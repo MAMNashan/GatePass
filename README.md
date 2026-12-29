@@ -44,6 +44,14 @@ GatePass is a React Native CLI + TypeScript mobile application for site access c
      - **Second Alarm Queueing:** Queues incoming distinct alarms in a FIFO queue so a second emergency is never dropped while another alert is active.
      - **Camera Permission Denied:** Clear explanation, retry request, and direct link to iOS Settings.
 
+5. **Visitor Management System (`VisitorKioskScreen`)**
+   - Opened from **Visitor check-in** on the welcome screen without staff login. Responsive across Tablet (`width >= 768`, centered `maxWidth: 920` kiosk shell, balanced 3-column navy brand header with centered GatePass logo/wordmark & `Exit Kiosk`, 2x2 hub cards, 2-column split views) and Phone (single-column vertical flow with sticky bottom action bar and `>= 48px` touch targets).
+   - **Kiosk Hub:** Calm, uncluttered executive layout with 4 cards (**New Visitor** primary accent, **Pre-registered** with subtle `3 today` text, **Sign Out**, and **Help** sheet with reception & emergency evacuation guidance).
+   - **New Visitor (5 steps):** Individual or Group (`groupSize >= 2` + optional co-visitor names) → mobile lookup (returning visitor profile with last visit + `Use Saved Profile` / `Edit Details`, or mock OTP `123456` via `OtpCodeInput`) → strict inline-validated details (name, company, optional email, host list + custom input, purpose) → scrollable Terms & Conditions gating `Generate Pass` → Digital QR Badge (`VIS-...`, `Checked In`, `SITE-1`, mocked Share / Print feedback).
+   - **Pre-registered:** 3 seeded bookings (`BK-1001`, `BK-1002`, `BK-1003`) searchable by booking code, phone, email, or name, with preview, T&C confirmation, and active QR badge generation.
+   - **Sign Out:** Search active visits by pass ID or phone, or select directly from the live on-site visitors list, confirm sign-out, and record `signedOutAt`.
+   - Persisted locally via Zustand + AsyncStorage (`src/store/use-visitor-store.ts`) with seeded returning visitors (`077 123 4567`, `071 234 5678`, `076 555 0123`). Existing MQTT reliability logic, Mark Safe queue, and WatermelonDB `evacuation_qr_tokens` remain untouched.
+
 ---
 
 ## Design, Logo & Splash Screen

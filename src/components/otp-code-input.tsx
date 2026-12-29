@@ -6,9 +6,17 @@ interface OtpCodeInputProps {
   value: string;
   onChange: (value: string) => void;
   error?: string | null;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
 }
 
-export function OtpCodeInput({ value, onChange, error }: OtpCodeInputProps) {
+export function OtpCodeInput({
+  value,
+  onChange,
+  error,
+  accessibilityLabel = '6-digit email verification code',
+  accessibilityHint = 'Enter the six-digit code sent to your email',
+}: OtpCodeInputProps) {
   const digits = Array.from({ length: 6 }, (_, index) => value[index] ?? '');
 
   return (
@@ -31,8 +39,8 @@ export function OtpCodeInput({ value, onChange, error }: OtpCodeInputProps) {
         ))}
       </View>
       <TextInput
-        accessibilityLabel="6-digit email verification code"
-        accessibilityHint="Enter the six-digit code sent to your email"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityHint={accessibilityHint}
         autoComplete="one-time-code"
         keyboardType="number-pad"
         maxLength={6}

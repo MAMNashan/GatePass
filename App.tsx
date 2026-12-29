@@ -23,6 +23,7 @@ import { ActivityLogScreen } from './src/screens/activity-log-screen';
 import { EmergencyScreen } from './src/screens/emergency-screen';
 import { GateScannerScreen } from './src/screens/gate-scanner-screen';
 import { ProfileScreen } from './src/screens/profile-screen';
+import { VisitorKioskScreen } from './src/screens/visitor-kiosk-screen';
 import { WorkerPassScreen } from './src/screens/worker-pass-screen';
 import {
   connectMQTT,
@@ -65,7 +66,7 @@ import {
   getOrCreateMqttDeviceTag,
 } from './src/utils/mqtt-device-id';
 
-type AuthStep = 'onboarding' | 'email-login' | 'email-otp';
+type AuthStep = 'onboarding' | 'email-login' | 'email-otp' | 'visitor-kiosk';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<RootTab>('WorkerPass');
@@ -390,12 +391,20 @@ export function App() {
   }, [authUser?.email, receiveAlarm, startManagerEvacuation]);
 
   const emergencyBadgeCount = (activeAlarm ? 1 : 0) + alarmQueue.length;
+  const isVisitorKiosk = !isAuthenticated && authStep === 'visitor-kiosk';
 
   return (
     <SafeAreaProvider>
       <View style={styles.root}>
-        <StatusBar barStyle={showSplash ? 'light-content' : 'dark-content'} />
-        <SafeAreaView edges={['top']} style={styles.root}>
+        <StatusBar
+          barStyle={
+            showSplash || isVisitorKiosk ? 'light-content' : 'dark-content'
+          }
+        />
+        <SafeAreaView
+          edges={['top']}
+          style={[styles.root, isVisitorKiosk && styles.kioskSafeArea]}
+        >
           {!isOnline || isSlowConnection ? (
             <View style={styles.networkBanner}>
               {!isOnline ? (
@@ -457,7 +466,11 @@ export function App() {
               {authStep === 'onboarding' ? (
                 <OnboardingScreen
                   onContinue={() => setAuthStep('email-login')}
+                  onVisitorMode={() => setAuthStep('visitor-kiosk')}
                 />
+              ) : null}
+              {authStep === 'visitor-kiosk' ? (
+                <VisitorKioskScreen onExit={() => setAuthStep('onboarding')} />
               ) : null}
               {authStep === 'email-login' ? (
                 <EmailLoginScreen
@@ -498,6 +511,9 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: COLORS.background,
+  },
+  kioskSafeArea: {
+    backgroundColor: COLORS.brandNavy,
   },
   screenContainer: {
     flex: 1,

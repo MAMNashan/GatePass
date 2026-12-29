@@ -206,6 +206,26 @@ test('shows a slow-network banner on a 2G or 3G connection', async () => {
   });
 });
 
+test('opens Visitor Mode from the welcome screen and returns', async () => {
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    tree = ReactTestRenderer.create(<App />);
+  });
+  const pressButton = async (label: string) => {
+    const button = tree.root.findByProps({ accessibilityLabel: label });
+    await ReactTestRenderer.act(async () => button.props.onPress());
+  };
+
+  await pressButton('Visitor check-in');
+  expect(getAllText(tree)).toContain('Welcome to GatePass');
+  await pressButton('Exit Kiosk');
+  expect(getAllText(tree)).toContain('Continue with email');
+
+  await ReactTestRenderer.act(async () => {
+    tree.unmount();
+  });
+});
+
 test('completes onboarding, email OTP login, and logout navigation', async () => {
   jest.useFakeTimers();
   let tree!: ReactTestRenderer.ReactTestRenderer;

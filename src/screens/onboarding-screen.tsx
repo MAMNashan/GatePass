@@ -5,6 +5,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,13 +25,20 @@ import { useOnboardingAnimation } from '../hooks/use-onboarding-animation';
 const HALO_SIZE = 240;
 const RING_SIZE = 180;
 const CORE_SIZE = 122;
+/** Below this window height the badge shrinks so both buttons fit. */
+const COMPACT_HEIGHT = 760;
 
 interface OnboardingScreenProps {
   onContinue: () => void;
+  onVisitorMode: () => void;
 }
 
-export function OnboardingScreen({ onContinue }: OnboardingScreenProps) {
+export function OnboardingScreen({
+  onContinue,
+  onVisitorMode,
+}: OnboardingScreenProps) {
   const insets = useSafeAreaInsets();
+  const isCompact = useWindowDimensions().height < COMPACT_HEIGHT;
   const {
     brandStyle,
     heroStyle,
@@ -61,56 +69,58 @@ export function OnboardingScreen({ onContinue }: OnboardingScreenProps) {
 
       {/* Balanced center showcase + refined typography */}
       <View style={styles.centerContent}>
-        <Animated.View style={[styles.hero, heroStyle]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Verified access badge"
-            accessibilityHint="Tap to pulse the GatePass verification shield"
-            onPress={triggerHeroPulse}
-            style={styles.heroInteractive}
-          >
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.ripple, primaryRippleStyle]}
-            />
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.ripple,
-                styles.rippleSecondary,
-                secondaryRippleStyle,
-              ]}
-            />
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.ripple, styles.rippleTap, tapRippleStyle]}
-            />
-
-            <View style={styles.halo}>
-              <View style={styles.ring}>
-                <Animated.View
-                  style={[styles.core, coreFloatStyle, heroPressStyle]}
-                >
-                  <GatePassLogo size={58} />
-                </Animated.View>
-              </View>
-            </View>
-
-            <Animated.View
-              style={[styles.verifiedChip, chipStyle, chipBounceStyle]}
+        <View style={isCompact && styles.heroCompact}>
+          <Animated.View style={[styles.hero, heroStyle]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Verified access badge"
+              accessibilityHint="Tap to pulse the GatePass verification shield"
+              onPress={triggerHeroPulse}
+              style={styles.heroInteractive}
             >
-              <View style={styles.verifiedDot}>
-                <Icon
-                  name="check"
-                  size={12}
-                  color={COLORS.white}
-                  strokeWidth={3}
-                />
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.ripple, primaryRippleStyle]}
+              />
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.ripple,
+                  styles.rippleSecondary,
+                  secondaryRippleStyle,
+                ]}
+              />
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.ripple, styles.rippleTap, tapRippleStyle]}
+              />
+
+              <View style={styles.halo}>
+                <View style={styles.ring}>
+                  <Animated.View
+                    style={[styles.core, coreFloatStyle, heroPressStyle]}
+                  >
+                    <GatePassLogo size={58} />
+                  </Animated.View>
+                </View>
               </View>
-              <Text style={styles.verifiedText}>Verified access</Text>
-            </Animated.View>
-          </Pressable>
-        </Animated.View>
+
+              <Animated.View
+                style={[styles.verifiedChip, chipStyle, chipBounceStyle]}
+              >
+                <View style={styles.verifiedDot}>
+                  <Icon
+                    name="check"
+                    size={12}
+                    color={COLORS.white}
+                    strokeWidth={3}
+                  />
+                </View>
+                <Text style={styles.verifiedText}>Verified access</Text>
+              </Animated.View>
+            </Pressable>
+          </Animated.View>
+        </View>
 
         <View style={styles.copySection}>
           <Animated.View style={welcomeStyle}>
@@ -138,6 +148,13 @@ export function OnboardingScreen({ onContinue }: OnboardingScreenProps) {
           variant="primary"
           size="lg"
           style={styles.continueButton}
+        />
+        <AppButton
+          label="Visitor check-in"
+          icon="idCard"
+          onPress={onVisitorMode}
+          variant="outline"
+          style={styles.visitorButton}
         />
         <View style={styles.footer}>
           <Icon name="shield" size={14} color={COLORS.textMuted} />
@@ -194,6 +211,10 @@ const styles = StyleSheet.create({
   hero: {
     alignSelf: 'center',
     alignItems: 'center',
+  },
+  heroCompact: {
+    transform: [{ scale: 0.72 }],
+    marginVertical: -SPACING.xxxl,
   },
   heroInteractive: {
     alignItems: 'center',
@@ -318,6 +339,8 @@ const styles = StyleSheet.create({
   },
   ctaDock: {
     width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
     gap: SPACING.md,
     paddingTop: SPACING.sm,
   },
@@ -325,6 +348,10 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: RADIUS.lg,
     ...GLOW_SHADOW,
+  },
+  visitorButton: {
+    width: '100%',
+    borderRadius: RADIUS.lg,
   },
   footer: {
     flexDirection: 'row',
