@@ -1,3 +1,5 @@
+import { MarkSafeMethod } from './evacuation';
+
 export type AttendanceAction = 'CHECK_IN' | 'CHECK_OUT';
 
 export type AttendanceStatus = 'CHECKED_IN' | 'CHECKED_OUT';
@@ -112,6 +114,7 @@ export interface RawEvacuationPayload {
   issuedAt?: unknown;
   status?: unknown;
   triggeredBy?: unknown;
+  scope?: unknown;
 }
 
 export type MqttConnectionStatus =
@@ -146,6 +149,7 @@ export interface MarkSafePayload {
   alarmId?: string;
   name?: string;
   timestamp?: number;
+  method?: MarkSafeMethod;
 }
 
 export interface RawMarkSafePayload {
@@ -155,6 +159,7 @@ export interface RawMarkSafePayload {
   name?: unknown;
   time?: unknown;
   timestamp?: unknown;
+  method?: unknown;
 }
 
 /** Sent to a worker's phone after a manager scans their evacuation pass. */
@@ -169,6 +174,7 @@ export interface MarkedSafeEntry {
   workerId: string;
   workerName?: string;
   time: number;
+  method?: MarkSafeMethod;
 }
 
 export interface EvacuationPublishPayload {

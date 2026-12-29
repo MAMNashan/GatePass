@@ -18,6 +18,8 @@ interface WorkerSearchSheetProps {
   workers: readonly WorkerAttendanceSummary[];
   onClose: () => void;
   renderAction: (worker: WorkerAttendanceSummary) => ReactNode;
+  /** Shown in place of the search, which keeps its text for later. */
+  children?: ReactNode;
 }
 
 /** Finds a worker or known visitor by name or ID, with one action per row. */
@@ -28,6 +30,7 @@ export function WorkerSearchSheet({
   workers,
   onClose,
   renderAction,
+  children,
 }: WorkerSearchSheetProps) {
   const [query, setQuery] = useState('');
 
@@ -41,54 +44,72 @@ export function WorkerSearchSheet({
     matchesAttendanceSearch(worker, query),
   );
 
+  if (children) {
+    return (
+      <BottomSheet visible={visible} onClose={onClose} testID={testID}>
+        {children}
+      </BottomSheet>
+    );
+  }
+
   return (
     <BottomSheet
       visible={visible}
       onClose={onClose}
-      title={title}
+      title={visible ? title : undefined}
       testID={testID}
     >
-      <AppTextInput
-        label="Find a worker or visitor"
-        value={query}
-        onChangeText={setQuery}
-        placeholder="Name or worker ID"
-        autoCapitalize="none"
-        autoCorrect={false}
-        clearButtonMode="while-editing"
-        returnKeyType="search"
-      />
-      <ScrollView style={styles.results} keyboardShouldPersistTaps="handled">
-        {matches.slice(0, MAX_RESULTS).map((worker, index) => (
-          <View
-            key={worker.workerId}
-            style={[styles.row, index > 0 && styles.divider]}
+      {/* Hidden at once on close, so it never flashes after `children`. */}
+      {visible ? (
+        <>
+          <AppTextInput
+            label="Find a worker or visitor"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Name or worker ID"
+            autoCapitalize="none"
+            autoCorrect={false}
+            clearButtonMode="while-editing"
+            returnKeyType="search"
+          />
+          <ScrollView
+            style={styles.results}
+            keyboardShouldPersistTaps="handled"
           >
-            <WorkerAvatar
-              name={worker.workerName}
-              indicator={worker.currentStatus}
-              size={38}
-            />
-            <View style={styles.copy}>
-              <Text style={styles.name} numberOfLines={1}>
-                {worker.workerName}
+            {matches.slice(0, MAX_RESULTS).map((worker, index) => (
+              <View
+                key={worker.workerId}
+                style={[styles.row, index > 0 && styles.divider]}
+              >
+                <WorkerAvatar
+                  name={worker.workerName}
+                  indicator={worker.currentStatus}
+                  size={38}
+                />
+                <View style={styles.copy}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {worker.workerName}
+                  </Text>
+                  <Text style={styles.meta} numberOfLines={1}>
+                    {[worker.workerId, worker.siteId]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                </View>
+                {renderAction(worker)}
+              </View>
+            ))}
+            {matches.length === 0 ? (
+              <Text style={styles.note}>No matching worker or visitor.</Text>
+            ) : null}
+            {matches.length > MAX_RESULTS ? (
+              <Text style={styles.note}>
+                {`Showing ${MAX_RESULTS} of ${matches.length}. Keep typing to narrow.`}
               </Text>
-              <Text style={styles.meta} numberOfLines={1}>
-                {[worker.workerId, worker.siteId].filter(Boolean).join(' · ')}
-              </Text>
-            </View>
-            {renderAction(worker)}
-          </View>
-        ))}
-        {matches.length === 0 ? (
-          <Text style={styles.note}>No matching worker or visitor.</Text>
-        ) : null}
-        {matches.length > MAX_RESULTS ? (
-          <Text style={styles.note}>
-            {`Showing ${MAX_RESULTS} of ${matches.length}. Keep typing to narrow.`}
-          </Text>
-        ) : null}
-      </ScrollView>
+            ) : null}
+          </ScrollView>
+        </>
+      ) : null}
     </BottomSheet>
   );
 }

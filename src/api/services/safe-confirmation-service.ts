@@ -1,4 +1,5 @@
 import { useAlarmStore } from '../../store/use-alarm-store';
+import { MarkSafeMethod } from '../../types/evacuation';
 import { RawMarkSafePayload, SafeConfirmation } from '../../types/gatepass';
 import {
   isAttendanceWorkerId,
@@ -9,17 +10,26 @@ import {
 
 const MAX_PENDING_CONFIRMATIONS = 200;
 
+interface ManagerMarking extends SafeConfirmation {
+  method?: MarkSafeMethod;
+}
+
 interface PendingConfirmation {
-  confirmation: SafeConfirmation;
-  publish: (confirmation: SafeConfirmation) => Promise<unknown>;
+  confirmation: ManagerMarking;
+  publish: (confirmation: ManagerMarking) => Promise<unknown>;
 }
 
 /** Messages not yet accepted by the broker. In memory only. */
 let pendingConfirmations: PendingConfirmation[] = [];
 
 /** Same topic as a worker's own report, which every manager phone follows. */
-function publishToManagers({ alarmId, workerId, time }: SafeConfirmation) {
-  return publishMarkSafe(workerId, time, { alarmId });
+function publishToManagers({
+  alarmId,
+  workerId,
+  time,
+  method,
+}: ManagerMarking) {
+  return publishMarkSafe(workerId, time, { alarmId, method });
 }
 
 /** Sends waiting confirmations. They stay queued if the broker is offline. */
@@ -39,7 +49,7 @@ export async function flushPendingSafeConfirmations(): Promise<void> {
 
 /** Tells the worker's phone and the other managers that a worker is safe. */
 export function shareSafeConfirmation(
-  confirmation: SafeConfirmation,
+  confirmation: ManagerMarking,
 ): Promise<void> {
   if (!isAttendanceWorkerId(confirmation.workerId)) {
     return Promise.resolve();

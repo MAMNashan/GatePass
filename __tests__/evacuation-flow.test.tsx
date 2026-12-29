@@ -4,11 +4,11 @@ import ReactTestRenderer from 'react-test-renderer';
 import { Buffer } from 'buffer';
 import mqtt, { MqttClient } from 'mqtt';
 import {
-  clearRetainedEvacuation,
   connectMQTT,
   resetMqttServiceForTests,
   triggerManagerEvacuation,
 } from '../src/api/services/mqtt-service';
+import { endSiteEvacuation } from '../src/api/services/evacuation-end-service';
 import { verifyEvacuationQrForManagerScan } from '../src/api/services/evacuation-qr-service';
 import { EmergencyOverlay } from '../src/components/emergency-overlay';
 import { APP_CONFIG, MQTT_TOPICS } from '../src/constants/config';
@@ -167,9 +167,7 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
 
   test('Trigger Evacuation publishes retained QoS 1 alert + gate unlock and wakes EmergencyOverlay on Worker', async () => {
     const { client, published } = createBrokerBackedClient();
-    jest
-      .mocked(mqtt.connect)
-      .mockReturnValue(client as unknown as MqttClient);
+    jest.mocked(mqtt.connect).mockReturnValue(client as unknown as MqttClient);
 
     // Connect and subscribe to both evacuation and safe topics.
     await connectMQTT({
@@ -344,10 +342,7 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
           isActiveTab
           onOpenActivityLog={jest.fn()}
           isEvacuationActive
-          onEndEvacuation={async () => {
-            await clearRetainedEvacuation();
-            useAlarmStore.getState().clearEvacuation(1_797_855_010_000);
-          }}
+          onEndEvacuation={() => endSiteEvacuation(1_797_855_010_000)}
         />,
       );
     });
@@ -398,7 +393,7 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
     expect(useAlarmStore.getState().markedSafeWorkers).toHaveLength(1);
     expect(getAllText(scannerTree)).toContain('Alex Perera');
 
-    // Manager ends evacuation via confirmation sheet -> clears retained alarm,
+    // Manager ends evacuation via confirmation sheet -> replaces the retained alarm,
     // preserves safe workers in evacuation_history, and clears active state.
     const [endButton] = scannerTree.root.findAllByProps({
       accessibilityLabel: 'End Evacuation',
@@ -416,14 +411,24 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
     });
     await flushAlarmDatabaseWrites();
 
-    expect(published).toContainEqual({
-      topic: MQTT_TOPICS.evacuation,
-      payload: '',
-      options: { qos: 1, retain: true },
+    const endPub = published
+      .filter(item => item.topic === MQTT_TOPICS.evacuation)
+      .at(-1);
+    expect(endPub?.options).toEqual({ qos: 1, retain: true });
+    expect(JSON.parse(endPub?.payload ?? '{}')).toMatchObject({
+      alarmId: evacBody.alarmId,
+      status: 'CLEARED',
     });
     expect(useAlarmStore.getState().activeAlarm).toBeNull();
     expect(useAlarmStore.getState().isManagerEvacuationActive).toBe(false);
     expect(useAlarmStore.getState().markedSafeWorkers).toEqual([]);
+    expect(getAllText(overlayTree)).toContain('All clear');
+    const [continueButton] = overlayTree.root.findAllByProps({
+      accessibilityLabel: 'Continue',
+    });
+    await ReactTestRenderer.act(async () => {
+      continueButton.props.onPress();
+    });
     expect(getAllText(overlayTree)).toBe('');
 
     const historyRecord = await evacuationHistoryRepository.findByAlarmId(

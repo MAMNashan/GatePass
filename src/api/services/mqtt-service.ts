@@ -8,6 +8,7 @@ import {
   getSafeConfirmedTopic,
   MQTT_TOPICS,
 } from '../../constants/config';
+import { EvacuationEndPayload, MarkSafeMethod } from '../../types/evacuation';
 import {
   AttendancePayload,
   EvacuationPublishPayload,
@@ -63,6 +64,7 @@ export interface MarkSafeMetadata {
   alarmId?: string;
   name?: string;
   timestamp?: number;
+  method?: MarkSafeMethod;
 }
 
 export function createMarkSafePayload(
@@ -79,6 +81,7 @@ export function createMarkSafePayload(
     ...(trimmedAlarmId ? { alarmId: trimmedAlarmId } : {}),
     ...(trimmedName ? { name: trimmedName } : {}),
     ...(metadata ? { timestamp: effectiveTime } : {}),
+    ...(metadata?.method ? { method: metadata.method } : {}),
   };
 }
 
@@ -768,6 +771,16 @@ export async function publishEvacuationTrigger(input: {
   }
   await publishQos1(MQTT_TOPICS.evacuation, JSON.stringify(payload), true);
   return payload;
+}
+
+/**
+ * Tells every phone the evacuation is over (QoS 1). Retained in place of the
+ * alarm, so a phone that was offline still gets the all-clear.
+ */
+export async function publishEvacuationEnd(
+  payload: EvacuationEndPayload,
+): Promise<void> {
+  await publishQos1(MQTT_TOPICS.evacuation, JSON.stringify(payload), true);
 }
 
 /**

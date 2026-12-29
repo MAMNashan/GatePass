@@ -1,6 +1,7 @@
 import { Database, Q } from '@nozbe/watermelondb';
 import { APP_CONFIG } from '../../constants/config';
 import { EvacuationEventStatus, MarkedSafeEntry } from '../../types/gatepass';
+import { parseMarkSafeMethod } from '../../utils/mark-safe-method';
 import { getDatabase } from '../database';
 import { EvacuationHistoryModel } from '../models/evacuation-history-model';
 import { TABLE_NAMES } from '../schema';
@@ -53,11 +54,13 @@ function parseSafeWorkers(rawJson: string | null): MarkedSafeEntry[] {
           typeof record.workerName === 'string' ? record.workerName : undefined;
         const alarmId =
           typeof record.alarmId === 'string' ? record.alarmId : undefined;
+        const method = parseMarkSafeMethod(record.method);
         result.push({
           ...(alarmId !== undefined ? { alarmId } : {}),
           workerId: record.workerId as string,
           ...(workerName !== undefined ? { workerName } : {}),
           time: record.time as number,
+          ...(method !== undefined ? { method } : {}),
         });
       }
     }
@@ -211,6 +214,7 @@ export class EvacuationHistoryRepository {
         ? { workerName: entry.workerName }
         : {}),
       time: entry.time,
+      ...(entry.method !== undefined ? { method: entry.method } : {}),
     };
 
     return db.write(async () => {

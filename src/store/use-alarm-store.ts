@@ -7,6 +7,11 @@ import {
   findCachedProfileByWorkerId,
 } from '../db';
 import {
+  EvacuationEndPayload,
+  EvacuationPhase,
+  EvacuationTransition,
+} from '../types/evacuation';
+import {
   EmergencyAlarm,
   EvacuationEventStatus,
   MarkedSafeEntry,
@@ -16,6 +21,7 @@ import {
   RawMarkSafePayload,
   SafeConfirmation,
 } from '../types/gatepass';
+import { parseMarkSafeMethod } from '../utils/mark-safe-method';
 
 export const DEFAULT_ALARM_MESSAGE =
   'Evacuate the site immediately and go to your assembly point.';
@@ -91,6 +97,10 @@ export interface AlarmState {
   exitedAlarmIds: string[];
   markedSafeWorkers: MarkedSafeEntry[];
   isManagerEvacuationActive: boolean;
+  /** How far the last evacuation is from being over, or null. */
+  evacuationTransition: EvacuationTransition | null;
+  /** An all-clear the broker has not accepted yet. */
+  pendingEvacuationEnd: EvacuationEndPayload | null;
   lastProcessedSequence: number | null;
   lastProcessedIssuedAt: number | null;
   lastClearedAt: number | null;
@@ -118,7 +128,21 @@ export interface AlarmState {
   setMarkSafeFailed: (error: string) => void;
   advanceAlarmQueue: () => void;
   clearEvacuation: (clearedAt?: number) => void;
+  /** The all-clear was shown, so return to the normal app. */
+  finishEvacuationClearing: () => void;
   resetAlarms: () => void;
+}
+
+export function getEvacuationPhase(
+  state: Pick<
+    AlarmState,
+    'activeAlarm' | 'isManagerEvacuationActive' | 'evacuationTransition'
+  >,
+): EvacuationPhase | null {
+  if (state.activeAlarm || state.isManagerEvacuationActive) {
+    return 'active';
+  }
+  return state.evacuationTransition?.phase ?? null;
 }
 
 function buildGuardDecision(params: {
@@ -208,6 +232,7 @@ function mergeSafeEntries(
           ? { workerName: existing.workerName }
           : {}),
         time: entry.time,
+        ...(entry.method !== undefined ? { method: entry.method } : {}),
       });
     }
   }
@@ -294,6 +319,8 @@ export const useAlarmStore = create<AlarmState>()(
       exitedAlarmIds: [],
       markedSafeWorkers: [],
       isManagerEvacuationActive: false,
+      evacuationTransition: null,
+      pendingEvacuationEnd: null,
       lastProcessedSequence: null,
       lastProcessedIssuedAt: null,
       lastClearedAt: null,
@@ -326,6 +353,7 @@ export const useAlarmStore = create<AlarmState>()(
           seenAlarmIds,
           activeAlarm,
           alarmQueue,
+          exitedAlarmIds,
           lastProcessedSequence,
           lastProcessedIssuedAt,
           lastClearedAt,
@@ -389,17 +417,30 @@ export const useAlarmStore = create<AlarmState>()(
 
         if (status === 'CLEARED') {
           const clearedTimestamp = issuedAt ?? receivedAt;
+          const endsSite = raw.scope === 'SITE';
+          const isEnded = (id: string) => endsSite || id === alarmId;
           const remainingQueue = alarmQueue.filter(
-            item => item.alarmId !== alarmId,
+            item => !isEnded(item.alarmId),
           );
           const clearActive =
-            activeAlarm === null || activeAlarm.alarmId === alarmId;
+            activeAlarm === null || isEnded(activeAlarm.alarmId);
           const nextActive = clearActive
             ? remainingQueue[0] ?? null
             : activeAlarm;
           const finalQueue = clearActive
             ? remainingQueue.slice(1)
             : remainingQueue;
+          // Workers already marked safe are waiting for the all-clear too. The
+          // broker repeats it on every reconnect, so show it only once.
+          const isOver =
+            nextActive === null &&
+            (activeAlarm !== null || exitedAlarmIds.some(isEnded));
+          const endedAlarmIds = new Set([
+            alarmId,
+            ...[activeAlarm, ...alarmQueue].flatMap(item =>
+              item && isEnded(item.alarmId) ? [item.alarmId] : [],
+            ),
+          ]);
 
           const clearedDecision = buildGuardDecision({
             alarmId,
@@ -412,10 +453,15 @@ export const useAlarmStore = create<AlarmState>()(
             activeAlarm: nextActive,
             alarmQueue: finalQueue,
             seenAlarmIds: appendSeenId(seenAlarmIds, alarmId),
-            isManagerEvacuationActive:
-              nextActive === null ? false : state.isManagerEvacuationActive,
-            markedSafeWorkers:
-              nextActive === null ? [] : state.markedSafeWorkers,
+            exitedAlarmIds: exitedAlarmIds.filter(id => !isEnded(id)),
+            // A repeated all-clear must not end an evacuation started offline.
+            isManagerEvacuationActive: isOver
+              ? false
+              : state.isManagerEvacuationActive,
+            markedSafeWorkers: isOver ? [] : state.markedSafeWorkers,
+            evacuationTransition: isOver
+              ? { phase: 'clearing', alarmId, endedAt: clearedTimestamp }
+              : state.evacuationTransition,
             lastProcessedSequence: nextSequence,
             lastProcessedIssuedAt: nextIssuedAt,
             lastClearedAt:
@@ -433,13 +479,21 @@ export const useAlarmStore = create<AlarmState>()(
           }));
           logStoreDecision(clearedDecision);
           enqueueAlarmDbWrite(async () => {
-            await evacuationHistoryRepository.markCleared(
-              alarmId,
-              clearedTimestamp,
-            );
-            await evacuationQrTokenRepository.revokeEvacuationTokensForAlarm(
-              alarmId,
-            );
+            if (endsSite) {
+              await evacuationHistoryRepository.markAllActiveCleared(
+                clearedTimestamp,
+              );
+            } else {
+              await evacuationHistoryRepository.markCleared(
+                alarmId,
+                clearedTimestamp,
+              );
+            }
+            for (const endedId of endedAlarmIds) {
+              await evacuationQrTokenRepository.revokeEvacuationTokensForAlarm(
+                endedId,
+              );
+            }
           });
           return 'cleared';
         }
@@ -485,6 +539,9 @@ export const useAlarmStore = create<AlarmState>()(
           });
           set(state => ({
             activeAlarm: nextAlarm,
+            evacuationTransition: null,
+            // An older all-clear must not replace this alarm on the broker.
+            pendingEvacuationEnd: null,
             seenAlarmIds: updatedSeenIds,
             markedSafeWorkers: mergeSafeEntries(
               state.markedSafeWorkers,
@@ -562,6 +619,7 @@ export const useAlarmStore = create<AlarmState>()(
           parseOptionalFiniteNumber(raw.time) ??
           receivedAt;
 
+        const method = parseMarkSafeMethod(raw.method);
         const nextEntry: MarkedSafeEntry = {
           ...(effectiveAlarmId !== undefined
             ? { alarmId: effectiveAlarmId }
@@ -569,6 +627,7 @@ export const useAlarmStore = create<AlarmState>()(
           workerId,
           ...(workerName !== undefined ? { workerName } : {}),
           time,
+          ...(method !== undefined ? { method } : {}),
         };
 
         set(state => ({
@@ -604,7 +663,7 @@ export const useAlarmStore = create<AlarmState>()(
 
       hydrateFromDatabase: async () => {
         try {
-          const { activeAlarm, lastClearedAt, seenAlarmIds } = get();
+          const { activeAlarm, seenAlarmIds } = get();
           if (activeAlarm) {
             const dbRecord = await evacuationHistoryRepository.findByAlarmId(
               activeAlarm.alarmId,
@@ -628,6 +687,8 @@ export const useAlarmStore = create<AlarmState>()(
           ) {
             return;
           }
+          // Read now: an all-clear may have arrived during the database read.
+          const { lastClearedAt } = get();
           if (
             lastClearedAt !== null &&
             latestActive.receivedAt <= lastClearedAt
@@ -682,7 +743,11 @@ export const useAlarmStore = create<AlarmState>()(
       },
 
       startManagerEvacuation: () => {
-        set({ isManagerEvacuationActive: true });
+        set({
+          isManagerEvacuationActive: true,
+          evacuationTransition: null,
+          pendingEvacuationEnd: null,
+        });
       },
 
       setMqttStatus: (status, error = null) => {
@@ -771,7 +836,16 @@ export const useAlarmStore = create<AlarmState>()(
         set(state => ({
           activeAlarm: null,
           alarmQueue: [],
+          exitedAlarmIds: [],
           isManagerEvacuationActive: false,
+          evacuationTransition:
+            getEvacuationPhase(state) === 'active'
+              ? {
+                  phase: 'clearing',
+                  alarmId: state.activeAlarm?.alarmId ?? null,
+                  endedAt: clearedAt,
+                }
+              : state.evacuationTransition,
           markedSafeWorkers: [],
           lastClearedAt:
             state.lastClearedAt !== null
@@ -792,6 +866,15 @@ export const useAlarmStore = create<AlarmState>()(
         });
       },
 
+      finishEvacuationClearing: () => {
+        const { evacuationTransition } = get();
+        if (evacuationTransition) {
+          set({
+            evacuationTransition: { ...evacuationTransition, phase: 'ended' },
+          });
+        }
+      },
+
       resetAlarms: () => {
         set({
           activeAlarm: null,
@@ -801,6 +884,8 @@ export const useAlarmStore = create<AlarmState>()(
           exitedAlarmIds: [],
           markedSafeWorkers: [],
           isManagerEvacuationActive: false,
+          evacuationTransition: null,
+          pendingEvacuationEnd: null,
           lastProcessedSequence: null,
           lastProcessedIssuedAt: null,
           lastClearedAt: null,
@@ -823,6 +908,7 @@ export const useAlarmStore = create<AlarmState>()(
         exitedAlarmIds: state.exitedAlarmIds,
         markedSafeWorkers: state.markedSafeWorkers,
         isManagerEvacuationActive: state.isManagerEvacuationActive,
+        pendingEvacuationEnd: state.pendingEvacuationEnd,
         lastProcessedSequence: state.lastProcessedSequence,
         lastProcessedIssuedAt: state.lastProcessedIssuedAt,
         lastClearedAt: state.lastClearedAt,

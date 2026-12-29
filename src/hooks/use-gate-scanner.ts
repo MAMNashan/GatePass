@@ -18,6 +18,7 @@ import { APP_CONFIG } from '../constants/config';
 import { findCachedProfileByWorkerId } from '../db';
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useGateStore } from '../store/use-gate-store';
+import { MarkSafeMethod } from '../types/evacuation';
 import {
   AttendanceAction,
   QrPassPayload,
@@ -31,6 +32,10 @@ interface SafeWorker {
   workerId: string;
   workerName: string;
   siteId: string;
+}
+
+interface SafeMarking extends SafeWorker {
+  method: MarkSafeMethod;
 }
 
 interface SafeRejection {
@@ -174,17 +179,17 @@ export function useGateScanner(
   const acceptSafe = useCallback(
     (
       sequence: number,
-      { alarmId, workerId, workerName, siteId }: SafeWorker,
+      { alarmId, workerId, workerName, siteId, method }: SafeMarking,
       now: number,
     ) => {
       useAlarmStore
         .getState()
         .receiveSafeReport(
-          { alarmId, workerId, name: workerName, timestamp: now },
+          { alarmId, workerId, name: workerName, timestamp: now, method },
           now,
         );
       if (alarmId) {
-        shareSafeConfirmation({ alarmId, workerId, time: now }).catch(
+        shareSafeConfirmation({ alarmId, workerId, time: now, method }).catch(
           () => undefined,
         );
       }
@@ -209,13 +214,14 @@ export function useGateScanner(
     ) => {
       if (reason === 'ALREADY_CONSUMED' && alarmId) {
         // Their phone may have missed the first confirmation.
-        const markedAt = useAlarmStore
+        const marked = useAlarmStore
           .getState()
-          .markedSafeWorkers.find(entry => entry.workerId === workerId)?.time;
+          .markedSafeWorkers.find(entry => entry.workerId === workerId);
         shareSafeConfirmation({
           alarmId,
           workerId,
-          time: markedAt ?? now,
+          time: marked?.time ?? now,
+          method: marked?.method,
         }).catch(() => undefined);
       }
       showDenied(sequence, now, message, { workerId, siteId });
@@ -262,7 +268,7 @@ export function useGateScanner(
         verifyEvacuationQrForManagerScan(rawValue, activeAlarmId, now)
           .then(result => {
             if (result.valid) {
-              acceptSafe(sequence, result, now);
+              acceptSafe(sequence, { ...result, method: 'qr_scan' }, now);
             } else {
               denySafe(sequence, now, {
                 alarmId: evacuationPayload.alarmId,
@@ -348,7 +354,7 @@ export function useGateScanner(
   );
 
   /**
-   * Marks someone safe without their pass. Uses up the same one-time token as
+   * Marks someone safe without their pass, once confirmed. Uses up the same one-time token as
    * their QR, so scanning it later reports them as already safe.
    */
   const submitManualSafe = useCallback(
@@ -403,7 +409,7 @@ export function useGateScanner(
             return;
           }
         }
-        acceptSafe(sequence, worker, now);
+        acceptSafe(sequence, { ...worker, method: 'manual_confirmed' }, now);
       } catch {
         deny('FAILED', 'Could not mark safe. Try again.');
       } finally {

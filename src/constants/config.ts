@@ -16,6 +16,9 @@ export const APP_CONFIG = {
   /** A worker just accepted is ignored until out of view this long. */
   SCAN_LOCK_DURATION_MS: 2_500,
   SCAN_RESULT_VISIBLE_MS: 5_000,
+  ALL_CLEAR_VISIBLE_MS: 3_000,
+  /** Gives a newer alarm time to arrive before a late all-clear is sent. */
+  LATE_ALL_CLEAR_DELAY_MS: 2_000,
   EVACUATION_CONFIRM_PASSCODE: '1234',
 
   // Replace 'nashan' with your approved project identifier if instructed.

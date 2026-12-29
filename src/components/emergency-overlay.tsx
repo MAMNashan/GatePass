@@ -36,6 +36,7 @@ import {
 } from '../store/use-mark-safe-queue-store';
 import { formatDateTime, formatTime } from '../utils/date-formatter';
 import { AppButton } from './app-button';
+import { EvacuationAllClear } from './evacuation-all-clear';
 import { Icon } from './icon';
 import { StatusBadge } from './status-badge';
 
@@ -53,6 +54,12 @@ export function EmergencyOverlay({ onExit }: EmergencyOverlayProps) {
   const markSafeStatus = useAlarmStore(state => state.markSafeStatus);
   const markSafeError = useAlarmStore(state => state.markSafeError);
   const confirmedAlarms = useAlarmStore(state => state.confirmedAlarms);
+  const evacuationTransition = useAlarmStore(
+    state => state.evacuationTransition,
+  );
+  const finishEvacuationClearing = useAlarmStore(
+    state => state.finishEvacuationClearing,
+  );
   const advanceAlarmQueue = useAlarmStore(state => state.advanceAlarmQueue);
 
   const currentWorker = useGateStore(state => state.currentWorker);
@@ -263,7 +270,12 @@ export function EmergencyOverlay({ onExit }: EmergencyOverlayProps) {
   };
 
   if (!activeAlarm) {
-    return null;
+    return evacuationTransition?.phase === 'clearing' ? (
+      <EvacuationAllClear
+        endedAt={evacuationTransition.endedAt}
+        onDone={finishEvacuationClearing}
+      />
+    ) : null;
   }
 
   const displayedEvacuationQr = evacuationQrJson ?? fallbackEvacuationQrJson;

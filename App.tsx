@@ -25,7 +25,6 @@ import { GateScannerScreen } from './src/screens/gate-scanner-screen';
 import { ProfileScreen } from './src/screens/profile-screen';
 import { WorkerPassScreen } from './src/screens/worker-pass-screen';
 import {
-  clearRetainedEvacuation,
   connectMQTT,
   disconnectMQTT,
   reconnectMQTT,
@@ -40,6 +39,10 @@ import {
   shareSiteAttendance,
 } from './src/api/services/manager-sync-service';
 import { listenForSiteOccupancy } from './src/api/services/site-occupancy-service';
+import {
+  endSiteEvacuation,
+  flushPendingEvacuationEnd,
+} from './src/api/services/evacuation-end-service';
 import { issueSiteEvacuationQrTokens } from './src/api/services/evacuation-qr-service';
 import {
   flushPendingSafeConfirmations,
@@ -56,7 +59,6 @@ import { useAuthStore } from './src/store/use-auth-store';
 import { useGateStore } from './src/store/use-gate-store';
 import { useMarkSafeQueueStore } from './src/store/use-mark-safe-queue-store';
 import { RootTab } from './src/types/gatepass';
-import { stopAlarmSound } from './src/api/services/alarm-sound';
 import { registerEvacuationDevMenu } from './src/utils/evacuation-dev-tools';
 import {
   buildDeviceScopedClientIdSeed,
@@ -103,7 +105,6 @@ export function App() {
   const startManagerEvacuation = useAlarmStore(
     state => state.startManagerEvacuation,
   );
-  const clearEvacuation = useAlarmStore(state => state.clearEvacuation);
 
   const isEvacuationLockedForManager =
     isAuthenticated &&
@@ -205,8 +206,8 @@ export function App() {
         },
         onSafeMessage: isManager
           ? payload => {
-              receiveSafeReport(payload);
-            }
+            receiveSafeReport(payload);
+          }
           : undefined,
       });
     };
@@ -285,6 +286,18 @@ export function App() {
       flushPendingSafeConfirmations().catch(() => undefined);
     }
   }, [isAuthenticated, mqttStatus]);
+
+  // Send an all-clear that could not go out when the evacuation was ended. A
+  // newer alarm arriving first cancels it.
+  useEffect(() => {
+    if (!isAuthenticated || !alarmHasHydrated || mqttStatus !== 'connected') {
+      return;
+    }
+    const timer = setTimeout(() => {
+      flushPendingEvacuationEnd().catch(() => undefined);
+    }, APP_CONFIG.LATE_ALL_CLEAR_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [alarmHasHydrated, isAuthenticated, mqttStatus]);
 
   // Attach foreground, background-open, and killed-state push notification hooks
   // immediately on app mount so cold-start taps are never dropped before auth or
@@ -376,22 +389,6 @@ export function App() {
     }
   }, [authUser?.email, receiveAlarm, startManagerEvacuation]);
 
-  const handleManagerEndEvacuation = useCallback(async () => {
-    try {
-      await clearRetainedEvacuation();
-    } catch (error) {
-      if (__DEV__) {
-        console.warn(
-          '[MQTT][publish] Could not clear retained evacuation on broker:',
-          error instanceof Error ? error.message : error,
-        );
-      }
-    } finally {
-      stopAlarmSound();
-      clearEvacuation();
-    }
-  }, [clearEvacuation]);
-
   const emergencyBadgeCount = (activeAlarm ? 1 : 0) + alarmQueue.length;
 
   return (
@@ -434,7 +431,7 @@ export function App() {
                     isActiveTab
                     onOpenActivityLog={() => handleSelectTab('Activity')}
                     isEvacuationActive={isEvacuationLockedForManager}
-                    onEndEvacuation={handleManagerEndEvacuation}
+                    onEndEvacuation={() => endSiteEvacuation()}
                   />
                 ) : null}
                 {effectiveTab === 'Activity' ? <ActivityLogScreen /> : null}
@@ -489,7 +486,7 @@ export function App() {
         ) : null}
 
         {/* Alarms always win on worker devices, even over the splash screen. */}
-        {isAuthenticated && !isEvacuationLockedForManager ? (
+        {isAuthenticated && !isManager ? (
           <EmergencyOverlay onExit={() => setActiveTab('WorkerPass')} />
         ) : null}
       </View>

@@ -148,7 +148,9 @@ test('sends a confirmation to the worker, holding it while offline', async () =>
 
 test('puts the worker on the list of every other manager', async () => {
   await connect();
-  await shareSafeConfirmation(CONFIRMATION);
+  await shareSafeConfirmation({ ...CONFIRMATION, method: 'qr_scan' });
+  // The worker's own phone does not need to know how.
+  expect(JSON.parse(sentConfirmations()[0][1])).toEqual(CONFIRMATION);
   const [, body] =
     client.publish.mock.calls.find(([topic]) => topic === MQTT_TOPICS.safe) ??
     [];
@@ -162,7 +164,7 @@ test('puts the worker on the list of every other manager', async () => {
   client.emit('message', MQTT_TOPICS.safe, Buffer.from(body ?? ''), {});
 
   expect(useAlarmStore.getState().markedSafeWorkers).toEqual([
-    { ...CONFIRMATION, workerName: 'Alex Perera' },
+    { ...CONFIRMATION, workerName: 'Alex Perera', method: 'qr_scan' },
   ]);
 });
 

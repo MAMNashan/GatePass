@@ -12,7 +12,7 @@ import NetInfo, {
 import App from '../App';
 import mqtt from 'mqtt';
 import { Buffer } from 'buffer';
-import { getSafeConfirmedTopic } from '../src/constants/config';
+import { getSafeConfirmedTopic, MQTT_TOPICS } from '../src/constants/config';
 import { useAlarmStore } from '../src/store/use-alarm-store';
 import { BottomTabNavigator } from '../src/navigation/bottom-tab-navigator';
 
@@ -290,6 +290,28 @@ test('completes onboarding, email OTP login, and logout navigation', async () =>
     'WorkerPass',
   );
 
+  // The all-clear covers the current tab, then returns the worker to it.
+  await pressButton('Activity');
+  await ReactTestRenderer.act(async () => {
+    for (const [event, listener] of client.on.mock.calls) {
+      if (event === 'message') {
+        listener(
+          MQTT_TOPICS.evacuation,
+          Buffer.from(
+            JSON.stringify({ alarmId: 'EVAC-APP-1', status: 'CLEARED' }),
+          ),
+          {},
+        );
+      }
+    }
+  });
+  expect(getAllText(tree)).toContain('All clear');
+  await pressButton('Continue');
+  expect(getAllText(tree)).not.toContain('All clear');
+  expect(tree.root.findByType(BottomTabNavigator).props.activeTab).toBe(
+    'Activity',
+  );
+
   await pressButton('Profile');
   expect(getAllText(tree)).toContain('alex@example.com');
 
@@ -356,6 +378,8 @@ test('completes onboarding, email OTP login, and logout navigation', async () =>
   await pressButton('Confirm end evacuation');
 
   expect(getAllText(tree)).toContain('Gate Scanner');
+  expect(getAllText(tree)).toContain('Evacuation ended');
+  expect(getAllText(tree)).not.toContain('All clear');
   const restoredTabLabels = [
     ...new Set(
       tree.root

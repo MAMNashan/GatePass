@@ -1,22 +1,24 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MQTT_TOPICS } from '../constants/config';
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { MarkedSafeEntry } from '../types/gatepass';
 import { formatTime } from '../utils/date-formatter';
 import { CustomCard } from './custom-card';
 import { Icon } from './icon';
 import { StatusBadge } from './status-badge';
+import { WorkerAvatar } from './worker-avatar';
 
 interface MarkedSafeListProps {
   entries: MarkedSafeEntry[];
+  onSelect: (workerId: string) => void;
 }
 
 /**
- * Live accountability list of workers who reported safe over the MQTT safe
- * topic during an active evacuation.
+ * Live list of workers marked safe during an active evacuation, by a manager
+ * or by themselves.
  */
-export function MarkedSafeList({ entries }: MarkedSafeListProps) {
+export function MarkedSafeList({ entries, onSelect }: MarkedSafeListProps) {
   return (
     <CustomCard style={styles.card} testID="marked-safe-list">
       <View style={styles.header}>
@@ -41,18 +43,21 @@ export function MarkedSafeList({ entries }: MarkedSafeListProps) {
       ) : (
         <View style={styles.list}>
           {entries.map((entry, index) => (
-            <View
+            <Pressable
               key={`${entry.alarmId ?? 'active'}-${entry.workerId}`}
-              style={[styles.row, index === 0 && styles.firstRow]}
+              accessibilityRole="button"
+              accessibilityHint="Opens worker details"
+              onPress={() => onSelect(entry.workerId)}
+              style={({ pressed }) => [
+                styles.row,
+                index === 0 && styles.firstRow,
+                pressed && styles.pressed,
+              ]}
             >
-              <View style={styles.rowIcon}>
-                <Icon
-                  name="check"
-                  size={15}
-                  color={COLORS.success}
-                  strokeWidth={2.6}
-                />
-              </View>
+              <WorkerAvatar
+                name={entry.workerName ?? entry.workerId}
+                indicator="SAFE"
+              />
               <View style={styles.rowMeta}>
                 <Text style={styles.workerName} numberOfLines={1}>
                   {entry.workerName ?? entry.workerId}
@@ -64,7 +69,7 @@ export function MarkedSafeList({ entries }: MarkedSafeListProps) {
                 </Text>
               </View>
               <StatusBadge label="Safe" tone="success" />
-            </View>
+            </Pressable>
           ))}
         </View>
       )}
@@ -117,13 +122,8 @@ const styles = StyleSheet.create({
     borderTopWidth: 0,
     paddingTop: SPACING.xs,
   },
-  rowIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.successLight,
-    alignItems: 'center',
-    justifyContent: 'center',
+  pressed: {
+    opacity: 0.65,
   },
   rowMeta: {
     flex: 1,

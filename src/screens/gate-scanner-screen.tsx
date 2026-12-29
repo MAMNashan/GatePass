@@ -11,12 +11,14 @@ import { ActivityDetailSheet } from '../components/activity-detail-sheet';
 import { AppButton } from '../components/app-button';
 import { ConfirmSheet } from '../components/confirm-sheet';
 import { CustomCard } from '../components/custom-card';
+import { EvacuationEndedCard } from '../components/evacuation-ended-card';
 import { EvacuationHeadcountCard } from '../components/evacuation-headcount-card';
 import { Icon } from '../components/icon';
 import { ManualCheckInSheet } from '../components/manual-check-in-sheet';
 import { ManualMarkSafeSheet } from '../components/manual-mark-safe-sheet';
 import { MarkedSafeList } from '../components/marked-safe-list';
 import { PracticeTriggersCard } from '../components/practice-triggers-card';
+import { SafeWorkerSheet } from '../components/safe-worker-sheet';
 import { ScanReticle } from '../components/scan-reticle';
 import { ScanResultPopup } from '../components/scan-result-popup';
 import { ScreenHeader } from '../components/screen-header';
@@ -98,10 +100,31 @@ export function GateScannerScreen({
     dismissFeedback();
     setIsManualSheetOpen(true);
   }, [dismissFeedback]);
-  const closeManualSheet = useCallback(() => setIsManualSheetOpen(false), []);
+  // Marking someone safe stops their alarm, so it always needs a confirmation.
+  const {
+    selected: candidateId,
+    select: selectCandidate,
+    clear: clearCandidate,
+  } = useSelection<string>();
+  const {
+    selected: safeWorkerId,
+    select: selectSafeWorker,
+    clear: clearSafeWorker,
+  } = useSelection<string>();
+  const closeManualSheet = useCallback(() => {
+    setIsManualSheetOpen(false);
+    clearCandidate();
+  }, [clearCandidate]);
   // Each mode has its own sheet, so never carry one over into the other.
   useEffect(closeManualSheet, [closeManualSheet, isEvacuationActive]);
-  const handleMarkSafe = useCallback(
+  const handleSelectCandidate = useCallback(
+    ({ workerId }: WorkerAttendanceSummary) => {
+      dismissFeedback();
+      selectCandidate(workerId);
+    },
+    [dismissFeedback, selectCandidate],
+  );
+  const handleConfirmSafe = useCallback(
     ({ workerId, workerName, siteId }: WorkerAttendanceSummary) => {
       closeManualSheet();
       submitManualSafe({ workerId, workerName, siteId }).catch(() => undefined);
@@ -121,6 +144,10 @@ export function GateScannerScreen({
   );
   const selectedWorker =
     knownWorkers.find(worker => worker.workerId === selectedWorkerId) ?? null;
+  const candidate =
+    knownWorkers.find(worker => worker.workerId === candidateId) ?? null;
+  const safeEntry =
+    markedSafeWorkers.find(entry => entry.workerId === safeWorkerId) ?? null;
 
   const handleConfirmEndEvacuation = useCallback(async () => {
     if (isEndingEvacuation) {
@@ -189,7 +216,9 @@ export function GateScannerScreen({
               onPress={() => setIsEndSheetOpen(true)}
             />
           </CustomCard>
-        ) : null}
+        ) : (
+          <EvacuationEndedCard />
+        )}
 
         {/* Viewfinder / permission panel */}
         <View style={[styles.viewfinder, { height: viewfinderHeight }]}>
@@ -251,7 +280,7 @@ export function GateScannerScreen({
                 style={StyleSheet.absoluteFill}
                 device={device}
                 // Results would be hidden behind the sheet, so pause scanning.
-                isActive={isActiveTab && !isManualSheetOpen}
+                isActive={isActiveTab && !isManualSheetOpen && !candidate}
                 codeScanner={codeScanner}
               />
               <ScanReticle isLocked={isScanLocked} />
@@ -269,14 +298,17 @@ export function GateScannerScreen({
 
         {isEvacuationActive ? (
           <>
-            <MarkedSafeList entries={markedSafeWorkers} />
+            <MarkedSafeList
+              entries={markedSafeWorkers}
+              onSelect={selectSafeWorker}
+            />
             <EvacuationHeadcountCard
               headcount={getEvacuationHeadcount(
                 knownWorkers,
                 markedSafeWorkers,
                 APP_CONFIG.CURRENT_SITE_ID,
               )}
-              onMarkSafe={handleMarkSafe}
+              onMarkSafe={handleSelectCandidate}
             />
           </>
         ) : null}
@@ -327,11 +359,19 @@ export function GateScannerScreen({
       />
 
       <ManualMarkSafeSheet
-        visible={isManualSheetOpen && isEvacuationActive}
+        isSearchOpen={isManualSheetOpen && isEvacuationActive}
+        candidate={isEvacuationActive ? candidate : null}
         workers={knownWorkers}
         markedSafe={markedSafeWorkers}
+        onSelect={handleSelectCandidate}
+        onConfirm={handleConfirmSafe}
+        onCancelConfirm={clearCandidate}
         onClose={closeManualSheet}
-        onSubmit={handleMarkSafe}
+      />
+      <SafeWorkerSheet
+        entry={isEvacuationActive ? safeEntry : null}
+        worker={knownWorkers.find(({ workerId }) => workerId === safeWorkerId)}
+        onClose={clearSafeWorker}
       />
 
       {isEvacuationActive ? (
@@ -339,7 +379,7 @@ export function GateScannerScreen({
           visible={isEndSheetOpen}
           icon="shield"
           title="End Evacuation?"
-          message="This clears the active evacuation alarm for the site and restores normal navigation."
+          message="This clears the alarm on every worker’s phone, shows them the all-clear and restores normal navigation."
           confirmLabel="End Evacuation"
           confirmAccessibilityLabel="Confirm end evacuation"
           loading={isEndingEvacuation}

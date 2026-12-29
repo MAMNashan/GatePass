@@ -21,7 +21,7 @@ import {
   useAlarmStore,
 } from '../src/store/use-alarm-store';
 import { useGateStore } from '../src/store/use-gate-store';
-import { formatTime } from '../src/utils/date-formatter';
+import { formatDateTime, formatTime } from '../src/utils/date-formatter';
 import { createQrPassPayload } from '../src/utils/qr-validator';
 
 const mockRequestPermission = jest.fn(async () => false);
@@ -761,8 +761,15 @@ describe('GateScannerScreen', () => {
     expect(screen.getByText('2 safe')).toBeTruthy();
     // Each worker's own phone is told, so its alarm stops.
     expect(mockShareSafeConfirmation.mock.calls).toEqual([
-      [{ alarmId, workerId: 'W002', time: safe.time }],
-      [{ alarmId, workerId: 'W004', time: expect.any(Number) }],
+      [{ alarmId, workerId: 'W002', time: safe.time, method: 'qr_scan' }],
+      [
+        {
+          alarmId,
+          workerId: 'W004',
+          time: expect.any(Number),
+          method: 'qr_scan',
+        },
+      ],
     ]);
     await flushAlarmDatabaseWrites();
   });
@@ -772,6 +779,12 @@ describe('GateScannerScreen', () => {
     const markButton = (name: string) =>
       screen.queryByRole('button', { name: `Mark ${name} safe` });
     const headcount = () => within(screen.getByTestId('evacuation-headcount'));
+    const confirmSheet = () =>
+      within(screen.getByTestId('mark-safe-confirm-sheet'));
+    const pressConfirm = () =>
+      fireEvent.press(
+        screen.getByRole('button', { name: 'Confirm Mark Safe' }),
+      );
     const expectCounts = (remaining: number, safe: number) => {
       expect(
         headcount().getByLabelText(`Remaining on site: ${remaining}`),
@@ -822,11 +835,41 @@ describe('GateScannerScreen', () => {
       expectCounts(1, 2);
       expect(markButton('Alex Perera')).toBeNull();
 
+      // One tap only asks, and cancelling changes nothing.
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Mark Priya Nair safe' }),
+      );
+      expect(lastCameraProps.isActive).toBe(false);
+      for (const text of [
+        'Priya Nair',
+        'W004',
+        'SITE-1',
+        'Structural Technician · Civil Works',
+        'On site',
+        'Not marked safe',
+      ]) {
+        expect(confirmSheet().getByText(text)).toBeTruthy();
+      }
+      expect(
+        confirmSheet().getByTestId('worker-avatar', {
+          includeHiddenElements: true,
+        }),
+      ).toBeTruthy();
+      await fireEvent.press(
+        confirmSheet().getByRole('button', { name: 'Cancel' }),
+      );
+      expect(screen.queryByTestId('mark-safe-confirm-sheet')).toBeNull();
+      expect(lastCameraProps.isActive).toBe(true);
+      expectCounts(1, 2);
+
       // A double tap still ends on MARKED SAFE.
-      const button = markButton('Priya Nair');
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Mark Priya Nair safe' }),
+      );
+      const button = screen.getByRole('button', { name: 'Confirm Mark Safe' });
       await act(async () => {
-        button?.props.onClick({ stopPropagation: jest.fn() });
-        button?.props.onClick({ stopPropagation: jest.fn() });
+        button.props.onClick({ stopPropagation: jest.fn() });
+        button.props.onClick({ stopPropagation: jest.fn() });
       });
       await waitFor(() => expectCounts(0, 3));
       const popup = within(screen.getByTestId('scan-result-popup'));
@@ -841,6 +884,7 @@ describe('GateScannerScreen', () => {
         alarmId,
         workerId: 'W004',
         time: expect.any(Number),
+        method: 'manual_confirmed',
       });
     });
 
@@ -859,6 +903,20 @@ describe('GateScannerScreen', () => {
       await fireEvent.press(
         sheet.getByRole('button', { name: 'Mark Priya Nair safe' }),
       );
+      // Cancelling returns to the same search.
+      await fireEvent.press(
+        confirmSheet().getByRole('button', { name: 'Cancel' }),
+      );
+      expect(
+        screen.getByLabelText('Find a worker or visitor').props.value,
+      ).toBe('w004');
+      await fireEvent.press(
+        within(screen.getByTestId('manual-mark-safe-sheet')).getByRole(
+          'button',
+          { name: 'Mark Priya Nair safe' },
+        ),
+      );
+      await pressConfirm();
 
       await waitFor(() => expect(screen.getByText('MARKED SAFE')).toBeTruthy());
       expect(screen.queryByTestId('manual-mark-safe-sheet')).toBeNull();
@@ -866,8 +924,11 @@ describe('GateScannerScreen', () => {
       expectCounts(2, 1);
       await flushAlarmDatabaseWrites();
       const history = await evacuationHistoryRepository.findByAlarmId(alarmId);
-      expect(history?.safeWorkers.map(entry => entry.workerId)).toEqual([
-        'W004',
+      expect(history?.safeWorkers).toEqual([
+        expect.objectContaining({
+          workerId: 'W004',
+          method: 'manual_confirmed',
+        }),
       ]);
 
       const token = await evacuationQrTokenRepository.findEvacuationToken(
@@ -888,18 +949,24 @@ describe('GateScannerScreen', () => {
       await fireEvent.press(
         screen.getByRole('button', { name: 'Mark Liam Fernando safe' }),
       );
+      await pressConfirm();
       expect(
         screen.getByText('Wrong site. Expected SITE-1, got SITE-2.'),
       ).toBeTruthy();
       expectCounts(3, 0);
 
       // Another phone reports Priya safe before the button can redraw.
-      const staleButton = markButton('Priya Nair');
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Mark Priya Nair safe' }),
+      );
+      const staleButton = screen.getByRole('button', {
+        name: 'Confirm Mark Safe',
+      });
       await act(async () => {
         useAlarmStore
           .getState()
           .receiveSafeReport({ alarmId, workerId: 'W004' });
-        staleButton?.props.onClick({ stopPropagation: jest.fn() });
+        staleButton.props.onClick({ stopPropagation: jest.fn() });
       });
       expect(screen.getByText('Already marked safe.')).toBeTruthy();
       expectCounts(2, 1);
@@ -913,6 +980,7 @@ describe('GateScannerScreen', () => {
       await fireEvent.press(
         screen.getByRole('button', { name: 'Mark VISITOR-9 safe' }),
       );
+      await pressConfirm();
       await waitFor(() => expectCounts(3, 1));
 
       await act(async () => {
@@ -925,7 +993,63 @@ describe('GateScannerScreen', () => {
       await fireEvent.press(
         await screen.findByRole('button', { name: 'Mark VISITOR-8 safe' }),
       );
+      await pressConfirm();
       await waitFor(() => expectCounts(3, 2));
+    });
+
+    test('opens the details of anyone on the safe list', async () => {
+      await renderEvacuation();
+      const { payloadJson } = await issueWorkerEvacuationQrToken({
+        alarmId,
+        workerId: 'W002',
+      });
+      await scanCode(payloadJson);
+      await waitFor(() => expectCounts(2, 1));
+      await act(async () => {
+        useAlarmStore
+          .getState()
+          .receiveSafeReport({ alarmId, workerId: 'W005' });
+      });
+      const list = within(screen.getByTestId('marked-safe-list'));
+      const sheet = () => within(screen.getByTestId('safe-worker-sheet'));
+      expect(
+        list.getAllByTestId('worker-avatar', { includeHiddenElements: true }),
+      ).toHaveLength(2);
+
+      await fireEvent.press(list.getByText('Maya Silva'));
+      const safeAt = useAlarmStore
+        .getState()
+        .markedSafeWorkers.find(entry => entry.workerId === 'W002')?.time;
+      for (const text of [
+        'Maya Silva',
+        'W002',
+        'SITE-1',
+        'Safety Officer · Electrical Safety',
+        'QR scan by a manager',
+      ]) {
+        expect(sheet().getByText(text)).toBeTruthy();
+      }
+      expect(
+        sheet().getAllByText(formatDateTime(safeAt ?? 0)).length,
+      ).toBeGreaterThan(0);
+      expect(sheet().queryByText('No check-in recorded today')).toBeNull();
+      await fireEvent.press(sheet().getByRole('button', { name: 'Done' }));
+      expect(screen.queryByTestId('safe-worker-sheet')).toBeNull();
+
+      await fireEvent.press(list.getByText('Daniel Chen'));
+      expect(sheet().getByText('Reported by the worker')).toBeTruthy();
+      expect(sheet().getByText('No check-in recorded today')).toBeTruthy();
+    });
+
+    test('works without a camera', async () => {
+      mockDevice = null;
+      await renderEvacuation();
+      expect(screen.getByText('No Back Camera Found')).toBeTruthy();
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Mark Alex Perera safe' }),
+      );
+      await pressConfirm();
+      await waitFor(() => expectCounts(2, 1));
     });
   });
 
