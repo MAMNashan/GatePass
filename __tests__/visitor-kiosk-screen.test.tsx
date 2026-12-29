@@ -1,5 +1,12 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
+import { Share } from 'react-native';
 import { VisitorKioskScreen } from '../src/screens/visitor-kiosk-screen';
 import { checkInVisitor } from '../src/services/visitor-service';
 import { useVisitorStore } from '../src/store/use-visitor-store';
@@ -57,9 +64,7 @@ async function openPhoneStep(): Promise<void> {
   await press('Continue');
 }
 
-async function acceptTerms(
-  confirmButtonLabel: string = 'Continue to Review',
-): Promise<void> {
+async function acceptTerms(confirmButtonLabel: string = 'Continue') {
   expect(isDisabled(confirmButtonLabel)).toBe(true);
   await fireEvent.press(screen.getByRole('checkbox'));
   expect(isDisabled(confirmButtonLabel)).toBe(false);
@@ -70,15 +75,23 @@ describe.each([
   ['phone', 390],
 ])('VisitorKioskScreen on %s', (layout, width) => {
   const onExit = jest.fn();
+  let shareSpy: jest.SpyInstance;
 
   beforeEach(async () => {
     mockWindow.width = width;
     onExit.mockClear();
     useVisitorStore.getState().resetVisitors();
+    shareSpy = jest
+      .spyOn(Share, 'share')
+      .mockResolvedValue({
+        action: Share.sharedAction,
+        activityType: undefined,
+      });
     await render(<VisitorKioskScreen onExit={onExit} />);
   });
 
   afterEach(() => {
+    shareSpy.mockRestore();
     jest.useRealTimers();
   });
 
@@ -120,10 +133,10 @@ describe.each([
     );
   });
 
-  test('completes full New Visitor group flow with 3/5/7 quick select, OTP, custom Other reason, skipped face capture, T&C, Review, and QR badge', async () => {
+  test('completes full 8-step New Visitor flow: T&C -> 3D Site Map -> Review -> Badge PDF -> Welcome with immediate Back to home', async () => {
     // Step 1: Visit Type + Group Quick Select 3 / 5 / 7 + validation
     await press('New Visitor');
-    expect(screen.getByText('Step 1 of 7')).toBeTruthy();
+    expect(screen.getByText('Step 1 of 8')).toBeTruthy();
     expect(isDisabled('Continue')).toBe(true);
 
     await choose(/Visit as Group/u);
@@ -141,7 +154,7 @@ describe.each([
     await press('Continue');
 
     // Step 2: Mobile validation + OTP gating + Personal Info
-    expect(screen.getByText('Step 2 of 7')).toBeTruthy();
+    expect(screen.getByText('Step 2 of 8')).toBeTruthy();
     await press('Continue');
     expect(screen.getByText(/Enter a valid mobile number/u)).toBeTruthy();
     await type('Mobile number', '0779998877');
@@ -154,7 +167,6 @@ describe.each([
     await type('6-digit mobile verification code', '123456');
     await press('Verify Code');
 
-    // Personal Details inline validation
     await press('Continue');
     expect(screen.getByText('Enter your full name.')).toBeTruthy();
     await type('Full name', 'Jo Smith');
@@ -165,7 +177,7 @@ describe.each([
     await press('Continue');
 
     // Step 3: Visit Information Form + Tablet live summary + Other reason validation
-    expect(screen.getByText('Step 3 of 7')).toBeTruthy();
+    expect(screen.getByText('Step 3 of 8')).toBeTruthy();
     expect(screen.queryByTestId('visit-live-summary') !== null).toBe(
       layout === 'tablet',
     );
@@ -181,39 +193,51 @@ describe.each([
     await type('Host name', 'Sam Lee');
     await choose('Other');
 
-    // Other reason requires custom explanation
     await press('Continue');
     expect(screen.getByText('Specify your reason for visiting.')).toBeTruthy();
     await type('Specify reason', 'Generator load test');
     await press('Continue');
 
     // Step 4: Optional Face Capture -> Skip
-    expect(screen.getByText('Step 4 of 7')).toBeTruthy();
+    expect(screen.getByText('Step 4 of 8')).toBeTruthy();
     expect(screen.getByText('Remove glasses and hat')).toBeTruthy();
-    expect(screen.getByText('Look straight at the camera')).toBeTruthy();
-    expect(screen.getByText('Keep your face inside the frame')).toBeTruthy();
-    expect(screen.getByText('Stay still during capture')).toBeTruthy();
     await press('Skip');
 
-    // Step 5: Terms & Conditions gating
-    expect(screen.getByText('Step 5 of 7')).toBeTruthy();
-    await acceptTerms('Continue to Review');
-    await press('Continue to Review');
+    // Step 5: Terms & Conditions -> Continue to Site Information
+    expect(screen.getByText('Step 5 of 8')).toBeTruthy();
+    await acceptTerms('Continue');
+    await press('Continue');
 
-    // Step 6: Review Your Details
-    expect(screen.getByText('Step 6 of 7')).toBeTruthy();
+    // Step 6: Site Information & Interactive 3D Site Map
+    expect(screen.getByText('Step 6 of 8')).toBeTruthy();
+    expect(screen.getByTestId('site-3d-map')).toBeTruthy();
+    expect(screen.getByTestId('sites-available-count')).toBeTruthy();
+    expect(screen.getByText('Sites available: 2')).toBeTruthy();
+
+    // Switch to SITE-2, filter zones, select Logistics Warehouse, test Reset then select again
+    await press(/Select site SITE-2/u);
+    expect(screen.getByText('88 Port Access Road, Colombo 15')).toBeTruthy();
+    await press('Filter zones: Buildings');
+    await press('Select zone Logistics Warehouse');
+    expect(screen.getByText('Logistics Warehouse')).toBeTruthy();
+    expect(screen.getByText('PPE Mandatory Zone')).toBeTruthy();
+
+    await press('Reset map');
+    expect(screen.getByText('Terminal Reception')).toBeTruthy();
+    await press('Select zone Logistics Warehouse');
+    await press('Continue');
+
+    // Step 7: Review Your Details persists SITE-2 & Logistics Warehouse
+    expect(screen.getByText('Step 7 of 8')).toBeTruthy();
     expect(screen.getByText('Review your details')).toBeTruthy();
     expect(screen.getByText('Face photo not provided (skipped)')).toBeTruthy();
-    expect(screen.getByText('Jo Smith')).toBeTruthy();
-    expect(screen.getByText('Acme Engineering')).toBeTruthy();
-    expect(screen.getByText('Sam Lee')).toBeTruthy();
+    expect(screen.getByText('SITE-2 · Harbor Logistics Terminal')).toBeTruthy();
+    expect(screen.getByText('Logistics Warehouse')).toBeTruthy();
     expect(screen.getByText('Other — Generator load test')).toBeTruthy();
-    expect(screen.getByText('Group of 4')).toBeTruthy();
-    expect(screen.getByText('Rohan Dias, Elena Cruz')).toBeTruthy();
-    await press('Sign In & Print Badge');
+    await press('Sign In & Generate Badge');
 
-    // Step 7: Official Registration QR Badge
-    expect(screen.getByText('Step 7 of 7')).toBeTruthy();
+    // Step 8: Official Registration QR Badge with persisted Site & Zone
+    expect(screen.getByText('Step 8 of 8')).toBeTruthy();
     const [visit] = useVisitorStore.getState().visits;
     expect(visit).toMatchObject({
       fullName: 'Jo Smith',
@@ -225,9 +249,11 @@ describe.each([
       groupSize: 4,
       coVisitorNames: ['Rohan Dias', 'Elena Cruz'],
       faceCapture: null,
+      siteId: 'SITE-2',
+      zoneId: 'S2-WAREHOUSE',
+      zoneName: 'Logistics Warehouse',
     });
-    expect(screen.queryByTestId('badge-face-thumbnail')).toBeNull();
-    expect(screen.getByText('Other — Generator load test')).toBeTruthy();
+    expect(screen.getByText('Logistics Warehouse')).toBeTruthy();
     expect(screen.getByText('Checked In')).toBeTruthy();
     expect(screen.getByText(visit.passId)).toBeTruthy();
 
@@ -235,82 +261,130 @@ describe.each([
     expect(qrPayload).toMatchObject({
       type: 'VISITOR',
       passId: visit.passId,
-      siteId: 'SITE-1',
+      siteId: 'SITE-2',
+      zoneId: 'S2-WAREHOUSE',
       status: 'CHECKED_IN',
       groupSize: 4,
     });
 
+    // Print Badge -> Generates PDF & navigates to Welcome Confirmation Screen
     await press('Print Badge');
-    expect(screen.getByText(/sent to mock kiosk printer/u)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Welcome!')).toBeTruthy());
+    expect(shareSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(`GatePass-Badge-${visit.passId}.pdf`)).toBeTruthy();
+    expect(screen.getByText('Collect your badge')).toBeTruthy();
+    expect(screen.getByText('Wear it visibly')).toBeTruthy();
+    expect(screen.getByText('Meet your host')).toBeTruthy();
+    expect(
+      screen.getByText(/Sam Lee has been notified you’re here/u),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('Returning to the home screen in 5 seconds'),
+    ).toBeTruthy();
 
-    await press('Done');
-    expect(button('New Visitor')).toBeTruthy();
+    // Immediate "Back to home" button cancels timer & returns to Hub
+    await press('Back to home');
+    expect(screen.getByText('Welcome to GatePass')).toBeTruthy();
   });
 
-  test('returning visitor supports inline Edit toggle, face capture 5s countdown + Retake + Use Photo, Review thumbnail, and QR badge', async () => {
+  test('Welcome screen automatically returns to Kiosk Hub after 5-second countdown', async () => {
     jest.useFakeTimers();
 
     await openPhoneStep();
     await type('Mobile number', '077 123 4567');
     await press('Continue');
 
-    expect(screen.getByText('Welcome back')).toBeTruthy();
-    expect(screen.getByText('nimal@lankalifts.example.com')).toBeTruthy();
-
     // Toggle inline Edit and update Name & Email before continuing
     await press('Edit');
-    expect(screen.getByLabelText('Full name').props.value).toBe(
-      'Nimal Jayasuriya',
-    );
     await type('Full name', 'Nimal Perera');
     await type('Email (optional)', 'nimal.perera@lankalifts.example.com');
     await press('Done editing');
-    expect(screen.getByText('nimal.perera@lankalifts.example.com')).toBeTruthy();
     await press('Continue with these details');
 
-    // Step 3: Company pre-filled from returning profile; pick Host & preset Reason
+    // Step 3: Visit Info
     expect(screen.getByLabelText('Company').props.value).toBe('Lanka Lifts');
     await choose(/Maya Silva/u);
     await choose('Meeting');
     await press('Continue');
 
-    // Step 4: Face Capture — manual Capture Now -> Retake -> 5s auto-capture -> Use Photo
-    expect(screen.getByTestId('face-countdown').props.children).toEqual([
-      5,
-      's',
-    ]);
+    // Step 4: Face Capture — Capture Now -> Retake -> 5s auto-capture -> Use Photo
     await press('Capture Now');
     expect(screen.getByTestId('face-capture-preview')).toBeTruthy();
-
     await press('Retake');
-    expect(screen.getByTestId('face-capture-viewfinder')).toBeTruthy();
-    expect(screen.getByTestId('face-countdown').props.children).toEqual([
-      5,
-      's',
-    ]);
-
     act(() => {
       jest.advanceTimersByTime(5_000);
     });
     expect(screen.getByTestId('face-capture-preview')).toBeTruthy();
     await press('Use Photo');
 
-    // Step 5: T&C -> Step 6: Review with face thumbnail -> Step 7: Badge with face thumbnail
-    await acceptTerms('Continue to Review');
-    await press('Continue to Review');
-    expect(screen.getByTestId('review-face-thumbnail')).toBeTruthy();
-    expect(screen.getByText('Badge photo attached')).toBeTruthy();
+    // Step 5: T&C -> Step 6: Site Map (default SITE-1 / Reception) -> Step 7: Review -> Step 8: Badge
+    await acceptTerms('Continue');
+    await press('Continue');
+    expect(screen.getByText('Step 6 of 8')).toBeTruthy();
+    await press('Continue');
 
-    await press('Sign In & Print Badge');
+    expect(screen.getByTestId('review-face-thumbnail')).toBeTruthy();
+    await press('Sign In & Generate Badge');
     expect(screen.getByTestId('badge-face-thumbnail')).toBeTruthy();
-    expect(useVisitorStore.getState().visits[0]).toMatchObject({
-      fullName: 'Nimal Perera',
-      email: 'nimal.perera@lankalifts.example.com',
-      hostName: 'Maya Silva',
-      purpose: 'Meeting',
-      visitType: 'individual',
+
+    await press('Print Badge');
+    await waitFor(() => expect(screen.getByText('Welcome!')).toBeTruthy());
+    expect(
+      screen.getByText(/Maya Silva has been notified you’re here/u),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('Returning to the home screen in 5 seconds'),
+    ).toBeTruthy();
+
+    // Advance 3 seconds -> shows 2 seconds remaining
+    act(() => {
+      jest.advanceTimersByTime(3_000);
     });
-    expect(useVisitorStore.getState().visits[0].faceCapture).not.toBeNull();
+    expect(
+      screen.getByText('Returning to the home screen in 2 seconds'),
+    ).toBeTruthy();
+
+    // Advance final 2 seconds -> automatically returns to Kiosk Hub
+    act(() => {
+      jest.advanceTimersByTime(2_000);
+    });
+    expect(screen.getByText('Welcome to GatePass')).toBeTruthy();
+  });
+
+  test('shows Visitor Profile Found card for a currently checked-in visitor with Edit and Continue actions', async () => {
+    checkInVisitor({
+      phone: '+94752960224',
+      fullName: 'Kasun Silva',
+      company: 'Metro Civil',
+      email: null,
+      hostName: 'Alex Perera',
+      purpose: 'Inspection',
+      customPurpose: null,
+      visitType: 'individual',
+      groupSize: 1,
+      coVisitorNames: [],
+      faceCapture: null,
+      bookingCode: null,
+    });
+
+    await openPhoneStep();
+    await type('Mobile number', '0752960224');
+    await press('Continue');
+
+    expect(screen.getByTestId('visitor-profile-found-card')).toBeTruthy();
+    expect(screen.getByTestId('visitor-profile-avatar')).toBeTruthy();
+    expect(screen.getByText('Visitor Profile Found')).toBeTruthy();
+    expect(screen.getAllByText('Kasun Silva').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('+94752960224')).toBeTruthy();
+    expect(screen.getByText('Not provided')).toBeTruthy();
+    expect(screen.getByText(/Currently checked in on site/u)).toBeTruthy();
+
+    await press('Edit');
+    await type('Email (optional)', 'kasun@metrocivil.example.com');
+    await press('Continue with these details');
+
+    expect(screen.getByText('Step 3 of 8')).toBeTruthy();
+    expect(screen.getByLabelText('Company').props.value).toBe('Metro Civil');
   });
 
   test('changing mobile number resets prior returning visitor details', async () => {

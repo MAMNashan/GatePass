@@ -62,6 +62,7 @@ export function createVisitorBadgeQr(visit: VisitorVisit): string {
     type: 'VISITOR',
     passId: visit.passId,
     siteId: visit.siteId,
+    ...(visit.zoneId ? { zoneId: visit.zoneId } : {}),
     fullName: visit.fullName,
     hostName: visit.hostName,
     visitType: visit.visitType,

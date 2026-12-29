@@ -258,13 +258,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   viewfinder: {
-    minHeight: 268,
+    minHeight: 232,
     borderRadius: RADIUS.lg,
     backgroundColor: COLORS.brandNavy,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: SPACING.xl,
-    gap: SPACING.lg,
+    padding: SPACING.lg,
+    gap: SPACING.md,
   },
   ovalFrame: {
     width: 148,
@@ -291,14 +291,14 @@ const styles = StyleSheet.create({
     color: COLORS.textOnDarkMuted,
   },
   previewFrame: {
-    minHeight: 268,
+    minHeight: 232,
     borderRadius: RADIUS.lg,
     backgroundColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: SPACING.xl,
+    padding: SPACING.lg,
     gap: SPACING.md,
   },
   capturedAvatarRing: {

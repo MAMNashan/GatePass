@@ -115,7 +115,23 @@ export const useVisitorStore = create<VisitorState>()(
         if (!phone) {
           return null;
         }
-        return get().profiles.find(profile => profile.phone === phone) ?? null;
+        const savedProfile = get().profiles.find(
+          profile => profile.phone === phone,
+        );
+        if (savedProfile) {
+          return savedProfile;
+        }
+        const matchedVisit = get().visits.find(visit => visit.phone === phone);
+        if (!matchedVisit) {
+          return null;
+        }
+        return {
+          phone: matchedVisit.phone,
+          fullName: matchedVisit.fullName,
+          company: matchedVisit.company,
+          email: matchedVisit.email,
+          lastVisitAt: matchedVisit.checkedInAt,
+        };
       },
 
       isVisitorOnSite: phoneInput => {
@@ -228,9 +244,11 @@ export const useVisitorStore = create<VisitorState>()(
           ...checkIn,
           customPurpose: checkIn.customPurpose?.trim() || null,
           faceCapture: checkIn.faceCapture ?? null,
+          zoneId: checkIn.zoneId ?? null,
+          zoneName: checkIn.zoneName ?? null,
           coVisitorNames: [...checkIn.coVisitorNames],
           passId: generatePassId(get().visits),
-          siteId: APP_CONFIG.CURRENT_SITE_ID,
+          siteId: checkIn.siteId ?? APP_CONFIG.CURRENT_SITE_ID,
           status: 'CHECKED_IN',
           checkedInAt: now,
           signedOutAt: null,

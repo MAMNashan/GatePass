@@ -106,7 +106,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   cardTablet: {
-    height: 440,
+    height: 310,
     borderRadius: RADIUS.xl,
   },
   cardHeader: {

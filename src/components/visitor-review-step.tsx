@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { APP_CONFIG } from '../constants/config';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { getVisitorSiteById } from '../constants/visitor-config';
 import { useKioskLayout } from '../hooks/use-kiosk-layout';
 import {
   VisitorFaceCapture,
@@ -29,6 +29,8 @@ interface VisitorReviewStepProps {
   groupSize: number;
   coVisitorNames: string[];
   faceCapture: VisitorFaceCapture | null;
+  selectedSiteId: string;
+  selectedZoneId: string;
   onConfirm: () => void;
   onBack: () => void;
 }
@@ -41,6 +43,8 @@ export function VisitorReviewStep({
   groupSize,
   coVisitorNames,
   faceCapture,
+  selectedSiteId,
+  selectedZoneId,
   onConfirm,
   onBack,
 }: VisitorReviewStepProps) {
@@ -51,17 +55,20 @@ export function VisitorReviewStep({
     visitForm.purpose,
     visitForm.customPurpose,
   );
+  const site = getVisitorSiteById(selectedSiteId);
+  const zone =
+    site.zones.find(item => item.id === selectedZoneId) ?? site.zones[0];
 
   return (
     <VisitorKioskShell
       title="Review your details"
-      description="Confirm your personal and visit information before signing in and printing your badge."
+      description="Confirm your personal, visit, and site destination details before generating your badge."
       progress={progress}
       onBack={onBack}
       footer={
         <AppButton
-          label="Sign In & Print Badge"
-          icon="printer"
+          label="Sign In & Generate Badge"
+          icon="qr"
           variant="glass"
           onPress={onConfirm}
         />
@@ -118,7 +125,7 @@ export function VisitorReviewStep({
           />
         </CustomCard>
 
-        {/* Visit Details */}
+        {/* Visit & Site Details */}
         <CustomCard
           style={[
             styles.card,
@@ -126,10 +133,11 @@ export function VisitorReviewStep({
             isTablet && styles.column,
           ]}
         >
-          <Text style={styles.sectionEyebrow}>VISIT DETAILS</Text>
+          <Text style={styles.sectionEyebrow}>VISIT & SITE DETAILS</Text>
           <VisitorInfoRows
             rows={[
-              { label: 'Site', value: APP_CONFIG.CURRENT_SITE_ID },
+              { label: 'Site', value: `${site.id} · ${site.name}` },
+              { label: 'Destination zone', value: zone.name },
               { label: 'Company', value: visitForm.company.trim() },
               { label: 'Host', value: hostName },
               { label: 'Reason', value: reasonLabel },

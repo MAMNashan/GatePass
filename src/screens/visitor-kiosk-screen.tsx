@@ -359,7 +359,7 @@ const styles = StyleSheet.create({
   gridTablet: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: SPACING.xl,
+    gap: SPACING.lg,
   },
   card: {
     ...SURFACES.card,
@@ -384,11 +384,11 @@ const styles = StyleSheet.create({
   cardTablet: {
     flexGrow: 1,
     flexBasis: '46%',
-    minHeight: 256,
+    minHeight: 204,
     flexDirection: 'column',
     alignItems: 'stretch',
     justifyContent: 'space-between',
-    padding: SPACING.xl + 4,
+    padding: SPACING.xl,
     borderRadius: RADIUS.xl,
   },
   pressed: {
@@ -472,7 +472,7 @@ const styles = StyleSheet.create({
   },
   groundedFooter: {
     marginTop: 'auto',
-    paddingTop: SPACING.xl,
+    paddingTop: SPACING.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

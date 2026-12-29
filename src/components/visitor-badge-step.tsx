@@ -9,8 +9,9 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useKioskLayout } from '../hooks/use-kiosk-layout';
+import { downloadOrShareVisitorBadgePdf } from '../services/visitor-badge-pdf';
 import { createVisitorBadgeQr } from '../services/visitor-service';
-import { VisitorVisit } from '../types/visitor';
+import { VisitorBadgePdfResult, VisitorVisit } from '../types/visitor';
 import { formatDateTime } from '../utils/date-formatter';
 import { getInitials } from '../utils/get-initials';
 import { formatVisitPurpose } from '../utils/visitor-validation';
@@ -23,15 +24,19 @@ import { VisitorNotice } from './visitor-notice';
 interface VisitorBadgeStepProps {
   visit: VisitorVisit;
   progress?: VisitorStepProgress;
+  /** Called after generating/downloading the PDF badge (e.g. to advance to Welcome). */
+  onBadgePrinted?: (pdf: VisitorBadgePdfResult) => void;
   onDone: () => void;
 }
 
 export function VisitorBadgeStep({
   visit,
   progress,
+  onBadgePrinted,
   onDone,
 }: VisitorBadgeStepProps) {
   const { isTablet } = useKioskLayout();
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [badgeActionFeedback, setBadgeActionFeedback] = useState<string | null>(
     null,
   );
@@ -40,31 +45,45 @@ export function VisitorBadgeStep({
   const initials = getInitials(visit.fullName);
   const reasonLabel = formatVisitPurpose(visit.purpose, visit.customPurpose);
 
+  const handlePrintBadge = async () => {
+    if (isExportingPdf) {
+      return;
+    }
+    setIsExportingPdf(true);
+    try {
+      const pdfResult = await downloadOrShareVisitorBadgePdf(visit);
+      if (onBadgePrinted) {
+        onBadgePrinted(pdfResult);
+      } else {
+        setBadgeActionFeedback(pdfResult.summaryMessage);
+      }
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   return (
     <VisitorKioskShell
       title="Your visitor badge is ready"
-      description={`Host ${visit.hostName} has been notified. Present this Registration QR Code at site access points and keep your Pass ID to sign out.`}
+      description={`Host ${visit.hostName} has been notified. Save or print your Badge PDF and present this Registration QR Code on site.`}
       progress={progress}
       onBack={onDone}
       hideBack
       footer={
         <View style={[styles.actions, isTablet && styles.actionsTablet]}>
           <AppButton
-            label="Print Badge"
-            icon="printer"
-            variant="outline"
-            onPress={() =>
-              setBadgeActionFeedback(
-                `Badge ${visit.passId} sent to mock kiosk printer.`,
-              )
-            }
+            label="Done"
+            icon="check"
+            variant={onBadgePrinted ? 'outline' : 'glass'}
+            onPress={onDone}
             style={buttonStyle}
           />
           <AppButton
-            label="Done"
-            icon="check"
-            variant="glass"
-            onPress={onDone}
+            label="Print Badge"
+            icon="printer"
+            variant={onBadgePrinted ? 'glass' : 'outline'}
+            loading={isExportingPdf}
+            onPress={handlePrintBadge}
             style={buttonStyle}
           />
         </View>
@@ -131,6 +150,9 @@ export function VisitorBadgeStep({
             <VisitorInfoRows
               rows={[
                 { label: 'Site', value: visit.siteId },
+                ...(visit.zoneName
+                  ? [{ label: 'Zone', value: visit.zoneName }]
+                  : []),
                 { label: 'Host', value: visit.hostName },
                 { label: 'Reason', value: reasonLabel },
                 { label: 'Visit type', value: formatVisitType(visit) },

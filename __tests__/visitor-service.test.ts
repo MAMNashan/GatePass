@@ -1,4 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { VISITOR_SITES } from '../src/constants/visitor-config';
+import {
+  downloadOrShareVisitorBadgePdf,
+  generateVisitorBadgePdf,
+} from '../src/services/visitor-badge-pdf';
 import {
   checkInVisitor,
   createVisitorBadgeQr,
@@ -196,7 +201,7 @@ describe('visit details validation & reason formatting', () => {
 });
 
 describe('useVisitorStore & visitor-service', () => {
-  test('finds seeded returning visitors by phone in any format with lastVisitAt', () => {
+  test('finds seeded returning visitors and active checked-in visitors by phone in any format', () => {
     const profile = findVisitorProfile('077 123 4567');
     expect(profile).toMatchObject({
       phone: '+94771234567',
@@ -204,6 +209,21 @@ describe('useVisitorStore & visitor-service', () => {
       company: 'Lanka Lifts',
     });
     expect(profile?.lastVisitAt).toBeGreaterThan(0);
+
+    // Falls back to active visit records even if profiles array was cleared.
+    const checkedIn = checkInVisitor(
+      { ...CHECK_IN, phone: '+94752960224', fullName: 'Kasun Silva' },
+      33_000,
+    );
+    useVisitorStore.setState({ profiles: [] });
+    expect(findVisitorProfile('0752960224')).toEqual({
+      phone: checkedIn.phone,
+      fullName: 'Kasun Silva',
+      company: CHECK_IN.company,
+      email: CHECK_IN.email,
+      lastVisitAt: 33_000,
+    });
+
     expect(findVisitorProfile('0779998877')).toBeNull();
     expect(findVisitorProfile('not a phone')).toBeNull();
   });
@@ -349,5 +369,44 @@ describe('useVisitorStore & visitor-service', () => {
       checkedInAt: 12_345,
     });
     expect(useVisitorStore.getState().hasHydrated).toBe(true);
+  });
+
+  test('generates a valid Badge PDF containing QR payload, site, zone, and full visitor details', async () => {
+    const visit = checkInVisitor(
+      {
+        ...CHECK_IN,
+        siteId: 'SITE-2',
+        zoneId: 'S2-WAREHOUSE',
+        zoneName: 'Logistics Warehouse',
+        purpose: 'Other',
+        customPurpose: 'Crane calibration',
+        visitType: 'group',
+        groupSize: 3,
+        coVisitorNames: ['Rohan Dias', 'Elena Cruz'],
+      },
+      99_000,
+    );
+
+    const pdf = generateVisitorBadgePdf(visit);
+    expect(pdf.fileName).toBe(`GatePass-Badge-${visit.passId}.pdf`);
+    expect(pdf.mimeType).toBe('application/pdf');
+    expect(pdf.pdfContent.startsWith('%PDF-1.4')).toBe(true);
+    expect(pdf.pdfContent).toContain('%%EOF');
+    expect(pdf.pdfContent).toContain(visit.passId);
+    expect(pdf.pdfContent).toContain('Jo Smith');
+    expect(pdf.pdfContent).toContain('Acme Engineering');
+    expect(pdf.pdfContent).toContain('Maya Silva');
+    expect(pdf.pdfContent).toContain('SITE-2');
+    expect(pdf.pdfContent).toContain('Logistics Warehouse');
+    expect(pdf.pdfContent).toContain('Other - Crane calibration');
+    expect(pdf.pdfContent).toContain('Group of 3');
+    expect(pdf.pdfContent).toContain('Checked In');
+    expect(pdf.sizeBytes).toBeGreaterThan(500);
+    expect(pdf.base64.length).toBeGreaterThan(500);
+    expect(VISITOR_SITES.length).toBe(2);
+
+    const delivered = await downloadOrShareVisitorBadgePdf(visit);
+    expect(delivered.fileName).toBe(pdf.fileName);
+    expect(delivered.mimeType).toBe('application/pdf');
   });
 });

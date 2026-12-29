@@ -19,12 +19,17 @@ import {
   VisitorReturningStep,
 } from './visitor-phone-steps';
 import { VisitorReviewStep } from './visitor-review-step';
+import { VisitorSiteMapStep } from './visitor-site-map-step';
 import { VisitorTermsStep } from './visitor-terms-step';
 import { VisitorTypeStep } from './visitor-type-step';
+import { VisitorWelcomeStep } from './visitor-welcome-step';
 
-const TOTAL_STEPS = 7;
+const TOTAL_STEPS = 8;
 
-const STEP_META: Record<NewVisitorStep, VisitorStepProgress> = {
+const STEP_META: Record<
+  Exclude<NewVisitorStep, 'welcome'>,
+  VisitorStepProgress
+> = {
   'visit-type': { current: 1, total: TOTAL_STEPS, label: 'Visit Type' },
   phone: { current: 2, total: TOTAL_STEPS, label: 'Mobile Lookup' },
   returning: { current: 2, total: TOTAL_STEPS, label: 'Returning Profile' },
@@ -37,8 +42,9 @@ const STEP_META: Record<NewVisitorStep, VisitorStepProgress> = {
     label: 'Face Capture (Optional)',
   },
   terms: { current: 5, total: TOTAL_STEPS, label: 'Terms & Conditions' },
-  review: { current: 6, total: TOTAL_STEPS, label: 'Review Details' },
-  badge: { current: 7, total: TOTAL_STEPS, label: 'Registration Badge' },
+  'site-map': { current: 6, total: TOTAL_STEPS, label: 'Site Information' },
+  review: { current: 7, total: TOTAL_STEPS, label: 'Review Details' },
+  badge: { current: 8, total: TOTAL_STEPS, label: 'Registration Badge' },
 };
 
 interface NewVisitorFlowProps {
@@ -49,11 +55,22 @@ interface NewVisitorFlowProps {
 export function NewVisitorFlow({ onExit }: NewVisitorFlowProps) {
   const flow = useNewVisitorFlow(onExit);
 
+  if (flow.step === 'welcome') {
+    return flow.visit ? (
+      <VisitorWelcomeStep
+        hostName={flow.visit.hostName}
+        badgePdf={flow.badgePdf}
+        onReturnHome={onExit}
+      />
+    ) : null;
+  }
+
   if (flow.step === 'badge') {
     return flow.visit ? (
       <VisitorBadgeStep
         visit={flow.visit}
         progress={STEP_META.badge}
+        onBadgePrinted={flow.completePrintBadge}
         onDone={onExit}
       />
     ) : null;
@@ -101,8 +118,8 @@ export function NewVisitorFlow({ onExit }: NewVisitorFlowProps) {
           {...shellProps}
           profile={flow.profile}
           personal={flow.personal}
+          isCurrentlyOnSite={flow.isCurrentlyOnSite}
           onChangePersonal={flow.updatePersonal}
-          phoneInUseError={flow.personalPhoneConflict}
           onContinue={flow.submitPersonal}
         />
       ) : null;
@@ -123,7 +140,6 @@ export function NewVisitorFlow({ onExit }: NewVisitorFlowProps) {
           {...shellProps}
           personal={flow.personal}
           onChangePersonal={flow.updatePersonal}
-          phoneInUseError={flow.personalPhoneConflict}
           groupLabel={flow.visitType === 'group' ? visitTypeLabel : null}
           onContinue={flow.submitPersonal}
         />
@@ -155,9 +171,20 @@ export function NewVisitorFlow({ onExit }: NewVisitorFlowProps) {
           {...shellProps}
           hasAccepted={flow.hasAcceptedTerms}
           onChangeAccepted={flow.setHasAcceptedTerms}
-          confirmLabel="Continue to Review"
+          confirmLabel="Continue"
           confirmIcon="check"
-          onComplete={() => flow.setStep('review')}
+          onComplete={() => flow.setStep('site-map')}
+        />
+      );
+    case 'site-map':
+      return (
+        <VisitorSiteMapStep
+          {...shellProps}
+          selectedSiteId={flow.selectedSiteId}
+          selectedZoneId={flow.selectedZoneId}
+          onSelectSite={flow.selectSite}
+          onSelectZone={flow.setSelectedZoneId}
+          onContinue={() => flow.setStep('review')}
         />
       );
     case 'review':
@@ -174,6 +201,8 @@ export function NewVisitorFlow({ onExit }: NewVisitorFlowProps) {
               : []
           }
           faceCapture={flow.faceCapture}
+          selectedSiteId={flow.selectedSiteId}
+          selectedZoneId={flow.selectedZoneId}
           onConfirm={flow.completeCheckIn}
         />
       );

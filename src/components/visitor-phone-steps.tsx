@@ -9,6 +9,7 @@ import {
   VisitorProfile,
 } from '../types/visitor';
 import { formatDateTime } from '../utils/date-formatter';
+import { getInitials } from '../utils/get-initials';
 import { validatePersonalDetails } from '../utils/visitor-validation';
 import { AppButton } from './app-button';
 import { AppTextInput } from './app-text-input';
@@ -81,16 +82,16 @@ const ALL_PERSONAL_TOUCHED: Record<PersonalField, boolean> = {
 interface VisitorReturningStepProps extends StepProps {
   profile: VisitorProfile;
   personal: VisitorPersonalForm;
+  isCurrentlyOnSite: boolean;
   onChangePersonal: (changes: Partial<VisitorPersonalForm>) => void;
-  phoneInUseError?: string | null;
   onContinue: () => void;
 }
 
 export function VisitorReturningStep({
   profile,
   personal,
+  isCurrentlyOnSite,
   onChangePersonal,
-  phoneInUseError,
   onContinue,
   ...shellProps
 }: VisitorReturningStepProps) {
@@ -101,14 +102,22 @@ export function VisitorReturningStep({
   >({});
 
   const errors = validatePersonalDetails(personal);
-  const isValid = Object.keys(errors).length === 0 && !phoneInUseError;
+  const isValid = Object.keys(errors).length === 0;
   const touch = (field: PersonalField) =>
     setTouched(current => ({ ...current, [field]: true }));
-  const getError = (field: PersonalField) => {
-    if (field === 'phone' && phoneInUseError) {
-      return phoneInUseError;
+  const getError = (field: PersonalField) =>
+    touched[field] ? errors[field] : null;
+
+  const displayName = personal.fullName.trim() || profile.fullName;
+  const initials = getInitials(displayName);
+  const buttonStyle = isTablet ? styles.flex : undefined;
+
+  const handleToggleEdit = () => {
+    if (isEditing && !isValid) {
+      setTouched(ALL_PERSONAL_TOUCHED);
+      return;
     }
-    return touched[field] ? errors[field] : null;
+    setIsEditing(current => !current);
   };
 
   const handleContinue = () => {
@@ -124,61 +133,46 @@ export function VisitorReturningStep({
     <VisitorKioskShell
       {...shellProps}
       title="Welcome back"
-      description="We found your saved visitor profile. Confirm your details or edit them inline before continuing."
+      description="We found your saved visitor profile. Continue with these details or edit them before proceeding."
       footer={
-        <AppButton
-          label="Continue with these details"
-          icon="check"
-          variant="glass"
-          onPress={handleContinue}
-        />
+        <View style={[styles.actions, isTablet && styles.actionsTablet]}>
+          <AppButton
+            label={isEditing ? 'Done editing' : 'Edit'}
+            icon={isEditing ? 'check' : 'pencil'}
+            variant="outline"
+            onPress={handleToggleEdit}
+            style={buttonStyle}
+          />
+          <AppButton
+            label="Continue with these details"
+            icon="check"
+            variant="glass"
+            onPress={handleContinue}
+            style={buttonStyle}
+          />
+        </View>
       }
     >
-      <CustomCard style={[styles.returningCard, isTablet && styles.cardTablet]}>
+      <CustomCard
+        style={[styles.returningCard, isTablet && styles.cardTablet]}
+        testID="visitor-profile-found-card"
+      >
         <View style={styles.returningHeader}>
-          <View style={styles.verifiedRow}>
-            <View style={styles.foundIconBox}>
-              <Icon name="shield" size={22} color={COLORS.success} />
-            </View>
-            <View>
-              <Text style={styles.verifiedOverline}>Returning Visitor</Text>
-              <Text style={styles.foundTitle}>
-                {personal.fullName.trim() || profile.fullName}
-              </Text>
-            </View>
+          <View style={styles.avatarCircle} testID="visitor-profile-avatar">
+            <Text style={styles.avatarInitials}>{initials}</Text>
           </View>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={isEditing ? 'Done editing' : 'Edit'}
-            onPress={() => {
-              if (isEditing && !isValid) {
-                setTouched(ALL_PERSONAL_TOUCHED);
-                return;
-              }
-              setIsEditing(current => !current);
-            }}
-            style={({ pressed }) => [
-              styles.editToggleButton,
-              isEditing && styles.editToggleActive,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Icon
-              name={isEditing ? 'check' : 'pencil'}
-              size={16}
-              color={isEditing ? COLORS.white : COLORS.primary}
-            />
-            <Text
-              style={[
-                styles.editToggleText,
-                isEditing && styles.editToggleTextActive,
-              ]}
-            >
-              {isEditing ? 'Done' : 'Edit'}
-            </Text>
-          </Pressable>
+          <View style={styles.flex}>
+            <Text style={styles.foundOverline}>Visitor Profile Found</Text>
+            <Text style={styles.foundName}>{displayName}</Text>
+            {profile.company ? (
+              <Text style={styles.foundCompany}>{profile.company}</Text>
+            ) : null}
+          </View>
         </View>
+
+        {isCurrentlyOnSite ? (
+          <VisitorNotice message="Currently checked in on site. You can still review, edit, or continue with your details below." />
+        ) : null}
 
         {isEditing ? (
           <View style={styles.editForm}>
@@ -223,10 +217,10 @@ export function VisitorReturningStep({
         ) : (
           <VisitorInfoRows
             rows={[
-              { label: 'Name', value: personal.fullName },
-              { label: 'Phone', value: personal.phone },
+              { label: 'Full Name', value: personal.fullName },
+              { label: 'Phone Number', value: personal.phone },
               {
-                label: 'Email',
+                label: 'Email Address',
                 value: personal.email.trim() || 'Not provided',
               },
               ...(profile.lastVisitAt
@@ -316,7 +310,6 @@ export function VisitorOtpStep({
 interface VisitorPersonalStepProps extends StepProps {
   personal: VisitorPersonalForm;
   onChangePersonal: (changes: Partial<VisitorPersonalForm>) => void;
-  phoneInUseError?: string | null;
   groupLabel: string | null;
   onContinue: () => void;
 }
@@ -324,7 +317,6 @@ interface VisitorPersonalStepProps extends StepProps {
 export function VisitorPersonalStep({
   personal,
   onChangePersonal,
-  phoneInUseError,
   groupLabel,
   onContinue,
   ...shellProps
@@ -335,15 +327,11 @@ export function VisitorPersonalStep({
   >({});
 
   const errors = validatePersonalDetails(personal);
-  const isValid = Object.keys(errors).length === 0 && !phoneInUseError;
+  const isValid = Object.keys(errors).length === 0;
   const touch = (field: PersonalField) =>
     setTouched(current => ({ ...current, [field]: true }));
-  const getError = (field: PersonalField) => {
-    if (field === 'phone' && phoneInUseError) {
-      return phoneInUseError;
-    }
-    return touched[field] ? errors[field] : null;
-  };
+  const getError = (field: PersonalField) =>
+    touched[field] ? errors[field] : null;
 
   const handleContinue = () => {
     if (!isValid) {
@@ -412,6 +400,9 @@ export function VisitorPersonalStep({
 }
 
 const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
   card: {
     gap: SPACING.lg,
   },
@@ -425,64 +416,53 @@ const styles = StyleSheet.create({
   returningHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.md,
+    gap: SPACING.md + 2,
     paddingBottom: SPACING.md,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
-  verifiedRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.md,
-    flexShrink: 1,
-  },
-  foundIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.successLight,
-    borderWidth: 1,
-    borderColor: COLORS.successBorder,
+  avatarCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: COLORS.brandNavy,
+    borderWidth: 2,
+    borderColor: COLORS.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  verifiedOverline: {
-    ...TYPOGRAPHY.overline,
-    color: COLORS.success,
-    letterSpacing: 0.9,
-  },
-  foundTitle: {
+  avatarInitials: {
     ...TYPOGRAPHY.heading,
+    fontSize: 18,
+    color: COLORS.white,
+    letterSpacing: 0.6,
+  },
+  foundOverline: {
+    ...TYPOGRAPHY.overline,
+    color: COLORS.primary,
+    letterSpacing: 1.1,
+  },
+  foundName: {
+    ...TYPOGRAPHY.title,
     color: COLORS.brandNavy,
   },
-  editToggleButton: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: SPACING.md,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-  },
-  editToggleActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  editToggleText: {
-    ...TYPOGRAPHY.label,
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  editToggleTextActive: {
-    color: COLORS.white,
+  foundCompany: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 13,
+    color: COLORS.textSecondary,
   },
   editForm: {
     gap: SPACING.md,
     paddingTop: SPACING.xs,
+  },
+  actions: {
+    // Primary action on top on phones.
+    flexDirection: 'column-reverse',
+    gap: SPACING.sm,
+  },
+  actionsTablet: {
+    flexDirection: 'row',
+    gap: SPACING.lg,
   },
   otpContainerTablet: {
     maxWidth: 460,

@@ -21,7 +21,7 @@ export interface VisitorStepProgress {
 }
 
 interface VisitorKioskShellProps {
-  title: string;
+  title?: string;
   eyebrow?: string;
   description?: string;
   /** Renders the Hub header (left icon-only Exit, centered brand, empty right spacer). */
@@ -135,7 +135,7 @@ export function VisitorKioskShell({
           isTablet && styles.contentTablet,
           {
             paddingBottom: isTablet
-              ? bottomPadding + SPACING.xl
+              ? Math.max(insets.bottom, SPACING.lg)
               : bottomPadding + SPACING.md,
           },
         ]}
@@ -144,22 +144,29 @@ export function VisitorKioskShell({
       >
         {progress ? <StepProgress {...progress} /> : null}
 
-        <View style={[styles.intro, isTablet && styles.introTablet]}>
-          {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
-          <Text
-            accessibilityRole="header"
-            style={[styles.title, isTablet && styles.titleTablet]}
-          >
-            {title}
-          </Text>
-          {description ? (
-            <Text
-              style={[styles.description, isTablet && styles.descriptionTablet]}
-            >
-              {description}
-            </Text>
-          ) : null}
-        </View>
+        {eyebrow || title || description ? (
+          <View style={[styles.intro, isTablet && styles.introTablet]}>
+            {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
+            {title ? (
+              <Text
+                accessibilityRole="header"
+                style={[styles.title, isTablet && styles.titleTablet]}
+              >
+                {title}
+              </Text>
+            ) : null}
+            {description ? (
+              <Text
+                style={[
+                  styles.description,
+                  isTablet && styles.descriptionTablet,
+                ]}
+              >
+                {description}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
 
         {children}
 
@@ -235,7 +242,7 @@ const styles = StyleSheet.create({
   },
   topBarTablet: {
     paddingHorizontal: SPACING.xl,
-    paddingVertical: SPACING.md + 4,
+    paddingVertical: SPACING.sm + 2,
   },
   headerSideMobile: {
     width: 48,
@@ -288,15 +295,15 @@ const styles = StyleSheet.create({
     paddingTop: SPACING.xl,
   },
   contentTablet: {
-    gap: SPACING.xl + 4,
+    gap: SPACING.lg,
     paddingHorizontal: SPACING.xl,
-    paddingTop: SPACING.xxl,
+    paddingTop: SPACING.lg,
   },
   intro: {
     gap: SPACING.xs + 2,
   },
   introTablet: {
-    gap: SPACING.sm,
+    gap: SPACING.xs,
   },
   eyebrow: {
     ...TYPOGRAPHY.overline,
@@ -309,9 +316,9 @@ const styles = StyleSheet.create({
     letterSpacing: -0.6,
   },
   titleTablet: {
-    fontSize: 34,
-    lineHeight: 40,
-    letterSpacing: -0.8,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.7,
   },
   description: {
     ...TYPOGRAPHY.body,
@@ -320,8 +327,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   descriptionTablet: {
-    fontSize: 16,
-    lineHeight: 24,
+    fontSize: 15,
+    lineHeight: 22,
   },
   progress: {
     gap: SPACING.sm,
@@ -359,7 +366,7 @@ const styles = StyleSheet.create({
   },
   footerTablet: {
     gap: SPACING.md,
-    paddingTop: SPACING.md,
+    paddingTop: SPACING.xs,
     marginTop: 'auto',
   },
   footerPhone: {

@@ -120,50 +120,62 @@ export function VisitorTypeStep({
 
       {isGroup ? (
         <CustomCard style={[styles.groupCard, isTablet && styles.groupTablet]}>
-          <View style={styles.groupHeader}>
-            <Text style={styles.groupTitle}>Group details</Text>
-            <Text style={styles.groupSubtitle}>
-              Pick a quick size or enter the exact number of visitors.
-            </Text>
-          </View>
+          <View
+            style={[styles.groupTopBar, isTablet && styles.groupTopBarTablet]}
+          >
+            <View style={isTablet && styles.groupHeaderTablet}>
+              <Text style={styles.groupTitle}>Group details</Text>
+              <Text style={styles.groupSubtitle}>
+                Pick a quick size or enter the exact number of visitors.
+              </Text>
+            </View>
 
-          <View style={styles.quickSelectSection}>
-            <Text style={styles.quickSelectLabel}>Quick select</Text>
-            <View style={styles.quickSelectRow}>
-              {QUICK_GROUP_SIZES.map(size => {
-                const isSelected = parsedSize === size;
-                return (
-                  <Pressable
-                    key={size}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Select group of ${size}`}
-                    accessibilityState={{ selected: isSelected }}
-                    onPress={() => onChangeGroupSize(String(size))}
-                    style={({ pressed }) => [
-                      styles.quickChip,
-                      isSelected && styles.quickChipSelected,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.quickChipValue,
-                        isSelected && styles.quickChipValueSelected,
+            <View
+              style={[
+                styles.quickSelectSection,
+                isTablet && styles.quickSelectSectionTablet,
+              ]}
+            >
+              {!isTablet ? (
+                <Text style={styles.quickSelectLabel}>Quick select</Text>
+              ) : null}
+              <View style={styles.quickSelectRow}>
+                {QUICK_GROUP_SIZES.map(size => {
+                  const isSelected = parsedSize === size;
+                  return (
+                    <Pressable
+                      key={size}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select group of ${size}`}
+                      accessibilityState={{ selected: isSelected }}
+                      onPress={() => onChangeGroupSize(String(size))}
+                      style={({ pressed }) => [
+                        styles.quickChip,
+                        isTablet && styles.quickChipTablet,
+                        isSelected && styles.quickChipSelected,
+                        pressed && styles.pressed,
                       ]}
                     >
-                      {size}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.quickChipUnit,
-                        isSelected && styles.quickChipUnitSelected,
-                      ]}
-                    >
-                      visitors
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                      <Text
+                        style={[
+                          styles.quickChipValue,
+                          isSelected && styles.quickChipValueSelected,
+                        ]}
+                      >
+                        {size}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.quickChipUnit,
+                          isSelected && styles.quickChipUnitSelected,
+                        ]}
+                      >
+                        visitors
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
           </View>
 
@@ -264,6 +276,7 @@ function VisitTypeCard({
       onPress={onPress}
       style={({ pressed }) => [
         styles.typeCard,
+        isTablet && styles.typeCardFlex,
         isTablet && styles.typeCardTablet,
         isSelected && styles.typeCardSelected,
         pressed && styles.pressed,
@@ -281,7 +294,7 @@ function VisitTypeCard({
             >
               <Icon
                 name={icon}
-                size={28}
+                size={26}
                 color={isSelected ? COLORS.white : COLORS.primary}
               />
             </View>
@@ -365,17 +378,17 @@ function StepperButton({ icon, label, disabled, onPress }: StepperButtonProps) {
 
 const styles = StyleSheet.create({
   options: {
-    gap: SPACING.md + 2,
+    gap: SPACING.md,
   },
   optionsTablet: {
     flexDirection: 'row',
-    gap: SPACING.xl,
+    gap: SPACING.lg,
   },
   typeCard: {
     ...SURFACES.card,
-    minHeight: 112,
+    minHeight: 104,
     paddingHorizontal: SPACING.lg + 2,
-    paddingVertical: SPACING.lg + 2,
+    paddingVertical: SPACING.lg,
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.lg,
@@ -384,15 +397,17 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     ...CARD_SHADOW,
   },
-  typeCardTablet: {
+  typeCardFlex: {
     flex: 1,
-    minHeight: 204,
-    padding: SPACING.xl + 4,
+  },
+  typeCardTablet: {
+    minHeight: 168,
+    padding: SPACING.xl,
     borderRadius: RADIUS.xl,
     flexDirection: 'column',
     alignItems: 'stretch',
     justifyContent: 'space-between',
-    gap: SPACING.lg,
+    gap: SPACING.md,
   },
   typeCardSelected: {
     borderColor: COLORS.primary,
@@ -404,8 +419,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   typeIcon: {
-    width: 54,
-    height: 54,
+    width: 52,
+    height: 52,
     borderRadius: RADIUS.lg,
     alignItems: 'center',
     justifyContent: 'center',
@@ -414,15 +429,15 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primaryBorder,
   },
   typeIconTablet: {
-    width: 62,
-    height: 62,
+    width: 56,
+    height: 56,
   },
   typeIconSelected: {
     backgroundColor: COLORS.primary,
     borderColor: COLORS.primary,
   },
   typeCopy: {
-    gap: 3,
+    gap: 2,
   },
   typeLabel: {
     ...TYPOGRAPHY.heading,
@@ -460,13 +475,25 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
   },
   groupCard: {
-    gap: SPACING.lg,
+    gap: SPACING.md + 2,
   },
   groupTablet: {
-    padding: SPACING.xl + 4,
+    paddingHorizontal: SPACING.xl,
+    paddingVertical: SPACING.lg + 2,
     borderRadius: RADIUS.xl,
+    gap: SPACING.lg,
   },
-  groupHeader: {
+  groupTopBar: {
+    gap: SPACING.md,
+  },
+  groupTopBarTablet: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.xl,
+  },
+  groupHeaderTablet: {
+    flexShrink: 1,
     gap: 2,
   },
   groupTitle: {
@@ -476,10 +503,13 @@ const styles = StyleSheet.create({
   groupSubtitle: {
     ...TYPOGRAPHY.caption,
     fontSize: 13,
-    lineHeight: 19,
+    lineHeight: 18,
   },
   quickSelectSection: {
-    gap: SPACING.sm,
+    gap: SPACING.xs + 2,
+  },
+  quickSelectSectionTablet: {
+    flexShrink: 0,
   },
   quickSelectLabel: {
     ...TYPOGRAPHY.label,
@@ -487,21 +517,25 @@ const styles = StyleSheet.create({
   },
   quickSelectRow: {
     flexDirection: 'row',
-    gap: SPACING.md,
+    gap: SPACING.sm + 2,
   },
   quickChip: {
     flex: 1,
-    minHeight: 54,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'center',
     gap: SPACING.xs + 1,
     paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
+    paddingVertical: SPACING.xs + 2,
     borderRadius: RADIUS.md,
     borderWidth: 1.5,
     borderColor: COLORS.borderStrong,
     backgroundColor: COLORS.surface,
+  },
+  quickChipTablet: {
+    flex: undefined,
+    minWidth: 112,
   },
   quickChipSelected: {
     borderColor: COLORS.primary,
@@ -509,7 +543,7 @@ const styles = StyleSheet.create({
   },
   quickChipValue: {
     ...TYPOGRAPHY.heading,
-    fontSize: 18,
+    fontSize: 17,
     color: COLORS.brandNavy,
     fontVariant: ['tabular-nums'],
   },
@@ -524,7 +558,7 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.88)',
   },
   groupFields: {
-    gap: SPACING.lg,
+    gap: SPACING.md,
   },
   row: {
     flexDirection: 'row',

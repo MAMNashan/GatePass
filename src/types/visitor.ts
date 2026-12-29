@@ -10,6 +10,41 @@ export type VisitPurpose =
 
 export type VisitStatus = 'CHECKED_IN' | 'SIGNED_OUT';
 
+export type SiteZoneCategory =
+  | 'entry'
+  | 'reception'
+  | 'building'
+  | 'parking'
+  | 'muster';
+
+export interface SiteZone {
+  id: string;
+  name: string;
+  shortLabel: string;
+  category: SiteZoneCategory;
+  guidance: string;
+  accessLevel: string;
+  /** Isometric anchor coordinates in the 420x270 SVG canvas. */
+  x: number;
+  y: number;
+  width: number;
+  depth: number;
+  height: number;
+}
+
+export interface VisitorSiteInfo {
+  id: string;
+  name: string;
+  address: string;
+  operatingHours: string;
+  receptionContact: string;
+  securityPhone: string;
+  emergencyInstructions: string;
+  musterPoint: string;
+  defaultZoneId: string;
+  zones: readonly SiteZone[];
+}
+
 export interface VisitorHost {
   id: string;
   name: string;
@@ -51,6 +86,11 @@ export interface VisitorCheckIn {
   coVisitorNames: string[];
   /** Optional face capture metadata; null when skipped. */
   faceCapture?: VisitorFaceCapture | null;
+  /** Selected site ID (defaults to APP_CONFIG.CURRENT_SITE_ID). */
+  siteId?: string;
+  /** Selected site map zone ID & name, if chosen in Site Information. */
+  zoneId?: string | null;
+  zoneName?: string | null;
   /** Set when the visit was booked in advance. */
   bookingCode: string | null;
 }
@@ -73,12 +113,24 @@ export interface VisitorBadgePayload {
   type: 'VISITOR';
   passId: string;
   siteId: string;
+  zoneId?: string | null;
   fullName: string;
   hostName: string;
   visitType: VisitType;
   groupSize: number;
   status: VisitStatus;
   issuedAt: number;
+}
+
+/** Result of generating and saving/sharing a downloadable visitor badge PDF. */
+export interface VisitorBadgePdfResult {
+  fileName: string;
+  mimeType: 'application/pdf';
+  pdfContent: string;
+  base64: string;
+  sizeBytes: number;
+  deliveredVia: 'share' | 'generated';
+  summaryMessage: string;
 }
 
 /** Host picker value: a listed host's id, "custom", or nothing chosen yet. */

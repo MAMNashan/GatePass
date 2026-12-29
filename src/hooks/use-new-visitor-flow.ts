@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { VISITOR_CONFIG } from '../constants/visitor-config';
+import { APP_CONFIG } from '../constants/config';
+import {
+  getVisitorSiteById,
+  VISITOR_CONFIG,
+} from '../constants/visitor-config';
 import {
   checkInVisitor,
   findVisitorProfile,
@@ -7,6 +11,7 @@ import {
   verifyVisitorOtp,
 } from '../services/visitor-service';
 import {
+  VisitorBadgePdfResult,
   VisitorFaceCapture,
   VisitorPersonalForm,
   VisitorProfile,
@@ -32,8 +37,10 @@ export type NewVisitorStep =
   | 'details'
   | 'face-capture'
   | 'terms'
+  | 'site-map'
   | 'review'
-  | 'badge';
+  | 'badge'
+  | 'welcome';
 
 const EMPTY_PERSONAL: VisitorPersonalForm = {
   fullName: '',
@@ -51,6 +58,8 @@ const EMPTY_VISIT_FORM: VisitorVisitForm = {
 
 /** Manages all step state and validation for the complete New Visitor flow. */
 export function useNewVisitorFlow(onLeave: () => void) {
+  const defaultSite = getVisitorSiteById(APP_CONFIG.CURRENT_SITE_ID);
+
   const [step, setStep] = useState<NewVisitorStep>('visit-type');
   const [visitType, setVisitType] = useState<VisitType | null>(null);
   const [groupSize, setGroupSize] = useState<string>(
@@ -63,23 +72,27 @@ export function useNewVisitorFlow(onLeave: () => void) {
   /** The number last looked up, normalized as E.164. */
   const [lookedUpPhone, setLookedUpPhone] = useState('');
   const [profile, setProfile] = useState<VisitorProfile | null>(null);
+  const [isCurrentlyOnSite, setIsCurrentlyOnSite] = useState(false);
   const [isVerified, setIsVerified] = useState(false);
 
   const [otp, setOtp] = useState('');
   const [otpError, setOtpError] = useState<string | null>(null);
 
   const [personal, setPersonal] = useState<VisitorPersonalForm>(EMPTY_PERSONAL);
-  const [personalPhoneConflict, setPersonalPhoneConflict] = useState<
-    string | null
-  >(null);
-
   const [visitForm, setVisitForm] =
     useState<VisitorVisitForm>(EMPTY_VISIT_FORM);
   const [faceCapture, setFaceCapture] = useState<VisitorFaceCapture | null>(
     null,
   );
   const [hasAcceptedTerms, setHasAcceptedTerms] = useState(false);
+
+  const [selectedSiteId, setSelectedSiteId] = useState<string>(defaultSite.id);
+  const [selectedZoneId, setSelectedZoneId] = useState<string>(
+    defaultSite.defaultZoneId,
+  );
+
   const [visit, setVisit] = useState<VisitorVisit | null>(null);
+  const [badgePdf, setBadgePdf] = useState<VisitorBadgePdfResult | null>(null);
 
   const updatePhone = (value: string) => {
     setPhoneInput(value);
@@ -94,21 +107,15 @@ export function useNewVisitorFlow(onLeave: () => void) {
       );
       return;
     }
-    if (isVisitorOnSite(nextPhone)) {
-      setPhoneError(
-        'This number is already checked in on site. Sign out first or ask reception for help.',
-      );
-      return;
-    }
 
     const savedProfile = findVisitorProfile(nextPhone);
+    const activeOnSite = isVisitorOnSite(nextPhone);
     const isSameNumber = nextPhone === lookedUpPhone;
 
     if (!isSameNumber) {
       // Never carry one visitor's details over to another number.
       setLookedUpPhone(nextPhone);
       setIsVerified(false);
-      setPersonalPhoneConflict(null);
       setFaceCapture(null);
       setHasAcceptedTerms(false);
 
@@ -135,6 +142,7 @@ export function useNewVisitorFlow(onLeave: () => void) {
     setOtp('');
     setOtpError(null);
     setProfile(savedProfile);
+    setIsCurrentlyOnSite(activeOnSite);
 
     if (savedProfile) {
       setStep('returning');
@@ -144,10 +152,14 @@ export function useNewVisitorFlow(onLeave: () => void) {
   };
 
   const updatePersonal = (changes: Partial<VisitorPersonalForm>) => {
-    setPersonal(current => ({ ...current, ...changes }));
-    if (changes.phone !== undefined) {
-      setPersonalPhoneConflict(null);
-    }
+    setPersonal(current => {
+      const next = { ...current, ...changes };
+      if (changes.phone !== undefined) {
+        const normalized = normalizePhone(changes.phone);
+        setIsCurrentlyOnSite(normalized ? isVisitorOnSite(normalized) : false);
+      }
+      return next;
+    });
   };
 
   const submitPersonal = () => {
@@ -157,12 +169,6 @@ export function useNewVisitorFlow(onLeave: () => void) {
     }
     const normalized = normalizePhone(personal.phone);
     if (!normalized) {
-      return;
-    }
-    if (isVisitorOnSite(normalized)) {
-      setPersonalPhoneConflict(
-        'This number is already checked in on site. Sign out first or use another number.',
-      );
       return;
     }
     setPersonal(current => ({ ...current, phone: normalized }));
@@ -200,6 +206,12 @@ export function useNewVisitorFlow(onLeave: () => void) {
     setStep('terms');
   };
 
+  const selectSite = (nextSiteId: string) => {
+    const nextSite = getVisitorSiteById(nextSiteId);
+    setSelectedSiteId(nextSite.id);
+    setSelectedZoneId(nextSite.defaultZoneId);
+  };
+
   const completeCheckIn = () => {
     const isGroup = visitType === 'group';
     const partySize = isGroup ? parseGroupSize(groupSize) : 1;
@@ -221,6 +233,10 @@ export function useNewVisitorFlow(onLeave: () => void) {
       return;
     }
 
+    const site = getVisitorSiteById(selectedSiteId);
+    const zone =
+      site.zones.find(item => item.id === selectedZoneId) ?? site.zones[0];
+
     setVisit(
       checkInVisitor({
         phone: normalizedPhone,
@@ -237,10 +253,18 @@ export function useNewVisitorFlow(onLeave: () => void) {
         groupSize: partySize,
         coVisitorNames: isGroup ? parseCoVisitorNames(coVisitorNamesInput) : [],
         faceCapture,
+        siteId: site.id,
+        zoneId: zone.id,
+        zoneName: zone.name,
         bookingCode: null,
       }),
     );
     setStep('badge');
+  };
+
+  const completePrintBadge = (pdf: VisitorBadgePdfResult) => {
+    setBadgePdf(pdf);
+    setStep('welcome');
   };
 
   const goBack = () => {
@@ -258,8 +282,10 @@ export function useNewVisitorFlow(onLeave: () => void) {
         return setStep('details');
       case 'terms':
         return setStep('face-capture');
-      case 'review':
+      case 'site-map':
         return setStep('terms');
+      case 'review':
+        return setStep('site-map');
       default:
         return onLeave();
     }
@@ -281,13 +307,13 @@ export function useNewVisitorFlow(onLeave: () => void) {
     submitPhone,
     lookedUpPhone,
     profile,
+    isCurrentlyOnSite,
     otp,
     updateOtp,
     otpError,
     submitOtp,
     personal,
     updatePersonal,
-    personalPhoneConflict,
     submitPersonal,
     visitForm,
     updateVisitForm,
@@ -296,7 +322,13 @@ export function useNewVisitorFlow(onLeave: () => void) {
     skipFaceCapture,
     hasAcceptedTerms,
     setHasAcceptedTerms,
+    selectedSiteId,
+    selectedZoneId,
+    selectSite,
+    setSelectedZoneId,
     completeCheckIn,
     visit,
+    badgePdf,
+    completePrintBadge,
   };
 }
