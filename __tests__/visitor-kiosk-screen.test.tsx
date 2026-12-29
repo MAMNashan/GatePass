@@ -409,36 +409,139 @@ describe.each([
     expect(useVisitorStore.getState().visits).toHaveLength(0);
   });
 
-  test('pre-registered check-in searches by name/code/email, enforces T&C, issues QR badge, and updates pending count', async () => {
+  test('pre-registered group flow: QR scan, Search Again, manual lookup, face capture retake, Group Details, T&C, 3D map, PDF badge, and 5s Welcome auto-return', async () => {
+    jest.useFakeTimers();
+
     await press('Pre-registered');
+    expect(screen.getByTestId('prereg-qr-scanner')).toBeTruthy();
+    expect(screen.getByText('Open the invitation from your host')).toBeTruthy();
+    expect(screen.getByText('Show the QR code to the camera')).toBeTruthy();
+    expect(
+      screen.getByText('Hold steady until it is recognised'),
+    ).toBeTruthy();
+
+    // Scan sample Group QR (BK-1002) -> verify details -> test Search Again
+    await press('Scan sample QR BK-1002');
+    expect(screen.getByText('Daniel Wong')).toBeTruthy();
+    expect(screen.getByText('Civic Safety Training')).toBeTruthy();
+    await press('Search Again');
+
+    // Manual Lookup by name (switch to Manual Lookup tab on phone)
+    if (layout === 'phone') {
+      await fireEvent.press(
+        screen.getByRole('tab', { name: 'Manual Lookup' }),
+      );
+    }
     await type('Booking code, phone, email, or name', 'Daniel Wong');
     await press('Find Booking');
-    expect(screen.getByText('BK-1002')).toBeTruthy();
-    expect(screen.getByText('Civic Safety Training')).toBeTruthy();
-
+    expect(screen.getByText('Daniel Wong')).toBeTruthy();
     await press('Confirm & Continue');
-    await acceptTerms('Generate Pass');
-    await press('Generate Pass');
 
+    // Step 3: Optional Face Capture -> Capture Now -> Retake -> 5s auto-capture -> Use Photo
+    expect(screen.getByText('Step 3 of 8')).toBeTruthy();
+    await press('Capture Now');
+    await press('Retake');
+    act(() => {
+      jest.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByTestId('face-capture-preview')).toBeTruthy();
+    await press('Use Photo');
+
+    // Step 4: Conditional Group Details is shown for Group pre-registration
+    expect(screen.getByText('Step 4 of 8')).toBeTruthy();
+    expect(screen.getByTestId('prereg-group-members-card')).toBeTruthy();
+    expect(screen.getByText('Rohan Dias')).toBeTruthy();
+    expect(screen.getByText('Elena Cruz')).toBeTruthy();
+    expect(screen.getByText('Samira Patel')).toBeTruthy();
+    await fireEvent.press(
+      screen.getByRole('checkbox', { name: /Samira Patel/u }),
+    );
+    await type(
+      'Additional member or group note (optional)',
+      'VIP safety observer',
+    );
+    await press('Continue');
+
+    // Step 5: T&C -> Step 6: 3D Site Map -> Step 7: Review -> Step 8: Badge PDF -> Welcome!
+    expect(screen.getByText('Step 5 of 8')).toBeTruthy();
+    await acceptTerms('Continue');
+    await press('Continue');
+
+    expect(screen.getByText('Step 6 of 8')).toBeTruthy();
+    await press('Select zone Engineering Block B');
+    await press('Continue');
+
+    expect(screen.getByText('Step 7 of 8')).toBeTruthy();
+    expect(screen.getByText('BK-1002')).toBeTruthy();
+    expect(screen.getByTestId('review-face-thumbnail')).toBeTruthy();
+    expect(screen.getByText('Engineering Block B')).toBeTruthy();
+    await press('Sign In & Generate Badge');
+
+    expect(screen.getByText('Step 8 of 8')).toBeTruthy();
     expect(screen.getByText('Group of 4')).toBeTruthy();
-    expect(screen.getByText('Checked In')).toBeTruthy();
+    expect(screen.getByText('Engineering Block B')).toBeTruthy();
     expect(screen.getByTestId('qr-code')).toBeTruthy();
 
-    await press('Done');
+    await press('Print Badge');
+    await waitFor(() => expect(screen.getByText('Welcome!')).toBeTruthy());
+    expect(shareSpy).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText(/Alex Perera has been notified you’re here/u),
+    ).toBeTruthy();
+
+    act(() => {
+      jest.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByText('Welcome to GatePass')).toBeTruthy();
     expect(screen.getByText('2 today')).toBeTruthy();
   });
 
-  test('sign-out supports both pass ID search and picking from active list, updating signedOutAt', async () => {
-    const firstVisit = checkInVisitor(useVisitorStore.getState().bookings[0]);
-    const secondVisit = checkInVisitor(useVisitorStore.getState().bookings[2]);
+  test('pre-registered individual flow skips Group Details automatically and finishes via Back to home', async () => {
+    await press('Pre-registered');
+    if (layout === 'phone') {
+      await fireEvent.press(
+        screen.getByRole('tab', { name: 'Manual Lookup' }),
+      );
+    }
+    await type('Booking code, phone, email, or name', '070 111 2233');
+    await press('Find Booking');
+    expect(screen.getByText('Priya Raman')).toBeTruthy();
+    await press('Confirm & Continue');
 
+    // Step 3: Face Capture -> Skip -> jumps directly to Step 4 of 7 (Terms), skipping Group Details
+    expect(screen.getByText('Step 3 of 7')).toBeTruthy();
+    await press('Skip');
+    expect(screen.getByText('Step 4 of 7')).toBeTruthy();
+    expect(screen.queryByTestId('prereg-group-members-card')).toBeNull();
+
+    await acceptTerms('Continue');
+    await press('Continue');
+    expect(screen.getByText('Step 5 of 7')).toBeTruthy();
+    await press('Continue');
+    expect(screen.getByText('Step 6 of 7')).toBeTruthy();
+    await press('Sign In & Generate Badge');
+
+    expect(screen.getByText('Step 7 of 7')).toBeTruthy();
+    await press('Print Badge');
+    await waitFor(() => expect(screen.getByText('Welcome!')).toBeTruthy());
+    await press('Back to home');
+    expect(screen.getByText('Welcome to GatePass')).toBeTruthy();
+    expect(screen.getByText('2 today')).toBeTruthy();
+  });
+
+  test('sign-out supports QR scanning, BK-... booking code lookup, VIS-... pass ID lookup, and active list selection', async () => {
+    const firstVisit = checkInVisitor(useVisitorStore.getState().bookings[0]); // BK-1001
+    const secondVisit = checkInVisitor(useVisitorStore.getState().bookings[2]); // BK-1003
+
+    // 1. Sign out first visitor by scanning their active badge QR code directly
     await press('Sign Out');
-    await type('Pass ID or mobile number', 'VIS-NOTREAL');
-    await press('Find My Visit');
-    expect(screen.getByText(/No active visit found/u)).toBeTruthy();
-
-    await type('Pass ID or mobile number', firstVisit.passId);
-    await press('Find My Visit');
+    expect(screen.getByTestId('signout-qr-scanner')).toBeTruthy();
+    await press(`Scan active QR ${firstVisit.passId}`);
+    expect(screen.getByText('Confirm sign out')).toBeTruthy();
+    expect(screen.getAllByText(firstVisit.passId).length).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(screen.getAllByText('BK-1001').length).toBeGreaterThanOrEqual(1);
     await press('Confirm Sign Out');
 
     expect(
@@ -456,16 +559,27 @@ describe.each([
     expect(screen.getByText('You’re signed out')).toBeTruthy();
     await press('Done (Return to Hub)');
 
+    // 2. Sign out second visitor via Manual Lookup using booking code (BK-1003) & verify active list displays both IDs
     await press('Sign Out');
+    if (layout === 'phone') {
+      await fireEvent.press(
+        screen.getByRole('tab', { name: 'Manual Lookup' }),
+      );
+    }
     expect(screen.getByText('Currently on site (1)')).toBeTruthy();
-    await press(
-      new RegExp(
-        `Sign out ${secondVisit.fullName}, pass ${secondVisit.passId}`,
-        'u',
-      ),
-    );
+    expect(screen.getByText(secondVisit.passId)).toBeTruthy();
+    expect(screen.getByText('BK-1003')).toBeTruthy();
+
+    await type('Pass ID or mobile number', 'VIS-NOTREAL');
+    await press('Find My Visit');
+    expect(screen.getByText(/No active visit found/u)).toBeTruthy();
+
+    await type('Pass ID or mobile number', 'BK-1003');
+    await press('Find My Visit');
+    expect(screen.getByText('Confirm sign out')).toBeTruthy();
     await press('Confirm Sign Out');
     await press('Done (Return to Hub)');
+
     expect(
       useVisitorStore
         .getState()

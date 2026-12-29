@@ -95,9 +95,17 @@ export interface VisitorCheckIn {
   bookingCode: string | null;
 }
 
+export interface PreRegisteredGroupMember {
+  id: string;
+  fullName: string;
+  role: string;
+  confirmed: boolean;
+}
+
 export interface PreRegisteredVisit extends VisitorCheckIn {
   bookingCode: string;
   scheduledTime: string;
+  groupMembers?: readonly PreRegisteredGroupMember[];
 }
 
 export interface VisitorVisit extends VisitorCheckIn {

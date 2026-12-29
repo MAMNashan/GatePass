@@ -1,285 +1,302 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import {
-  CARD_SHADOW,
-  COLORS,
-  RADIUS,
-  SPACING,
-  TYPOGRAPHY,
-} from '../constants/theme';
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { CUSTOM_HOST } from '../constants/visitor-config';
 import { useKioskLayout } from '../hooks/use-kiosk-layout';
 import {
-  checkInVisitor,
-  findBooking,
-  isVisitorOnSite,
-} from '../services/visitor-service';
-import { useVisitorStore } from '../store/use-visitor-store';
-import { PreRegisteredVisit, VisitorVisit } from '../types/visitor';
+  PreRegisteredStep,
+  usePreRegisteredFlow,
+} from '../hooks/use-pre-registered-flow';
+import { PreRegisteredVisit } from '../types/visitor';
+import { formatVisitPurpose } from '../utils/visitor-validation';
 import { AppButton } from './app-button';
-import { AppTextInput } from './app-text-input';
 import { CustomCard } from './custom-card';
-import { Icon } from './icon';
+import { PreRegisteredGroupStep } from './pre-registered-group-step';
+import { PreRegisteredScanStep } from './pre-registered-scan-step';
 import { VisitorBadgeStep } from './visitor-badge-step';
+import { VisitorFaceCaptureStep } from './visitor-face-capture-step';
 import { formatVisitType, VisitorInfoRows } from './visitor-info-rows';
-import { VisitorKioskShell } from './visitor-kiosk-shell';
+import { VisitorKioskShell, VisitorStepProgress } from './visitor-kiosk-shell';
+import { VisitorNotice } from './visitor-notice';
+import { VisitorReviewStep } from './visitor-review-step';
+import { VisitorSiteMapStep } from './visitor-site-map-step';
 import { VisitorTermsStep } from './visitor-terms-step';
+import { VisitorWelcomeStep } from './visitor-welcome-step';
 
-type Step = 'find' | 'confirm' | 'terms';
+function getStepProgress(
+  step: Exclude<PreRegisteredStep, 'welcome'>,
+  isGroup: boolean,
+): VisitorStepProgress {
+  const total = isGroup ? 8 : 7;
+  switch (step) {
+    case 'scan-lookup':
+      return { current: 1, total, label: 'Scan QR / Lookup' };
+    case 'confirm-info':
+      return { current: 2, total, label: 'Visitor Information' };
+    case 'face-capture':
+      return { current: 3, total, label: 'Face Capture (Optional)' };
+    case 'group-details':
+      return { current: 4, total, label: 'Group Details' };
+    case 'terms':
+      return { current: isGroup ? 5 : 4, total, label: 'Terms & Conditions' };
+    case 'site-map':
+      return { current: isGroup ? 6 : 5, total, label: 'Site Information' };
+    case 'review':
+      return { current: isGroup ? 7 : 6, total, label: 'Review Details' };
+    case 'badge':
+      return { current: isGroup ? 8 : 7, total, label: 'Registration Badge' };
+  }
+}
 
-const TOTAL_STEPS = 4;
+function getMissingBookingFields(booking: PreRegisteredVisit): string[] {
+  const missing: string[] = [];
+  if (!booking.fullName.trim()) {
+    missing.push('Full Name');
+  }
+  if (!booking.phone.trim()) {
+    missing.push('Phone');
+  }
+  if (!booking.company.trim()) {
+    missing.push('Company');
+  }
+  if (!booking.hostName.trim()) {
+    missing.push('Host');
+  }
+  return missing;
+}
 
-/** Booking lookup (code, phone, email, or name), preview, terms, and QR badge. */
+/**
+ * Complete Pre-registered Visitor flow:
+ * Scan QR / Manual Lookup -> Visitor Info -> Optional Face Capture ->
+ * Conditional Group Details -> T&C -> 3D Site Map -> Review -> QR Badge PDF -> Welcome!
+ */
 export function PreRegisteredFlow({ onExit }: { onExit: () => void }) {
   const { isTablet } = useKioskLayout();
-  const [step, setStep] = useState<Step>('find');
-  const [query, setQuery] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [booking, setBooking] = useState<PreRegisteredVisit | null>(null);
-  const [hasAcceptedTerms, setHasAcceptedTerms] = useState(false);
-  const [visit, setVisit] = useState<VisitorVisit | null>(null);
+  const flow = usePreRegisteredFlow(onExit);
 
-  const bookings = useVisitorStore(state => state.bookings);
-  const visits = useVisitorStore(state => state.visits);
-  const searchBookings = useVisitorStore(state => state.searchBookings);
+  if (flow.step === 'welcome') {
+    return flow.visit ? (
+      <VisitorWelcomeStep
+        hostName={flow.visit.hostName}
+        badgePdf={flow.badgePdf}
+        onReturnHome={onExit}
+      />
+    ) : null;
+  }
 
-  const matchingBookings = useMemo(
-    () => searchBookings(query),
-    // Re-filter whenever bookings or check-in visits change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [query, bookings, visits, searchBookings],
-  );
-
-  const selectBooking = (candidate: PreRegisteredVisit) => {
-    if (isVisitorOnSite(candidate.phone)) {
-      setError(
-        `${candidate.fullName} is already checked in on site. Sign out first or ask reception for help.`,
-      );
-      return;
-    }
-    setError(null);
-    setBooking(candidate);
-    setHasAcceptedTerms(false);
-    setStep('confirm');
-  };
-
-  const submitQuery = () => {
-    const result = findBooking(query);
-    if (result.status === 'already_used') {
-      setError('This pre-registered booking has already been checked in.');
-      return;
-    }
-    if (result.status === 'not_found') {
-      setError(
-        'No matching booking found. Check your booking code, phone, email, or name.',
-      );
-      return;
-    }
-    selectBooking(result.booking);
-  };
-
-  if (visit) {
-    return (
+  if (flow.step === 'badge') {
+    return flow.visit ? (
       <VisitorBadgeStep
-        visit={visit}
-        progress={{
-          current: 4,
-          total: TOTAL_STEPS,
-          label: 'Digital QR Badge',
-        }}
+        visit={flow.visit}
+        progress={getStepProgress('badge', flow.isGroupBooking)}
+        onBadgePrinted={flow.completePrintBadge}
         onDone={onExit}
       />
-    );
+    ) : null;
   }
 
-  if (step === 'terms' && booking) {
+  const progress = getStepProgress(flow.step, flow.isGroupBooking);
+
+  if (flow.step === 'scan-lookup') {
     return (
-      <VisitorTermsStep
-        progress={{
-          current: 3,
-          total: TOTAL_STEPS,
-          label: 'Terms & Conditions',
-        }}
-        hasAccepted={hasAcceptedTerms}
-        onChangeAccepted={setHasAcceptedTerms}
-        onComplete={() => setVisit(checkInVisitor(booking))}
-        onBack={() => setStep('confirm')}
-        onCancel={onExit}
+      <PreRegisteredScanStep
+        progress={progress}
+        query={flow.query}
+        onChangeQuery={flow.updateQuery}
+        error={flow.error}
+        matchingBookings={flow.matchingBookings}
+        onScanQr={flow.handleScanQr}
+        onSubmitLookup={flow.submitManualLookup}
+        onSelectBooking={flow.selectBooking}
+        onBack={flow.goBack}
       />
     );
   }
 
-  if (step === 'confirm' && booking) {
-    return (
-      <VisitorKioskShell
-        key="confirm"
-        title="Confirm your booking"
-        description="Verify your pre-registered details below before reviewing site safety rules."
-        progress={{
-          current: 2,
-          total: TOTAL_STEPS,
-          label: 'Booking Preview',
-        }}
-        onBack={() => setStep('find')}
-        onCancel={onExit}
-        footer={
-          <AppButton
-            label="Confirm & Continue"
-            variant="glass"
-            onPress={() => setStep('terms')}
-          />
-        }
-      >
-        <View style={[styles.split, isTablet && styles.splitTablet]}>
-          <CustomCard
-            style={[
-              styles.card,
-              isTablet && styles.cardTablet,
-              isTablet && styles.column,
-            ]}
-          >
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Visitor Profile</Text>
-              <Text style={styles.bookingCodeText}>{booking.bookingCode}</Text>
-            </View>
-            <VisitorInfoRows
-              rows={[
-                { label: 'Name', value: booking.fullName },
-                { label: 'Company', value: booking.company },
-                { label: 'Mobile', value: booking.phone },
-                { label: 'Email', value: booking.email ?? 'Not provided' },
-              ]}
-            />
-          </CustomCard>
-
-          <CustomCard
-            style={[
-              styles.card,
-              isTablet && styles.cardTablet,
-              isTablet && styles.column,
-            ]}
-          >
-            <Text style={styles.sectionTitle}>Visit Details</Text>
-            <VisitorInfoRows
-              rows={[
-                { label: 'Scheduled', value: booking.scheduledTime },
-                { label: 'Host', value: booking.hostName },
-                { label: 'Purpose', value: booking.purpose },
-                { label: 'Visit type', value: formatVisitType(booking) },
-                ...(booking.coVisitorNames.length > 0
-                  ? [
-                      {
-                        label: 'Co-visitors',
-                        value: booking.coVisitorNames.join(', '),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-          </CustomCard>
-        </View>
-      </VisitorKioskShell>
-    );
+  const { booking } = flow;
+  if (!booking) {
+    return null;
   }
 
-  return (
-    <VisitorKioskShell
-      key="find"
-      title="Pre-registered check-in"
-      description="Search by booking code, mobile number, email, or name — or tap your scheduled visit below."
-      progress={{ current: 1, total: TOTAL_STEPS, label: 'Find Booking' }}
-      onBack={onExit}
-      onCancel={onExit}
-      footer={
-        <AppButton
-          label="Find Booking"
-          icon="search"
-          variant="glass"
-          onPress={submitQuery}
-          disabled={!query.trim()}
-        />
-      }
-    >
-      <CustomCard style={[styles.card, isTablet && styles.cardTablet]}>
-        <AppTextInput
-          label="Booking code, phone, email, or name"
-          value={query}
-          onChangeText={value => {
-            setQuery(value);
-            setError(null);
-          }}
-          error={error}
-          helperText="Sample bookings: BK-1001, BK-1002, BK-1003."
-          placeholder="e.g. BK-1001, Priya Raman, or 070 111 2233"
-          autoCapitalize="none"
-          autoComplete="off"
-          autoCorrect={false}
-          maxLength={80}
-          onSubmitEditing={submitQuery}
-        />
-      </CustomCard>
+  switch (flow.step) {
+    case 'confirm-info': {
+      const missingFields = getMissingBookingFields(booking);
+      const buttonStyle = isTablet ? styles.flex : undefined;
 
-      <View style={styles.listSection}>
-        <Text style={styles.listHeading}>
-          {query.trim()
-            ? `Matching bookings (${matchingBookings.length})`
-            : `Expected today (${matchingBookings.length})`}
-        </Text>
-        {matchingBookings.length === 0 ? (
-          <CustomCard style={[styles.emptyCard, isTablet && styles.cardTablet]}>
-            <View style={styles.emptyIconBox}>
-              <Icon name="calendarCheck" size={24} color={COLORS.textMuted} />
+      return (
+        <VisitorKioskShell
+          key="confirm-info"
+          title="Pre-registered visitor details"
+          description="Confirm your host invitation details below before continuing."
+          progress={progress}
+          onBack={flow.goBack}
+          footer={
+            <View style={[styles.actions, isTablet && styles.actionsTablet]}>
+              <AppButton
+                label="Search Again"
+                icon="search"
+                variant="outline"
+                onPress={flow.searchAgain}
+                style={buttonStyle}
+              />
+              <AppButton
+                label="Confirm & Continue"
+                icon="check"
+                variant="glass"
+                disabled={missingFields.length > 0}
+                onPress={() => flow.setStep('face-capture')}
+                style={buttonStyle}
+              />
             </View>
-            <Text style={styles.emptyTitle}>
-              {query.trim()
-                ? 'No matching bookings'
-                : 'All bookings checked in'}
-            </Text>
-            <Text style={styles.emptyText}>
-              {query.trim()
-                ? 'Try a different booking code, mobile number, email, or visitor name.'
-                : 'Every pre-registered visitor scheduled for today has checked in.'}
-            </Text>
-          </CustomCard>
-        ) : (
-          <View style={styles.bookingList}>
-            {matchingBookings.map(item => (
-              <Pressable
-                key={item.bookingCode}
-                accessibilityRole="button"
-                accessibilityLabel={`Select booking ${item.bookingCode} for ${item.fullName}`}
-                onPress={() => selectBooking(item)}
-                style={({ pressed }) => [
-                  styles.bookingRow,
-                  isTablet && styles.bookingRowTablet,
-                  pressed && styles.pressed,
+          }
+        >
+          {missingFields.length > 0 ? (
+            <VisitorNotice
+              message={`Missing required pre-registration details (${missingFields.join(
+                ', ',
+              )}). Please ask reception to update this booking.`}
+            />
+          ) : null}
+
+          <View style={[styles.split, isTablet && styles.splitTablet]}>
+            <CustomCard
+              style={[
+                styles.card,
+                isTablet && styles.cardTablet,
+                isTablet && styles.column,
+              ]}
+            >
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Visitor Information</Text>
+                <Text style={styles.bookingCodeText}>
+                  {booking.bookingCode}
+                </Text>
+              </View>
+              <VisitorInfoRows
+                rows={[
+                  { label: 'Booking / Visitor ID', value: booking.bookingCode },
+                  { label: 'Full Name', value: booking.fullName },
+                  { label: 'Phone', value: booking.phone },
+                  { label: 'Email', value: booking.email ?? 'Not provided' },
+                  { label: 'Company', value: booking.company },
                 ]}
-              >
-                <View style={styles.bookingMain}>
-                  <View style={styles.bookingTitleRow}>
-                    <Text style={styles.bookingName}>{item.fullName}</Text>
-                    <Text style={styles.bookingCodeText}>
-                      {item.bookingCode}
-                    </Text>
-                  </View>
-                  <Text style={styles.bookingMeta}>
-                    {item.company} · Host: {item.hostName}
-                  </Text>
-                  <Text style={styles.bookingSub}>
-                    {item.scheduledTime} · {item.purpose} ·{' '}
-                    {formatVisitType(item)}
-                  </Text>
-                </View>
-                <Icon name="chevronRight" size={20} color={COLORS.primary} />
-              </Pressable>
-            ))}
+              />
+            </CustomCard>
+
+            <CustomCard
+              style={[
+                styles.card,
+                isTablet && styles.cardTablet,
+                isTablet && styles.column,
+              ]}
+            >
+              <Text style={styles.sectionTitle}>Scheduled Visit</Text>
+              <VisitorInfoRows
+                rows={[
+                  { label: 'Scheduled Time', value: booking.scheduledTime },
+                  { label: 'Host', value: booking.hostName },
+                  {
+                    label: 'Reason',
+                    value: formatVisitPurpose(
+                      booking.purpose,
+                      booking.customPurpose,
+                    ),
+                  },
+                  { label: 'Visit Type', value: formatVisitType(booking) },
+                ]}
+              />
+            </CustomCard>
           </View>
-        )}
-      </View>
-    </VisitorKioskShell>
-  );
+        </VisitorKioskShell>
+      );
+    }
+
+    case 'face-capture':
+      return (
+        <VisitorFaceCaptureStep
+          progress={progress}
+          visitorName={booking.fullName}
+          initialCapture={flow.faceCapture}
+          onUsePhoto={flow.useFacePhoto}
+          onSkip={flow.skipFaceCapture}
+          onBack={flow.goBack}
+        />
+      );
+
+    case 'group-details':
+      return (
+        <PreRegisteredGroupStep
+          progress={progress}
+          booking={booking}
+          members={flow.groupMembers}
+          groupNote={flow.groupNote}
+          onToggleMember={flow.toggleGroupMember}
+          onChangeGroupNote={flow.setGroupNote}
+          onContinue={() => flow.setStep('terms')}
+          onBack={flow.goBack}
+        />
+      );
+
+    case 'terms':
+      return (
+        <VisitorTermsStep
+          progress={progress}
+          hasAccepted={flow.hasAcceptedTerms}
+          onChangeAccepted={flow.setHasAcceptedTerms}
+          confirmLabel="Continue"
+          confirmIcon="check"
+          onComplete={() => flow.setStep('site-map')}
+          onBack={flow.goBack}
+        />
+      );
+
+    case 'site-map':
+      return (
+        <VisitorSiteMapStep
+          progress={progress}
+          selectedSiteId={flow.selectedSiteId}
+          selectedZoneId={flow.selectedZoneId}
+          onSelectSite={flow.selectSite}
+          onSelectZone={flow.setSelectedZoneId}
+          onContinue={() => flow.setStep('review')}
+          onBack={flow.goBack}
+        />
+      );
+
+    case 'review':
+      return (
+        <VisitorReviewStep
+          progress={progress}
+          personal={{
+            fullName: booking.fullName,
+            phone: booking.phone,
+            email: booking.email ?? '',
+          }}
+          visitForm={{
+            company: booking.company,
+            hostSelection: CUSTOM_HOST,
+            customHostName: booking.hostName,
+            purpose: booking.purpose,
+            customPurpose: booking.customPurpose ?? '',
+          }}
+          visitType={flow.isGroupBooking ? 'group' : 'individual'}
+          groupSize={flow.isGroupBooking ? Math.max(2, booking.groupSize) : 1}
+          coVisitorNames={flow.resolvedCoVisitorNames}
+          faceCapture={flow.faceCapture}
+          selectedSiteId={flow.selectedSiteId}
+          selectedZoneId={flow.selectedZoneId}
+          bookingCode={booking.bookingCode}
+          onConfirm={flow.completeCheckIn}
+          onBack={flow.goBack}
+        />
+      );
+  }
 }
 
 const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
   split: {
     gap: SPACING.lg,
   },
@@ -313,84 +330,13 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     letterSpacing: 0.4,
   },
-  listSection: {
-    gap: SPACING.sm + 2,
-  },
-  listHeading: {
-    ...TYPOGRAPHY.overline,
-    color: COLORS.textSecondary,
-    paddingHorizontal: SPACING.xs,
-  },
-  bookingList: {
-    gap: SPACING.sm + 2,
-  },
-  bookingRow: {
-    minHeight: 76,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.md,
-    padding: SPACING.lg,
-    borderRadius: RADIUS.lg,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...CARD_SHADOW,
-  },
-  bookingRowTablet: {
-    paddingHorizontal: SPACING.xl,
-    paddingVertical: SPACING.lg + 2,
-    borderRadius: RADIUS.xl,
-  },
-  bookingMain: {
-    flex: 1,
-    gap: 3,
-  },
-  bookingTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
+  actions: {
+    // Primary action on top on phones.
+    flexDirection: 'column-reverse',
     gap: SPACING.sm,
   },
-  bookingName: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.brandNavy,
-  },
-  bookingMeta: {
-    ...TYPOGRAPHY.label,
-    color: COLORS.textSecondary,
-  },
-  bookingSub: {
-    ...TYPOGRAPHY.caption,
-  },
-  emptyCard: {
-    alignItems: 'center',
-    gap: SPACING.sm,
-    paddingVertical: SPACING.xl + 4,
-  },
-  emptyIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyTitle: {
-    ...TYPOGRAPHY.subheading,
-    color: COLORS.brandNavy,
-  },
-  emptyText: {
-    ...TYPOGRAPHY.body,
-    fontSize: 14,
-    textAlign: 'center',
-    maxWidth: 360,
-  },
-  pressed: {
-    opacity: 0.8,
-    transform: [{ scale: 0.99 }],
+  actionsTablet: {
+    flexDirection: 'row',
+    gap: SPACING.lg,
   },
 });

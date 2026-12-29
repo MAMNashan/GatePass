@@ -129,3 +129,42 @@ export function validateVisitDetails(
   }
   return errors;
 }
+
+/**
+ * Decodes a visitor badge QR (`passId`: `VIS-...`), a pre-registered invitation
+ * QR (`bookingCode` / `visitorId`: `BK-...`), or a plain ID string.
+ */
+export function parseVisitorQrCode(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed === 'object' && parsed !== null) {
+        const record = parsed as Record<string, unknown>;
+        const code =
+          typeof record.passId === 'string'
+            ? record.passId
+            : typeof record.bookingCode === 'string'
+            ? record.bookingCode
+            : typeof record.visitorId === 'string'
+            ? record.visitorId
+            : null;
+        return code && code.trim().length > 0
+          ? code.trim().toUpperCase()
+          : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  return trimmed.toUpperCase();
+}
+
+/** Alias preserved for pre-registered QR invitation decoding. */
+export function parsePreRegisteredQr(rawInput: string): string | null {
+  return parseVisitorQrCode(rawInput);
+}

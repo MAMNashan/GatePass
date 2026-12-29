@@ -31,6 +31,7 @@ interface VisitorReviewStepProps {
   faceCapture: VisitorFaceCapture | null;
   selectedSiteId: string;
   selectedZoneId: string;
+  bookingCode?: string | null;
   onConfirm: () => void;
   onBack: () => void;
 }
@@ -45,6 +46,7 @@ export function VisitorReviewStep({
   faceCapture,
   selectedSiteId,
   selectedZoneId,
+  bookingCode,
   onConfirm,
   onBack,
 }: VisitorReviewStepProps) {
@@ -136,6 +138,9 @@ export function VisitorReviewStep({
           <Text style={styles.sectionEyebrow}>VISIT & SITE DETAILS</Text>
           <VisitorInfoRows
             rows={[
+              ...(bookingCode
+                ? [{ label: 'Pre-registration ID', value: bookingCode }]
+                : []),
               { label: 'Site', value: `${site.id} · ${site.name}` },
               { label: 'Destination zone', value: zone.name },
               { label: 'Company', value: visitForm.company.trim() },

@@ -57,6 +57,28 @@ export const FACE_CAPTURE_GUIDANCE: readonly {
   },
 ];
 
+export const PRE_REGISTERED_SCAN_GUIDE: readonly {
+  step: string;
+  title: string;
+  subtitle: string;
+}[] = [
+  {
+    step: '1',
+    title: 'Open the invitation from your host',
+    subtitle: 'Locate your GatePass email or SMS confirmation.',
+  },
+  {
+    step: '2',
+    title: 'Show the QR code to the camera',
+    subtitle: 'Position the code inside the scanner frame.',
+  },
+  {
+    step: '3',
+    title: 'Hold steady until it is recognised',
+    subtitle: 'Your pre-registered visit loads automatically.',
+  },
+];
+
 /** Sample reception and emergency guidance details. */
 export const SITE_CONTACT = {
   reception: 'Main Reception Desk, Ground Floor Lobby',
@@ -321,6 +343,26 @@ export const SAMPLE_PRE_REGISTERED_VISITS: readonly PreRegisteredVisit[] = [
     visitType: 'group',
     groupSize: 4,
     coVisitorNames: ['Rohan Dias', 'Elena Cruz', 'Samira Patel'],
+    groupMembers: [
+      {
+        id: 'GM-1',
+        fullName: 'Rohan Dias',
+        role: 'Safety Trainer',
+        confirmed: true,
+      },
+      {
+        id: 'GM-2',
+        fullName: 'Elena Cruz',
+        role: 'Compliance Specialist',
+        confirmed: true,
+      },
+      {
+        id: 'GM-3',
+        fullName: 'Samira Patel',
+        role: 'Site Auditor',
+        confirmed: true,
+      },
+    ],
     faceCapture: null,
     siteId: 'SITE-1',
     zoneId: 'S1-BLOCK-A',

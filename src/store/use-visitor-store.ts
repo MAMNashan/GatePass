@@ -151,10 +151,20 @@ export const useVisitorStore = create<VisitorState>()(
             .map(visit => visit.bookingCode)
             .filter((code): code is string => code !== null),
         );
+        const normalizedCode = normalizeCode(query);
+        const linkedVisit = normalizedCode
+          ? visits.find(visit => visit.passId === normalizedCode)
+          : undefined;
+        const effectiveQuery = linkedVisit?.bookingCode
+          ? linkedVisit.bookingCode
+          : linkedVisit?.phone
+          ? linkedVisit.phone
+          : query;
+
         return bookings.filter(
           booking =>
             !usedCodes.has(booking.bookingCode) &&
-            matchesBookingQuery(booking, query),
+            matchesBookingQuery(booking, effectiveQuery),
         );
       },
 
@@ -164,8 +174,18 @@ export const useVisitorStore = create<VisitorState>()(
           return { status: 'not_found' };
         }
         const { bookings, visits } = get();
+        const normalizedCode = normalizeCode(trimmed);
+        const linkedVisit = visits.find(
+          visit => visit.passId === normalizedCode,
+        );
+        const effectiveQuery = linkedVisit?.bookingCode
+          ? linkedVisit.bookingCode
+          : linkedVisit?.phone
+          ? linkedVisit.phone
+          : trimmed;
+
         const matches = bookings.filter(booking =>
-          matchesBookingQuery(booking, trimmed),
+          matchesBookingQuery(booking, effectiveQuery),
         );
         const usedCodes = new Set(
           visits
@@ -198,6 +218,12 @@ export const useVisitorStore = create<VisitorState>()(
           if (visit.passId === code || visit.passId.includes(code)) {
             return true;
           }
+          if (
+            visit.bookingCode &&
+            (visit.bookingCode === code || visit.bookingCode.includes(code))
+          ) {
+            return true;
+          }
           if (phone && visit.phone === phone) {
             return true;
           }
@@ -219,13 +245,14 @@ export const useVisitorStore = create<VisitorState>()(
         if (!trimmed) {
           return { status: 'not_found' };
         }
-        const passId = normalizeCode(trimmed);
+        const code = normalizeCode(trimmed);
         const phone = normalizePhone(trimmed);
         const text = normalizeText(trimmed);
 
         const matches = get().visits.filter(
           visit =>
-            visit.passId === passId ||
+            visit.passId === code ||
+            (visit.bookingCode !== null && visit.bookingCode === code) ||
             (phone !== null && visit.phone === phone) ||
             visit.fullName.toLowerCase() === text,
         );

@@ -27,6 +27,8 @@ import {
   normalizePhone,
   parseCoVisitorNames,
   parseGroupSize,
+  parsePreRegisteredQr,
+  parseVisitorQrCode,
   validatePersonalDetails,
   validateVisitDetails,
 } from '../src/utils/visitor-validation';
@@ -408,5 +410,48 @@ describe('useVisitorStore & visitor-service', () => {
     const delivered = await downloadOrShareVisitorBadgePdf(visit);
     expect(delivered.fileName).toBe(pdf.fileName);
     expect(delivered.mimeType).toBe('application/pdf');
+  });
+
+  test('decodes visitor badge QR (VIS-...), pre-registered QR (BK-...), and plain codes', () => {
+    expect(
+      parseVisitorQrCode(
+        JSON.stringify({
+          type: 'VISITOR',
+          passId: 'VIS-234ABC',
+          siteId: 'SITE-1',
+        }),
+      ),
+    ).toBe('VIS-234ABC');
+    expect(
+      parsePreRegisteredQr(
+        JSON.stringify({ type: 'PRE_REGISTERED', bookingCode: 'bk-1001' }),
+      ),
+    ).toBe('BK-1001');
+    expect(
+      parsePreRegisteredQr(JSON.stringify({ visitorId: ' bk-1002 ' })),
+    ).toBe('BK-1002');
+    expect(parsePreRegisteredQr('bk-1003')).toBe('BK-1003');
+    expect(parsePreRegisteredQr('')).toBeNull();
+    expect(parsePreRegisteredQr('{invalid json')).toBeNull();
+  });
+
+  test('cross-looks up active pre-registered visits by both VIS-... pass ID and BK-... booking code', () => {
+    const booking = useVisitorStore.getState().bookings[0]; // BK-1001
+    const activeVisit = checkInVisitor(booking, 2_000);
+
+    // Sign Out finds the active visit by both VIS-... and BK-1001
+    expect(findActiveVisit(activeVisit.passId)).toEqual({
+      status: 'found',
+      visit: activeVisit,
+    });
+    expect(findActiveVisit('bk-1001')).toEqual({
+      status: 'found',
+      visit: activeVisit,
+    });
+    expect(searchActiveVisits('BK-1001')).toHaveLength(1);
+    expect(searchActiveVisits(activeVisit.passId)).toHaveLength(1);
+
+    // Pre-registered lookup recognizes the linked VIS-... pass ID as already used
+    expect(findBooking(activeVisit.passId).status).toBe('already_used');
   });
 });
