@@ -244,10 +244,16 @@ describe('W2-07: alarm sound controller and EmergencyOverlay lifecycle', () => {
 
     // 2. Confirming Mark Safe stops both native audio and vibration immediately.
     const [markSafeButton] = tree.root.findAllByProps({
-      accessibilityLabel: 'MARK SAFE',
+      accessibilityLabel: 'Mark safe (testing only)',
     });
     await ReactTestRenderer.act(async () => {
-      await markSafeButton.props.onPress();
+      markSafeButton.props.onPress();
+    });
+    const [confirmSafeButton] = tree.root.findAllByProps({
+      accessibilityLabel: 'Confirm Mark Safe',
+    });
+    await ReactTestRenderer.act(async () => {
+      confirmSafeButton.props.onPress();
     });
     expect(isAlarmSoundPlaying()).toBe(false);
     expect(stopAlarm).toHaveBeenCalledTimes(1);

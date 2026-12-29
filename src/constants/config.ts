@@ -20,6 +20,11 @@ export const APP_CONFIG = {
   /** Gives a newer alarm time to arrive before a late all-clear is sent. */
   LATE_ALL_CLEAR_DELAY_MS: 2_000,
   EVACUATION_CONFIRM_PASSCODE: '1234',
+  /**
+   * Small icon on the worker's red alert that marks them safe without a
+   * manager. For testing only: set to `false` to hide it everywhere.
+   */
+  SHOW_DEV_SELF_MARK_SAFE: __DEV__,
 
   // Replace 'nashan' with your approved project identifier if instructed.
   MQTT_PROJECT_ID: 'nashan',

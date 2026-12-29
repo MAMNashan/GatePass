@@ -338,10 +338,16 @@ describe('W2-08: Offline Mark Safe Queue', () => {
       .mockRejectedValueOnce(new Error('Not connected to MQTT broker.'));
 
     const [markSafeBtn] = tree.root.findAllByProps({
-      accessibilityLabel: 'MARK SAFE',
+      accessibilityLabel: 'Mark safe (testing only)',
     });
     await ReactTestRenderer.act(async () => {
-      await markSafeBtn.props.onPress();
+      markSafeBtn.props.onPress();
+    });
+    const [confirmSafeButton] = tree.root.findAllByProps({
+      accessibilityLabel: 'Confirm Mark Safe',
+    });
+    await ReactTestRenderer.act(async () => {
+      confirmSafeButton.props.onPress();
     });
 
     expect(
@@ -728,7 +734,7 @@ describe('W2-08: Offline Mark Safe Queue', () => {
     ).toBeTruthy();
 
     // Switch active alarm to EVAC-W1-FAILED (where W001 failed, W004 has NOT tapped yet)
-    // -> W004 sees clean MARK SAFE button, never W001's failed error!
+    // -> W004 sees clean testing icon, never W001's failed error!
     await ReactTestRenderer.act(async () => {
       useAlarmStore.setState({
         activeAlarm: {
@@ -744,7 +750,9 @@ describe('W2-08: Offline Mark Safe Queue', () => {
     const overlayText = getAllText(overlayTree);
     expect(overlayText).not.toContain('W1 secret error');
     expect(
-      overlayTree.root.findByProps({ accessibilityLabel: 'MARK SAFE' }),
+      overlayTree.root.findByProps({
+        accessibilityLabel: 'Mark safe (testing only)',
+      }),
     ).toBeTruthy();
 
     await ReactTestRenderer.act(async () => {

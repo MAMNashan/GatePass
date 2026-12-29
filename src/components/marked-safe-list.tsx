@@ -38,7 +38,7 @@ export function MarkedSafeList({ entries, onSelect }: MarkedSafeListProps) {
 
       {entries.length === 0 ? (
         <Text style={styles.emptyText}>
-          Waiting for workers to mark themselves safe…
+          Nobody yet. Scan evacuation passes or use Manual mark safe.
         </Text>
       ) : (
         <View style={styles.list}>

@@ -2,7 +2,6 @@ import React, { useEffect } from 'react';
 import {
   AccessibilityInfo,
   AppState,
-  Modal,
   StatusBar,
   StyleSheet,
   Text,
@@ -20,7 +19,10 @@ interface EvacuationAllClearProps {
   onDone: () => void;
 }
 
-/** Green screen between the red alert and the normal app. */
+/**
+ * Green screen between the red alert and the normal app. Shown inside the
+ * alert's own modal: iOS can drop one that opens while another is closing.
+ */
 export function EvacuationAllClear({
   endedAt,
   onDone,
@@ -54,13 +56,7 @@ export function EvacuationAllClear({
   }, []);
 
   return (
-    <Modal
-      visible
-      animationType="fade"
-      statusBarTranslucent
-      presentationStyle="fullScreen"
-      onRequestClose={onDone}
-    >
+    <>
       <StatusBar barStyle="light-content" />
       <SafeAreaView style={styles.screen} testID="evacuation-all-clear">
         <View style={styles.circle}>
@@ -87,7 +83,7 @@ export function EvacuationAllClear({
           style={styles.button}
         />
       </SafeAreaView>
-    </Modal>
+    </>
   );
 }
 

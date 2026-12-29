@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { APP_CONFIG } from '../constants/config';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { issueWorkerEvacuationQrToken } from '../api/services/evacuation-qr-service';
 import {
@@ -36,11 +37,20 @@ import {
 } from '../store/use-mark-safe-queue-store';
 import { formatDateTime, formatTime } from '../utils/date-formatter';
 import { AppButton } from './app-button';
+import { ConfirmSheet } from './confirm-sheet';
 import { EvacuationAllClear } from './evacuation-all-clear';
 import { Icon } from './icon';
 import { StatusBadge } from './status-badge';
 
 const SAFE_NOTICE_VISIBLE_MS = 5_000;
+
+/** The red alert and the all-clear share one modal, so it never reopens. */
+const MODAL_PROPS = {
+  visible: true,
+  animationType: 'fade',
+  statusBarTranslucent: true,
+  presentationStyle: 'fullScreen',
+} as const;
 
 interface EmergencyOverlayProps {
   /** Called when a worker marked safe leaves the last alert. */
@@ -88,6 +98,9 @@ export function EmergencyOverlay({ onExit }: EmergencyOverlayProps) {
     const key = buildMarkSafeQueueKey(activeAlarm.alarmId, resolvedWorkerId);
     return markSafeQueueItems.find(item => item.id === key);
   }, [activeAlarm, markSafeQueueItems, resolvedWorkerId]);
+
+  // Tied to one alarm, so a newer alarm is never confirmed by mistake.
+  const [selfMarkAlarmId, setSelfMarkAlarmId] = useState<string | null>(null);
 
   const pulse = useRef(new Animated.Value(0)).current;
   // Per worker, so one worker's confirmation never silences another's alarm.
@@ -271,10 +284,12 @@ export function EmergencyOverlay({ onExit }: EmergencyOverlayProps) {
 
   if (!activeAlarm) {
     return evacuationTransition?.phase === 'clearing' ? (
-      <EvacuationAllClear
-        endedAt={evacuationTransition.endedAt}
-        onDone={finishEvacuationClearing}
-      />
+      <Modal {...MODAL_PROPS} onRequestClose={finishEvacuationClearing}>
+        <EvacuationAllClear
+          endedAt={evacuationTransition.endedAt}
+          onDone={finishEvacuationClearing}
+        />
+      </Modal>
     ) : null;
   }
 
@@ -318,12 +333,7 @@ export function EmergencyOverlay({ onExit }: EmergencyOverlayProps) {
     ) : null;
 
   return (
-    <Modal
-      visible={Boolean(activeAlarm)}
-      animationType="fade"
-      statusBarTranslucent
-      presentationStyle="fullScreen"
-    >
+    <Modal {...MODAL_PROPS}>
       <StatusBar barStyle="light-content" />
       <SafeAreaView style={[styles.backdrop, { backgroundColor: background }]}>
         {isConfirmed && safeNoticeAlarmId === activeAlarm.alarmId ? (
@@ -457,8 +467,8 @@ export function EmergencyOverlay({ onExit }: EmergencyOverlayProps) {
 
           {!isConfirmed ? (
             <Text style={styles.instruction}>
-              Walk calmly to your nearest assembly point. When you are in a safe
-              area, tap MARK SAFE.
+              Walk calmly to your nearest assembly point and check in with your
+              Site Manager. Show them the QR above.
             </Text>
           ) : (
             <View
@@ -552,17 +562,25 @@ export function EmergencyOverlay({ onExit }: EmergencyOverlayProps) {
                     : 'Retry Mark Safe'
                 }
               />
-            ) : (
-              <AppButton
-                label={isPublishing ? 'Sending…' : 'MARK SAFE'}
-                icon="shield"
-                variant="light"
-                size="lg"
-                loading={isPublishing}
+            ) : APP_CONFIG.SHOW_DEV_SELF_MARK_SAFE ? (
+              <Pressable
+                onPress={() => setSelfMarkAlarmId(activeAlarm.alarmId)}
                 disabled={isPublishing}
-                onPress={handleMarkSafe}
-              />
-            )
+                testID="self-mark-safe-trigger"
+                accessibilityRole="button"
+                accessibilityLabel="Mark safe (testing only)"
+                accessibilityState={{
+                  busy: isPublishing,
+                  disabled: isPublishing,
+                }}
+                style={({ pressed }) => [
+                  styles.selfMarkSafe,
+                  (pressed || isPublishing) && styles.selfMarkSafePressed,
+                ]}
+              >
+                <Icon name="shield" size={16} color={COLORS.white} />
+              </Pressable>
+            ) : null
           ) : (
             <AppButton
               label={
@@ -580,6 +598,31 @@ export function EmergencyOverlay({ onExit }: EmergencyOverlayProps) {
 
           {isConfirmed ? qrCard : null}
         </ScrollView>
+        {APP_CONFIG.SHOW_DEV_SELF_MARK_SAFE ? (
+          <ConfirmSheet
+            visible={!isConfirmed && selfMarkAlarmId === activeAlarm.alarmId}
+            icon="shield"
+            title="Mark yourself safe?"
+            message="Testing only. This stops the alarm without a Site Manager checking you in."
+            confirmLabel="Confirm Mark Safe"
+            onConfirm={() => {
+              setSelfMarkAlarmId(null);
+              handleMarkSafe().catch(() => undefined);
+            }}
+            onCancel={() => setSelfMarkAlarmId(null)}
+            testID="self-mark-safe-sheet"
+          >
+            <View style={styles.selfMarkSummary}>
+              <Text style={styles.selfMarkWorker}>
+                {`${resolvedWorkerId} · ${cleanWorkerName}`}
+              </Text>
+              <Text style={styles.selfMarkMeta}>{currentWorker.siteId}</Text>
+              <Text style={styles.selfMarkMeta}>
+                {`Alarm ${activeAlarm.alarmId}`}
+              </Text>
+            </View>
+          </ConfirmSheet>
+        ) : null}
       </SafeAreaView>
     </Modal>
   );
@@ -755,6 +798,32 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     textAlign: 'center',
     fontWeight: '500',
+  },
+  selfMarkSafe: {
+    alignSelf: 'flex-end',
+    width: 32,
+    height: 32,
+    borderRadius: RADIUS.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    opacity: 0.45,
+  },
+  selfMarkSummary: {
+    alignItems: 'center',
+    gap: 2,
+    padding: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  selfMarkWorker: {
+    ...TYPOGRAPHY.subheading,
+  },
+  selfMarkMeta: {
+    ...TYPOGRAPHY.caption,
+  },
+  selfMarkSafePressed: {
+    opacity: 0.2,
   },
   errorBox: {
     backgroundColor: COLORS.white,

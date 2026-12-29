@@ -14,7 +14,7 @@ export interface EvacuationTransition {
 
 /**
  * How a manager marked someone safe. Missing when the worker reported it
- * themselves with MARK SAFE.
+ * themselves from the red alert.
  */
 export type MarkSafeMethod = 'qr_scan' | 'manual_confirmed';
 

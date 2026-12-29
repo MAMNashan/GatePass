@@ -332,7 +332,7 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
     );
     expect(useAlarmStore.getState().alarmQueue).toEqual([]);
 
-    // Worker taps MARK SAFE -> publishes QoS 1 payload with alarmId, workerId,
+    // Worker taps the testing icon -> publishes QoS 1 payload with alarmId, workerId,
     // name, and timestamp to gatepass-nashan/site-1/safe, updating Manager's live
     // Marked as Safe list and persisting to WatermelonDB.
     let scannerTree!: ReactTestRenderer.ReactTestRenderer;
@@ -348,10 +348,16 @@ describe('Manager trigger -> MQTT -> Worker EmergencyOverlay end-to-end flow', (
     });
 
     const [markSafeButton] = overlayTree.root.findAllByProps({
-      accessibilityLabel: 'MARK SAFE',
+      accessibilityLabel: 'Mark safe (testing only)',
     });
     await ReactTestRenderer.act(async () => {
       markSafeButton.props.onPress();
+    });
+    const [confirmSafeButton] = overlayTree.root.findAllByProps({
+      accessibilityLabel: 'Confirm Mark Safe',
+    });
+    await ReactTestRenderer.act(async () => {
+      confirmSafeButton.props.onPress();
       await Promise.resolve();
       await Promise.resolve();
     });

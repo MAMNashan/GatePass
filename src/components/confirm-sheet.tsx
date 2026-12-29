@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { BottomSheet } from './bottom-sheet';
@@ -17,6 +17,8 @@ interface ConfirmSheetProps {
   onConfirm: () => void;
   onCancel: () => void;
   testID?: string;
+  /** Extra details between the message and the buttons. */
+  children?: ReactNode;
 }
 
 /** Glass confirmation pop-up for destructive actions. */
@@ -31,6 +33,7 @@ export function ConfirmSheet({
   onConfirm,
   onCancel,
   testID,
+  children,
 }: ConfirmSheetProps) {
   return (
     <BottomSheet
@@ -47,6 +50,7 @@ export function ConfirmSheet({
         </Text>
         <Text style={styles.message}>{message}</Text>
       </View>
+      {children}
       <View style={styles.actions}>
         <AppButton
           label={confirmLabel}

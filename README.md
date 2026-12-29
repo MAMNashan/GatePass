@@ -31,6 +31,7 @@ GatePass is a React Native CLI + TypeScript mobile application for site access c
 4. **Emergency Management & Edge Cases (`useAlarmStore`, `mqttService`, `EmergencyOverlay`)**
    - Connects over WebSockets to `wss://broker.hivemq.com:8884/mqtt` using `mqtt` with `buffer`, `process`, and `react-native-url-polyfill` loaded before `App` in `index.js`.
    - Subscribes to `gatepass-nashan/site-1/evacuation` and displays a full-screen evacuation modal when an alarm arrives.
+   - **Checking in as safe:** the red alert tells workers to check in with their Site Manager at the assembly point. In dev builds a small shield icon at the bottom right marks the worker safe for testing, after a confirmation; set `SHOW_DEV_SELF_MARK_SAFE` to `false` in `src/constants/config.ts` to hide it.
    - **Mark Safe** publishes `{ workerId, time }` with QoS 1 to `gatepass-nashan/site-1/safe` and only marks the response **Confirmed** after broker `PUBACK` acknowledgement.
    - **Manager scan at the assembly point:** an accepted evacuation QR shows **MARKED SAFE** on the manager's phone and sends `{ alarmId, workerId, time }` (QoS 1) to `gatepass-nashan/site-1/safe-confirmed/<workerId>`. That worker's phone checks both IDs, stops the alarm and turns green, and **Go to My Pass** then returns to the normal screen. On the public practice broker anyone could fake this message and silence an alarm, so production needs a broker where only managers can publish to this topic.
    - **Headcount and manual mark safe:** during an evacuation the scanner shows **Remaining on site** (checked in, not yet safe) and **Marked safe**, and a manager can mark someone safe without their QR after confirming who they are. Tapping someone on the **Marked as Safe** list shows their details and how they were marked. Both QR and manual markings are also sent to `gatepass-nashan/site-1/safe`, so every manager's phone shows the same people.
@@ -185,7 +186,7 @@ Publish to `gatepass-nashan/site-1/evacuation`:
 }
 ```
 
-Tapping **MARK SAFE** publishes to `gatepass-nashan/site-1/safe`:
+Marking yourself safe with the testing icon publishes to `gatepass-nashan/site-1/safe`:
 
 ```json
 {

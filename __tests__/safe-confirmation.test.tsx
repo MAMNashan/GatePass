@@ -2,7 +2,13 @@ import React from 'react';
 import { Buffer } from 'buffer';
 import mqtt, { MqttClient } from 'mqtt';
 import { Animated } from 'react-native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react-native';
 import {
   isAlarmSoundPlaying,
   resetAlarmSoundForTests,
@@ -20,7 +26,11 @@ import {
   shareSafeConfirmation,
 } from '../src/api/services/safe-confirmation-service';
 import { EmergencyOverlay } from '../src/components/emergency-overlay';
-import { getSafeConfirmedTopic, MQTT_TOPICS } from '../src/constants/config';
+import {
+  APP_CONFIG,
+  getSafeConfirmedTopic,
+  MQTT_TOPICS,
+} from '../src/constants/config';
 import { ensureDatabaseSeeded, resetDatabaseForTests } from '../src/db';
 import {
   flushAlarmDatabaseWrites,
@@ -221,6 +231,80 @@ test('manager scan stops the alarm, turns the overlay green and lets the worker 
     await useAlarmStore.getState().hydrateFromDatabase();
   });
   expect(useAlarmStore.getState().activeAlarm).toBeNull();
+});
+
+test.each([true, false])(
+  'the red alert sends workers to their manager (testing icon: %s)',
+  async isIconShown => {
+    jest.replaceProperty(APP_CONFIG, 'SHOW_DEV_SELF_MARK_SAFE', isIconShown);
+    await connect();
+    await render(<EmergencyOverlay />);
+    await act(async () => {
+      useAlarmStore.getState().receiveAlarm({ alarmId: ALARM_ID });
+    });
+
+    expect(screen.getByText(/check in with your Site Manager/u)).toBeTruthy();
+    expect(screen.getByTestId('evacuation-qr-card')).toBeTruthy();
+    expect(screen.queryByText(/mark safe/iu)).toBeNull();
+    const icon = screen.queryByRole('button', {
+      name: 'Mark safe (testing only)',
+    });
+    expect(icon !== null).toBe(isIconShown);
+
+    if (icon) {
+      await fireEvent.press(icon);
+      const sheet = within(screen.getByTestId('self-mark-safe-sheet'));
+      expect(sheet.getByText('W001 · Alex Perera')).toBeTruthy();
+      expect(sheet.getByText('SITE-1')).toBeTruthy();
+      expect(sheet.getByText(`Alarm ${ALARM_ID}`)).toBeTruthy();
+      expect(sheet.getByText(/Testing only/u)).toBeTruthy();
+
+      for (const closeLabel of ['Cancel', 'Close']) {
+        await fireEvent.press(screen.getByRole('button', { name: closeLabel }));
+        expect(screen.queryByText('Confirm Mark Safe')).toBeNull();
+        expect(screen.getByText('Evacuate now')).toBeTruthy();
+        expect(isAlarmSoundPlaying()).toBe(true);
+        expect(useMarkSafeQueueStore.getState().items).toEqual([]);
+        expect(useAlarmStore.getState().markSafeStatus).toBe('idle');
+        expect(
+          client.publish.mock.calls.filter(
+            ([topic]) => topic === MQTT_TOPICS.safe,
+          ),
+        ).toHaveLength(0);
+        await fireEvent.press(
+          screen.getByRole('button', { name: 'Mark safe (testing only)' }),
+        );
+      }
+
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Confirm Mark Safe' }),
+      );
+      expect(screen.queryByText('Confirm Mark Safe')).toBeNull();
+      expect(await screen.findByText('You are marked safe')).toBeTruthy();
+      expect(isAlarmSoundPlaying()).toBe(false);
+    }
+  },
+);
+
+test('a manager scan or a new alarm closes the open testing confirmation', async () => {
+  await render(<EmergencyOverlay />);
+  await act(async () => {
+    const { receiveAlarm } = useAlarmStore.getState();
+    receiveAlarm({ alarmId: ALARM_ID });
+    receiveAlarm({ alarmId: 'EVAC-SAFE-2' });
+  });
+  await fireEvent.press(
+    screen.getByRole('button', { name: 'Mark safe (testing only)' }),
+  );
+  expect(screen.getByText('Confirm Mark Safe')).toBeTruthy();
+
+  await act(async () => {
+    useAlarmStore.getState().receiveSafeConfirmation(CONFIRMATION);
+  });
+  expect(screen.queryByText('Confirm Mark Safe')).toBeNull();
+  await fireEvent.press(screen.getByText('Review Next Alarm (1 waiting)'));
+  expect(screen.getByText('Evacuate now')).toBeTruthy();
+  expect(screen.queryByText('Confirm Mark Safe')).toBeNull();
 });
 
 test('a manager scan wins over a report that is still failing', async () => {
