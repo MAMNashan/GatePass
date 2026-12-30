@@ -1,19 +1,21 @@
-import { useWindowDimensions } from 'react-native';
-import { VISITOR_CONFIG } from '../constants/visitor-config';
+import { useTabletLayout } from './use-tablet-layout';
 
 export interface KioskLayout {
   width: number;
+  height: number;
   isTablet: boolean;
+  isLandscape: boolean;
   maxWidth: number;
 }
 
-/** Shared responsive helper: tablet kiosk mode at width >= 768, phone below. */
+/** Shared kiosk layout helper backed by `useTabletLayout`. */
 export function useKioskLayout(): KioskLayout {
-  const { width } = useWindowDimensions();
-  const isTablet = width >= VISITOR_CONFIG.TABLET_MIN_WIDTH;
+  const layout = useTabletLayout();
   return {
-    width,
-    isTablet,
-    maxWidth: VISITOR_CONFIG.KIOSK_MAX_WIDTH,
+    width: layout.width,
+    height: layout.height,
+    isTablet: layout.isTablet,
+    isLandscape: layout.isLandscape,
+    maxWidth: layout.maxContentWidth,
   };
 }

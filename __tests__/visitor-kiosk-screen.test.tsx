@@ -42,6 +42,41 @@ jest.mock(
   () => require('react-native-safe-area-context/jest/mock').default,
 );
 
+jest.mock('@react-native-community/netinfo', () => ({
+  __esModule: true,
+  NetInfoStateType: {
+    none: 'none',
+    wifi: 'wifi',
+    cellular: 'cellular',
+  },
+  NetInfoCellularGeneration: {
+    '2g': '2g',
+    '3g': '3g',
+  },
+  default: {
+    fetch: jest.fn(async () => ({
+      type: 'wifi',
+      isConnected: true,
+      isInternetReachable: true,
+      details: {},
+    })),
+    refresh: jest.fn(async () => ({
+      type: 'wifi',
+      isConnected: true,
+      isInternetReachable: true,
+      details: {},
+    })),
+    addEventListener: jest.fn(() => jest.fn()),
+  },
+}));
+
+jest.mock('react-native-vision-camera', () => ({
+  Camera: {
+    getCameraPermissionStatus: () => 'unavailable',
+    requestCameraPermission: jest.fn(async () => 'denied'),
+  },
+}));
+
 jest.mock('react-native-qrcode-svg', () => {
   const ReactLib = require('react');
   const { View } = require('react-native');
@@ -537,12 +572,12 @@ describe.each([
     await press('Sign Out');
     expect(screen.getByTestId('signout-qr-scanner')).toBeTruthy();
     await press(`Scan active QR ${firstVisit.passId}`);
-    expect(screen.getByText('Confirm sign out')).toBeTruthy();
+    expect(screen.getByTestId('signout-visitor-summary')).toBeTruthy();
     expect(screen.getAllByText(firstVisit.passId).length).toBeGreaterThanOrEqual(
       1,
     );
     expect(screen.getAllByText('BK-1001').length).toBeGreaterThanOrEqual(1);
-    await press('Confirm Sign Out');
+    await press('Confirm Sign-Out');
 
     expect(
       useVisitorStore
@@ -556,7 +591,7 @@ describe.each([
         .getState()
         .visits.find(v => v.passId === firstVisit.passId)?.signedOutAt,
     ).toBeGreaterThan(0);
-    expect(screen.getByText('You’re signed out')).toBeTruthy();
+    expect(screen.getByRole('header', { name: 'Visit Closed' })).toBeTruthy();
     await press('Done (Return to Hub)');
 
     // 2. Sign out second visitor via Manual Lookup using booking code (BK-1003) & verify active list displays both IDs
@@ -572,12 +607,12 @@ describe.each([
 
     await type('Pass ID or mobile number', 'VIS-NOTREAL');
     await press('Find My Visit');
-    expect(screen.getByText(/No active visit found/u)).toBeTruthy();
+    expect(screen.getByTestId('signout-error-card')).toBeTruthy();
 
     await type('Pass ID or mobile number', 'BK-1003');
     await press('Find My Visit');
-    expect(screen.getByText('Confirm sign out')).toBeTruthy();
-    await press('Confirm Sign Out');
+    expect(screen.getByTestId('signout-visitor-summary')).toBeTruthy();
+    await press('Confirm Sign-Out');
     await press('Done (Return to Hub)');
 
     expect(

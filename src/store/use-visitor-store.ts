@@ -9,7 +9,9 @@ import {
 import {
   ActiveVisitLookupResult,
   BookingLookupResult,
+  PendingSignOutRecord,
   PreRegisteredVisit,
+  SignOutSyncStatus,
   VisitorCheckIn,
   VisitorProfile,
   VisitorVisit,
@@ -79,6 +81,8 @@ export interface VisitorState {
   bookings: PreRegisteredVisit[];
   /** Latest first. */
   visits: VisitorVisit[];
+  /** Offline sign-out queue persisted locally until synced. */
+  pendingSignOuts: PendingSignOutRecord[];
   hasHydrated: boolean;
 
   findReturningVisitor: (phoneInput: string) => VisitorProfile | null;
@@ -88,13 +92,18 @@ export interface VisitorState {
   searchActiveVisits: (query: string) => VisitorVisit[];
   lookupActiveVisit: (query: string) => ActiveVisitLookupResult;
   checkInVisitor: (checkIn: VisitorCheckIn, now?: number) => VisitorVisit;
-  signOutVisitor: (passId: string, now?: number) => VisitorVisit | null;
+  signOutVisitor: (
+    passId: string,
+    now?: number,
+    options?: { syncStatus?: SignOutSyncStatus },
+  ) => VisitorVisit | null;
+  flushPendingSignOuts: () => number;
   resetVisitors: () => void;
 }
 
 const createInitialData = (): Pick<
   VisitorState,
-  'profiles' | 'bookings' | 'visits'
+  'profiles' | 'bookings' | 'visits' | 'pendingSignOuts'
 > => ({
   profiles: SAMPLE_VISITOR_PROFILES.map(profile => ({ ...profile })),
   bookings: SAMPLE_PRE_REGISTERED_VISITS.map(booking => ({
@@ -102,6 +111,7 @@ const createInitialData = (): Pick<
     coVisitorNames: [...booking.coVisitorNames],
   })),
   visits: [],
+  pendingSignOuts: [],
 });
 
 export const useVisitorStore = create<VisitorState>()(
@@ -298,26 +308,68 @@ export const useVisitorStore = create<VisitorState>()(
         return visit;
       },
 
-      signOutVisitor: (passId, now = Date.now()) => {
+      signOutVisitor: (passId, now = Date.now(), options) => {
         const target = get().visits.find(
           visit => visit.passId === passId && visit.status === 'CHECKED_IN',
         );
         if (!target) {
           return null;
         }
+        const syncStatus: SignOutSyncStatus = options?.syncStatus ?? 'SYNCED';
         const updatedVisit: VisitorVisit = {
           ...target,
           status: 'SIGNED_OUT',
           signedOutAt: now,
+          signOutSyncStatus: syncStatus,
         };
+        set(state => {
+          const nextPending =
+            syncStatus === 'PENDING_SYNC'
+              ? [
+                  {
+                    id: `signout-${target.passId}-${now}`,
+                    passId: target.passId,
+                    bookingCode: target.bookingCode,
+                    visitorName: target.fullName,
+                    siteId: target.siteId,
+                    signedOutAt: now,
+                    queuedAt: now,
+                  },
+                  ...state.pendingSignOuts.filter(
+                    item => item.passId !== target.passId,
+                  ),
+                ]
+              : state.pendingSignOuts.filter(
+                  item => item.passId !== target.passId,
+                );
+
+          return {
+            visits: state.visits.map(visit =>
+              visit.passId === passId && visit.status === 'CHECKED_IN'
+                ? updatedVisit
+                : visit,
+            ),
+            pendingSignOuts: nextPending,
+          };
+        });
+        return updatedVisit;
+      },
+
+      flushPendingSignOuts: () => {
+        const pending = get().pendingSignOuts;
+        if (pending.length === 0) {
+          return 0;
+        }
+        const pendingPassIds = new Set(pending.map(item => item.passId));
         set(state => ({
           visits: state.visits.map(visit =>
-            visit.passId === passId && visit.status === 'CHECKED_IN'
-              ? updatedVisit
+            pendingPassIds.has(visit.passId)
+              ? { ...visit, signOutSyncStatus: 'SYNCED' }
               : visit,
           ),
+          pendingSignOuts: [],
         }));
-        return updatedVisit;
+        return pending.length;
       },
 
       resetVisitors: () => set(createInitialData()),
@@ -329,6 +381,7 @@ export const useVisitorStore = create<VisitorState>()(
         profiles: state.profiles,
         bookings: state.bookings,
         visits: state.visits,
+        pendingSignOuts: state.pendingSignOuts,
       }),
       onRehydrateStorage: () => () => {
         useVisitorStore.setState({ hasHydrated: true });

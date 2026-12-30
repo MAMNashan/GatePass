@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   CARD_SHADOW,
@@ -7,183 +7,89 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../constants/theme';
-import { useKioskLayout } from '../hooks/use-kiosk-layout';
-import {
-  createVisitorBadgeQr,
-  findActiveVisit,
-  signOutVisitor,
-} from '../services/visitor-service';
-import { useVisitorStore } from '../store/use-visitor-store';
-import { VisitorVisit } from '../types/visitor';
+import { useKioskCameraPermission } from '../hooks/use-kiosk-camera-permission';
+import { useQuickSignOut } from '../hooks/use-quick-sign-out';
+import { useTabletLandscapeLock } from '../hooks/use-tablet-landscape-lock';
+import { useTabletLayout } from '../hooks/use-tablet-layout';
+import { QuickSignOutLookupErrorCode, VisitorVisit } from '../types/visitor';
 import { formatDateTime } from '../utils/date-formatter';
-import {
-  formatVisitPurpose,
-  parseVisitorQrCode,
-} from '../utils/visitor-validation';
+import { formatVisitPurpose } from '../utils/visitor-validation';
 import { AppButton } from './app-button';
 import { AppTextInput } from './app-text-input';
 import { CustomCard } from './custom-card';
 import { Icon } from './icon';
 import { formatVisitType, VisitorInfoRows } from './visitor-info-rows';
 import { VisitorKioskShell } from './visitor-kiosk-shell';
-import { QrDemoTrigger, VisitorQrScannerCard } from './visitor-qr-scanner-card';
-
-type Step = 'find' | 'confirm' | 'done';
-type PhoneMode = 'scan' | 'manual';
+import { VisitorNotice } from './visitor-notice';
+import { VisitorQrScannerCard } from './visitor-qr-scanner-card';
 
 const TOTAL_STEPS = 3;
 
-const SIGN_OUT_GUIDE: readonly {
-  step: string;
-  title: string;
-  subtitle: string;
-}[] = [
-  {
-    step: '1',
-    title: 'Show your visitor badge QR',
-    subtitle: 'Hold your printed badge or invitation QR up to the camera.',
-  },
-  {
-    step: '2',
-    title: 'Or enter VIS-... / BK-... ID',
-    subtitle: 'Look up by Pass ID, Booking Code, or registered mobile number.',
-  },
-  {
-    step: '3',
-    title: 'Confirm departure',
-    subtitle: 'Verify your visit details and tap Confirm Sign Out.',
-  },
-];
+const ERROR_TITLES: Record<QuickSignOutLookupErrorCode, string> = {
+  INVALID_FORMAT: 'Unrecognised QR or Reference ID',
+  NOT_FOUND: 'Active Visit Not Found',
+  ALREADY_SIGNED_OUT: 'Already Signed Out',
+};
+
+function formatSiteAndZone(visit: VisitorVisit): string {
+  return visit.zoneName ? `${visit.siteId} · ${visit.zoneName}` : visit.siteId;
+}
 
 /**
- * Visitor Sign Out flow:
- * Step 1: QR Badge / Pass Scanner + Unified Manual Lookup (VIS-... / BK-... / Phone) & Active List
- * Step 2: Confirm Sign Out
- * Step 3: Signed Out confirmation with timestamp
+ * Quick Sign-Out screen component (purely presentational).
+ * All scan validation, unified VIS-/BK- lookup, offline queueing, and
+ * auto-reset timers live in `useQuickSignOut` and `visitor-sign-out-service.ts`.
  */
 export function VisitorSignOutFlow({ onExit }: { onExit: () => void }) {
-  const { isTablet } = useKioskLayout();
-  const [step, setStep] = useState<Step>('find');
-  const [phoneMode, setPhoneMode] = useState<PhoneMode>('scan');
-  const [query, setQuery] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [visit, setVisit] = useState<VisitorVisit | null>(null);
+  useTabletLandscapeLock(true);
+  const { isTablet, minTouchTarget } = useTabletLayout();
+  const cameraPermission = useKioskCameraPermission();
+  const signOut = useQuickSignOut(onExit);
 
-  const visits = useVisitorStore(state => state.visits);
-  const searchActiveVisits = useVisitorStore(state => state.searchActiveVisits);
+  // Stage 3: "Visit Closed / Thank You" confirmation with 5s auto-reset
+  if (signOut.stage === 'closed' && signOut.selectedVisit) {
+    const visit = signOut.selectedVisit;
+    const isQueuedOffline = signOut.closedResult?.syncStatus === 'PENDING_SYNC';
 
-  const allActiveVisits = useMemo(
-    () => visits.filter(item => item.status === 'CHECKED_IN'),
-    [visits],
-  );
-
-  const activeVisits = useMemo(
-    () => searchActiveVisits(query),
-    // Recompute whenever store visits change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [query, visits, searchActiveVisits],
-  );
-
-  const demoQrTriggers = useMemo<QrDemoTrigger[]>(
-    () =>
-      allActiveVisits.slice(0, 3).map(item => ({
-        id: item.passId,
-        label: item.bookingCode
-          ? `${item.passId} · ${item.bookingCode}`
-          : `${item.passId} · ${item.fullName}`,
-        accessibilityLabel: `Scan active QR ${item.passId}`,
-        payload: createVisitorBadgeQr(item),
-      })),
-    [allActiveVisits],
-  );
-
-  const selectVisit = (candidate: VisitorVisit) => {
-    setError(null);
-    setVisit(candidate);
-    setStep('confirm');
-  };
-
-  const resolveLookup = (rawValue: string, notFoundMessage: string) => {
-    const result = findActiveVisit(rawValue);
-    if (result.status === 'found') {
-      selectVisit(result.visit);
-      return;
-    }
-    setError(
-      result.status === 'already_signed_out'
-        ? 'This visitor has already signed out.'
-        : notFoundMessage,
-    );
-  };
-
-  const submitQuery = () => {
-    resolveLookup(
-      query,
-      'No active visit found. Check your Pass ID (VIS-...), Booking Code (BK-...), or mobile number.',
-    );
-  };
-
-  const handleScanQr = (rawQr: string) => {
-    const decoded = parseVisitorQrCode(rawQr);
-    if (!decoded) {
-      setError(
-        'QR code could not be recognised. Hold steady or use Manual Lookup.',
-      );
-      return;
-    }
-    resolveLookup(
-      decoded,
-      `No active on-site visit found for QR "${decoded}". Try Manual Lookup.`,
-    );
-  };
-
-  const handleConfirmSignOut = () => {
-    if (!visit) {
-      return;
-    }
-    const updated = signOutVisitor(visit.passId);
-    setVisit(
-      updated ?? {
-        ...visit,
-        status: 'SIGNED_OUT',
-        signedOutAt: Date.now(),
-      },
-    );
-    setStep('done');
-  };
-
-  if (step === 'done' && visit) {
     return (
       <VisitorKioskShell
-        key="done"
-        title="You’re signed out"
+        key="closed"
+        title="Visit Closed"
         description={`Thank you for visiting ${visit.siteId}, ${visit.fullName}. Have a safe journey.`}
-        progress={{ current: 3, total: TOTAL_STEPS, label: 'Signed Out' }}
-        onBack={onExit}
+        progress={{ current: 3, total: TOTAL_STEPS, label: 'Visit Closed' }}
+        onBack={signOut.returnToKioskHome}
         hideBack
         footer={
           <AppButton
             label="Done (Return to Hub)"
             icon="check"
             variant="glass"
-            onPress={onExit}
+            onPress={signOut.returnToKioskHome}
           />
         }
       >
         <CustomCard style={[styles.doneCard, isTablet && styles.cardTablet]}>
           <View style={styles.doneIcon}>
-            <Icon name="check" size={32} color={COLORS.white} strokeWidth={3} />
+            <Icon name="check" size={30} color={COLORS.white} strokeWidth={3} />
           </View>
-          <Text style={styles.doneOverline}>Signed Out</Text>
+          <Text style={styles.doneOverline}>Thank You</Text>
           <Text style={styles.doneTitle}>{visit.fullName}</Text>
-          <View style={styles.doneRows}>
+
+          {isQueuedOffline ? (
+            <View style={styles.fullWidth} testID="signout-offline-queued">
+              <VisitorNotice message="Offline mode: departure recorded locally and queued to sync automatically once reconnected." />
+            </View>
+          ) : null}
+
+          <View style={styles.fullWidth}>
             <VisitorInfoRows
               rows={[
                 { label: 'Pass ID', value: visit.passId },
                 ...(visit.bookingCode
                   ? [{ label: 'Booking Code', value: visit.bookingCode }]
                   : []),
-                { label: 'Visit type', value: formatVisitType(visit) },
+                { label: 'Site / Zone', value: formatSiteAndZone(visit) },
+                { label: 'Host', value: visit.hostName },
                 {
                   label: 'Checked in',
                   value: formatDateTime(visit.checkedInAt),
@@ -195,260 +101,315 @@ export function VisitorSignOutFlow({ onExit }: { onExit: () => void }) {
               ]}
             />
           </View>
-          <Text style={styles.doneText}>
-            Please return any printed visitor badge to reception before leaving.
+
+          <Text
+            accessibilityLiveRegion="polite"
+            style={styles.countdownText}
+            testID="signout-reset-countdown"
+          >
+            Returning to kiosk home in {signOut.secondsUntilReset}{' '}
+            {signOut.secondsUntilReset === 1 ? 'second' : 'seconds'}
           </Text>
         </CustomCard>
       </VisitorKioskShell>
     );
   }
 
-  if (step === 'confirm' && visit) {
+  // Phone Stage 2: Focused single-column confirmation view with sticky bottom CTA
+  if (!isTablet && signOut.stage === 'confirm' && signOut.selectedVisit) {
+    const visit = signOut.selectedVisit;
     return (
       <VisitorKioskShell
-        key="confirm"
-        title="Confirm sign out"
+        key="confirm-phone"
+        title="Confirm sign-out"
         description={
           visit.visitType === 'group'
             ? `Signing out will check out all ${visit.groupSize} visitors in this group.`
-            : 'Confirm that you are leaving the site now.'
+            : 'Review your active visit details and confirm departure.'
         }
-        progress={{ current: 2, total: TOTAL_STEPS, label: 'Confirm Sign Out' }}
-        onBack={() => setStep('find')}
+        progress={{ current: 2, total: TOTAL_STEPS, label: 'Confirm Sign-Out' }}
+        onBack={signOut.goBackToLookup}
         footer={
           <AppButton
-            label="Confirm Sign Out"
+            label="Confirm Sign-Out"
             icon="checkOut"
             variant="glass"
-            onPress={handleConfirmSignOut}
+            onPress={signOut.confirmSignOut}
           />
         }
       >
-        <CustomCard style={[styles.confirmCard, isTablet && styles.cardTablet]}>
-          <View style={styles.confirmHeader}>
-            <View>
-              <Text style={styles.confirmOverline}>Active Visit</Text>
-              <Text style={styles.confirmName}>{visit.fullName}</Text>
-            </View>
-            <View style={styles.idPairRight}>
-              <Text style={styles.passCodeText}>{visit.passId}</Text>
-              {visit.bookingCode ? (
-                <Text style={styles.bookingCodeSub}>{visit.bookingCode}</Text>
-              ) : null}
-            </View>
-          </View>
-          <VisitorInfoRows
-            rows={[
-              { label: 'Pass ID', value: visit.passId },
-              ...(visit.bookingCode
-                ? [{ label: 'Booking Code', value: visit.bookingCode }]
-                : []),
-              { label: 'Company', value: visit.company },
-              { label: 'Host', value: visit.hostName },
-              {
-                label: 'Reason',
-                value: formatVisitPurpose(visit.purpose, visit.customPurpose),
-              },
-              { label: 'Visit type', value: formatVisitType(visit) },
-              { label: 'Checked in', value: formatDateTime(visit.checkedInAt) },
-            ]}
-          />
-        </CustomCard>
+        <VisitorSummaryCard
+          visit={visit}
+          isOffline={!signOut.isOnline}
+          isTablet={false}
+        />
       </VisitorKioskShell>
     );
   }
 
-  const scannerSection = (
+  const scannerCard = (
     <VisitorQrScannerCard
       eyebrow="QR BADGE / PASS SCANNER"
       frameTitle="Scan visitor badge or booking QR"
       fallbackText="Hardware camera unavailable in kiosk preview — tap an active QR below or use Manual Lookup."
-      demoLabel="Dev / demo active QR scan triggers"
-      demoTriggers={demoQrTriggers}
+      demoLabel="Active QR scan triggers"
+      demoTriggers={signOut.demoQrTriggers}
       emptyDemoMessage="No active visitors on site to scan yet."
-      error={!isTablet && phoneMode === 'scan' ? error : null}
-      onScan={handleScanQr}
+      permissionStatus={cameraPermission.status}
+      onRequestPermission={() => {
+        cameraPermission.requestPermission().catch(() => undefined);
+      }}
+      onOpenSettings={() => {
+        cameraPermission.openSettings().catch(() => undefined);
+      }}
+      onManualFallback={signOut.switchToManualFallback}
+      onScan={signOut.handleScanQr}
       testID="signout-qr-scanner"
     />
   );
 
-  const guideSection = (
+  const manualInputCard = (
     <CustomCard style={[styles.card, isTablet && styles.cardTablet]}>
-      <Text style={styles.sectionEyebrow}>HOW TO SIGN OUT</Text>
-      <View style={styles.guideList}>
-        {SIGN_OUT_GUIDE.map(({ step: num, title, subtitle }) => (
-          <View key={num} style={styles.guideRow}>
-            <View style={styles.guideNumberCircle}>
-              <Text style={styles.guideNumber}>{num}</Text>
-            </View>
-            <View style={styles.flex}>
-              <Text style={styles.guideTitle}>{title}</Text>
-              <Text style={styles.guideSubtitle}>{subtitle}</Text>
-            </View>
-          </View>
-        ))}
-      </View>
+      <Text style={styles.sectionEyebrow}>MANUAL LOOKUP (VIS- / BK-)</Text>
+      <AppTextInput
+        label="Pass ID (VIS-...), booking code (BK-...), or mobile"
+        accessibilityLabel="Pass ID or mobile number"
+        value={signOut.query}
+        onChangeText={signOut.updateQuery}
+        error={!isTablet ? signOut.lookupError?.message : null}
+        helperText="Enter a VIS-... Pass ID, BK-... Booking Code, or mobile number."
+        placeholder="e.g. VIS-XXXXXX, BK-1001, or 077 123 4567"
+        autoCapitalize="characters"
+        autoComplete="off"
+        autoCorrect={false}
+        maxLength={40}
+        onSubmitEditing={signOut.handleSubmitManual}
+      />
+      {isTablet ? (
+        <AppButton
+          label="Find My Visit"
+          icon="search"
+          variant="glass"
+          onPress={signOut.handleSubmitManual}
+          disabled={!signOut.query.trim()}
+        />
+      ) : null}
     </CustomCard>
   );
 
-  const manualSection = (
-    <View style={styles.manualColumn}>
-      <CustomCard style={[styles.card, isTablet && styles.cardTablet]}>
-        <Text style={styles.sectionEyebrow}>MANUAL LOOKUP</Text>
-        <AppTextInput
-          label="Pass ID (VIS-...), booking code (BK-...), or mobile"
-          accessibilityLabel="Pass ID or mobile number"
-          value={query}
-          onChangeText={value => {
-            setQuery(value);
-            setError(null);
-          }}
-          error={error}
-          helperText="Enter Pass ID (VIS-...), Booking Code (BK-...), name, or mobile number."
-          placeholder="e.g. VIS-XXXXXX, BK-1001, or 077 123 4567"
-          autoCapitalize="characters"
-          autoComplete="off"
-          autoCorrect={false}
-          maxLength={40}
-          onSubmitEditing={submitQuery}
+  const errorCard = signOut.lookupError ? (
+    <CustomCard
+      style={[styles.errorCard, isTablet && styles.cardTablet]}
+      testID="signout-error-card"
+    >
+      <View style={styles.errorHeader}>
+        <View style={styles.errorIconBox}>
+          <Icon name="alertTriangle" size={20} color={COLORS.danger} />
+        </View>
+        <View style={styles.flex}>
+          <Text style={styles.errorTitle}>
+            {ERROR_TITLES[signOut.lookupError.code]}
+          </Text>
+          <Text style={styles.errorMessage}>{signOut.lookupError.message}</Text>
+        </View>
+      </View>
+      <View style={styles.errorActions}>
+        <AppButton
+          label="Try Again"
+          icon="refresh"
+          variant="outline"
+          size="md"
+          onPress={signOut.retryLookup}
+          style={styles.flex}
         />
-        {isTablet ? (
+        {!isTablet && signOut.phoneMode === 'scan' ? (
           <AppButton
-            label="Find My Visit"
+            label="Manual Lookup"
             icon="search"
-            variant="glass"
-            onPress={submitQuery}
-            disabled={!query.trim()}
+            variant="primary"
+            size="md"
+            onPress={signOut.switchToManualFallback}
+            style={styles.flex}
           />
         ) : null}
-      </CustomCard>
-
-      <View style={styles.listSection}>
-        <Text style={styles.listHeading}>
-          {query.trim()
-            ? `Matching active visitors (${activeVisits.length})`
-            : `Currently on site (${activeVisits.length})`}
-        </Text>
-        {activeVisits.length === 0 ? (
-          <CustomCard style={[styles.emptyCard, isTablet && styles.cardTablet]}>
-            <View style={styles.emptyIconBox}>
-              <Icon name="usersRound" size={24} color={COLORS.textMuted} />
-            </View>
-            <Text style={styles.emptyTitle}>
-              {query.trim()
-                ? 'No matching active visits'
-                : 'No active visitors on site'}
-            </Text>
-            <Text style={styles.emptyText}>
-              {query.trim()
-                ? 'Check the Pass ID (VIS-...), Booking Code (BK-...), or mobile number and try again.'
-                : 'Checked-in visitors will appear here when ready to sign out.'}
-            </Text>
-          </CustomCard>
-        ) : (
-          <View style={styles.activeList}>
-            {activeVisits.map(item => (
-              <Pressable
-                key={item.passId}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  item.bookingCode
-                    ? `Sign out ${item.fullName}, pass ${item.passId}, booking ${item.bookingCode}`
-                    : `Sign out ${item.fullName}, pass ${item.passId}`
-                }
-                onPress={() => selectVisit(item)}
-                style={({ pressed }) => [
-                  styles.activeRow,
-                  isTablet && styles.activeRowTablet,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View style={styles.activeMain}>
-                  <View style={styles.activeTitleRow}>
-                    <Text style={styles.activeName}>{item.fullName}</Text>
-                    <View style={styles.idRow}>
-                      <Text style={styles.passCodeText}>{item.passId}</Text>
-                      {item.bookingCode ? (
-                        <Text style={styles.bookingCodeSub}>
-                          {item.bookingCode}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
-                  <Text style={styles.activeMeta}>
-                    {item.company} · Host: {item.hostName}
-                  </Text>
-                  <Text style={styles.activeSub}>
-                    {formatVisitType(item)} · In:{' '}
-                    {formatDateTime(item.checkedInAt)}
-                  </Text>
-                </View>
-                <Icon name="chevronRight" size={20} color={COLORS.primary} />
-              </Pressable>
-            ))}
-          </View>
-        )}
       </View>
+    </CustomCard>
+  ) : null;
+
+  const activeListSection = (
+    <View style={styles.listSection}>
+      <Text style={styles.listHeading}>
+        {signOut.query.trim()
+          ? `Matching active visitors (${signOut.activeVisits.length})`
+          : `Currently on site (${signOut.activeVisits.length})`}
+      </Text>
+      {signOut.activeVisits.length === 0 ? (
+        <CustomCard style={[styles.emptyCard, isTablet && styles.cardTablet]}>
+          <View style={styles.emptyIconBox}>
+            <Icon name="usersRound" size={24} color={COLORS.textMuted} />
+          </View>
+          <Text style={styles.emptyTitle}>
+            {signOut.query.trim()
+              ? 'No matching active visits'
+              : 'No active visitors on site'}
+          </Text>
+          <Text style={styles.emptyText}>
+            {signOut.query.trim()
+              ? 'Check your VIS-... Pass ID, BK-... Booking Code, or mobile number and try again.'
+              : 'Checked-in visitors will appear here when ready to sign out.'}
+          </Text>
+        </CustomCard>
+      ) : (
+        <View style={styles.activeList}>
+          {signOut.activeVisits.map(item => (
+            <Pressable
+              key={item.passId}
+              accessibilityRole="button"
+              accessibilityLabel={
+                item.bookingCode
+                  ? `Sign out ${item.fullName}, pass ${item.passId}, booking ${item.bookingCode}`
+                  : `Sign out ${item.fullName}, pass ${item.passId}`
+              }
+              onPress={() => signOut.selectVisit(item)}
+              style={({ pressed }) => [
+                styles.activeRow,
+                { minHeight: Math.max(72, minTouchTarget) },
+                isTablet && styles.activeRowTablet,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={styles.activeMain}>
+                <View style={styles.activeTitleRow}>
+                  <Text style={styles.activeName}>{item.fullName}</Text>
+                  <View style={styles.idRow}>
+                    <Text style={styles.passCodeText}>{item.passId}</Text>
+                    {item.bookingCode ? (
+                      <Text style={styles.bookingCodeSub}>
+                        {item.bookingCode}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+                <Text style={styles.activeMeta}>
+                  {item.company} · Host: {item.hostName}
+                </Text>
+                <Text style={styles.activeSub}>
+                  {formatSiteAndZone(item)} · In:{' '}
+                  {formatDateTime(item.checkedInAt)}
+                </Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={COLORS.primary} />
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
   );
 
+  // Tablet Right Panel: live confirmed visitor summary OR error card OR active list
+  const tabletRightPanel =
+    signOut.stage === 'confirm' && signOut.selectedVisit ? (
+      <View style={styles.tabletConfirmColumn}>
+        <VisitorSummaryCard
+          visit={signOut.selectedVisit}
+          isOffline={!signOut.isOnline}
+          isTablet
+        />
+        <View style={styles.tabletConfirmActions}>
+          <AppButton
+            label="Change Visitor"
+            variant="outline"
+            onPress={signOut.goBackToLookup}
+            style={styles.flex}
+          />
+          <AppButton
+            label="Confirm Sign-Out"
+            icon="checkOut"
+            variant="glass"
+            onPress={signOut.confirmSignOut}
+            style={styles.flex}
+          />
+        </View>
+      </View>
+    ) : (
+      <View style={styles.tabletRightStack}>
+        {!signOut.isOnline ? (
+          <VisitorNotice message="Offline mode active: sign-outs will be saved locally and synced automatically once online." />
+        ) : null}
+        {errorCard}
+        {activeListSection}
+      </View>
+    );
+
   const phoneFooter =
-    phoneMode === 'manual' ? (
+    signOut.phoneMode === 'manual' ? (
       <AppButton
         label="Find My Visit"
         icon="search"
         variant="glass"
-        onPress={submitQuery}
-        disabled={!query.trim()}
+        onPress={signOut.handleSubmitManual}
+        disabled={!signOut.query.trim()}
       />
     ) : (
       <AppButton
         label="Use Manual Lookup"
         icon="search"
         variant="outline"
-        onPress={() => setPhoneMode('manual')}
+        onPress={signOut.switchToManualFallback}
       />
     );
 
+  const progress =
+    isTablet && signOut.stage === 'confirm'
+      ? { current: 2, total: TOTAL_STEPS, label: 'Confirm Sign-Out' }
+      : { current: 1, total: TOTAL_STEPS, label: 'Quick Sign-Out' };
+
   return (
     <VisitorKioskShell
-      key="find"
-      title="Visitor sign out"
-      description="Scan your visitor badge or booking QR, enter your VIS-... / BK-... ID, or select your active visit."
-      progress={{ current: 1, total: TOTAL_STEPS, label: 'Find Active Visit' }}
-      onBack={onExit}
+      key="quick-sign-out"
+      title="Quick visitor sign-out"
+      description="Scan your visitor QR badge or enter your VIS- / BK- reference ID to record departure."
+      progress={progress}
+      onBack={signOut.stage === 'confirm' ? signOut.goBackToLookup : onExit}
       footer={isTablet ? undefined : phoneFooter}
     >
       {isTablet ? (
-        <View style={styles.tabletSplit}>
+        <View style={styles.tabletSplit} testID="signout-tablet-split">
           <View style={styles.tabletLeftColumn}>
-            {scannerSection}
-            {guideSection}
+            {scannerCard}
+            {manualInputCard}
           </View>
-          <View style={styles.tabletRightColumn}>{manualSection}</View>
+          <View style={styles.tabletRightColumn}>{tabletRightPanel}</View>
         </View>
       ) : (
         <View style={styles.phoneStack}>
+          {!signOut.isOnline ? (
+            <VisitorNotice message="Offline mode active: sign-outs will be saved locally and synced automatically once online." />
+          ) : null}
+
           <View style={styles.modeSwitcher} accessibilityRole="tablist">
             <Pressable
               accessibilityRole="tab"
               accessibilityLabel="Scan QR"
-              accessibilityState={{ selected: phoneMode === 'scan' }}
-              onPress={() => setPhoneMode('scan')}
+              accessibilityState={{ selected: signOut.phoneMode === 'scan' }}
+              onPress={() => signOut.setPhoneMode('scan')}
               style={[
                 styles.modeTab,
-                phoneMode === 'scan' && styles.modeTabActive,
+                { minHeight: minTouchTarget },
+                signOut.phoneMode === 'scan' && styles.modeTabActive,
               ]}
             >
               <Icon
                 name="qr"
                 size={16}
-                color={phoneMode === 'scan' ? COLORS.white : COLORS.brandNavy}
+                color={
+                  signOut.phoneMode === 'scan' ? COLORS.white : COLORS.brandNavy
+                }
               />
               <Text
                 style={[
                   styles.modeTabText,
-                  phoneMode === 'scan' && styles.modeTabTextActive,
+                  signOut.phoneMode === 'scan' && styles.modeTabTextActive,
                 ]}
               >
                 Scan QR
@@ -457,22 +418,27 @@ export function VisitorSignOutFlow({ onExit }: { onExit: () => void }) {
             <Pressable
               accessibilityRole="tab"
               accessibilityLabel="Manual Lookup"
-              accessibilityState={{ selected: phoneMode === 'manual' }}
-              onPress={() => setPhoneMode('manual')}
+              accessibilityState={{ selected: signOut.phoneMode === 'manual' }}
+              onPress={() => signOut.setPhoneMode('manual')}
               style={[
                 styles.modeTab,
-                phoneMode === 'manual' && styles.modeTabActive,
+                { minHeight: minTouchTarget },
+                signOut.phoneMode === 'manual' && styles.modeTabActive,
               ]}
             >
               <Icon
                 name="search"
                 size={16}
-                color={phoneMode === 'manual' ? COLORS.white : COLORS.brandNavy}
+                color={
+                  signOut.phoneMode === 'manual'
+                    ? COLORS.white
+                    : COLORS.brandNavy
+                }
               />
               <Text
                 style={[
                   styles.modeTabText,
-                  phoneMode === 'manual' && styles.modeTabTextActive,
+                  signOut.phoneMode === 'manual' && styles.modeTabTextActive,
                 ]}
               >
                 Manual Lookup
@@ -480,13 +446,17 @@ export function VisitorSignOutFlow({ onExit }: { onExit: () => void }) {
             </Pressable>
           </View>
 
-          {phoneMode === 'scan' ? (
+          {signOut.phoneMode === 'scan' ? (
             <>
-              {scannerSection}
-              {guideSection}
+              {scannerCard}
+              {errorCard}
             </>
           ) : (
-            manualSection
+            <>
+              {manualInputCard}
+              {errorCard}
+              {activeListSection}
+            </>
           )}
         </View>
       )}
@@ -494,9 +464,62 @@ export function VisitorSignOutFlow({ onExit }: { onExit: () => void }) {
   );
 }
 
+interface VisitorSummaryCardProps {
+  visit: VisitorVisit;
+  isOffline: boolean;
+  isTablet: boolean;
+}
+
+function VisitorSummaryCard({
+  visit,
+  isOffline,
+  isTablet,
+}: VisitorSummaryCardProps) {
+  return (
+    <CustomCard
+      style={[styles.confirmCard, isTablet && styles.cardTablet]}
+      testID="signout-visitor-summary"
+    >
+      <View style={styles.confirmHeader}>
+        <View style={styles.flex}>
+          <Text style={styles.confirmOverline}>Active Visit Found</Text>
+          <Text style={styles.confirmName}>{visit.fullName}</Text>
+        </View>
+        <View style={styles.idPairRight}>
+          <Text style={styles.passCodeText}>{visit.passId}</Text>
+          {visit.bookingCode ? (
+            <Text style={styles.bookingCodeSub}>{visit.bookingCode}</Text>
+          ) : null}
+        </View>
+      </View>
+
+      {isOffline ? (
+        <VisitorNotice message="Currently offline: sign-out will be saved locally and queued for sync." />
+      ) : null}
+
+      <VisitorInfoRows
+        rows={[
+          { label: 'Host', value: visit.hostName },
+          { label: 'Site / Zone', value: formatSiteAndZone(visit) },
+          { label: 'Check-in time', value: formatDateTime(visit.checkedInAt) },
+          { label: 'Company', value: visit.company },
+          {
+            label: 'Reason',
+            value: formatVisitPurpose(visit.purpose, visit.customPurpose),
+          },
+          { label: 'Visit type', value: formatVisitType(visit) },
+        ]}
+      />
+    </CustomCard>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
+  },
+  fullWidth: {
+    width: '100%',
   },
   tabletSplit: {
     flexDirection: 'row',
@@ -509,6 +532,16 @@ const styles = StyleSheet.create({
   },
   tabletRightColumn: {
     flex: 6,
+  },
+  tabletRightStack: {
+    gap: SPACING.lg,
+  },
+  tabletConfirmColumn: {
+    gap: SPACING.lg,
+  },
+  tabletConfirmActions: {
+    flexDirection: 'row',
+    gap: SPACING.md,
   },
   phoneStack: {
     gap: SPACING.lg,
@@ -524,7 +557,6 @@ const styles = StyleSheet.create({
   },
   modeTab: {
     flex: 1,
-    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -546,7 +578,7 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
   },
   cardTablet: {
-    padding: SPACING.xl,
+    padding: SPACING.lg + 4,
     borderRadius: RADIUS.xl,
   },
   sectionEyebrow: {
@@ -554,42 +586,40 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     letterSpacing: 1.2,
   },
-  guideList: {
+  errorCard: {
     gap: SPACING.md,
+    borderColor: COLORS.dangerBorder,
+    backgroundColor: COLORS.dangerLight,
   },
-  guideRow: {
+  errorHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: SPACING.md,
   },
-  guideNumberCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: COLORS.primaryLight,
+  errorIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
+    borderColor: COLORS.dangerBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  guideNumber: {
-    ...TYPOGRAPHY.label,
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  guideTitle: {
+  errorTitle: {
     ...TYPOGRAPHY.subheading,
-    fontSize: 14,
-    color: COLORS.brandNavy,
+    color: COLORS.dangerDeep,
   },
-  guideSubtitle: {
+  errorMessage: {
     ...TYPOGRAPHY.caption,
     fontSize: 13,
-    lineHeight: 18,
-    color: COLORS.textSecondary,
+    lineHeight: 19,
+    color: COLORS.dangerDark,
+    marginTop: 2,
   },
-  manualColumn: {
-    gap: SPACING.lg,
+  errorActions: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
   },
   confirmCard: {
     gap: SPACING.sm,
@@ -635,11 +665,11 @@ const styles = StyleSheet.create({
   doneCard: {
     alignItems: 'center',
     gap: SPACING.md,
-    paddingVertical: SPACING.xl + 4,
+    paddingVertical: SPACING.xl,
   },
   doneIcon: {
-    width: 68,
-    height: 68,
+    width: 64,
+    height: 64,
     borderRadius: RADIUS.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -654,13 +684,11 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.title,
     color: COLORS.brandNavy,
   },
-  doneRows: {
-    width: '100%',
-  },
-  doneText: {
-    ...TYPOGRAPHY.body,
-    fontSize: 14,
+  countdownText: {
+    ...TYPOGRAPHY.label,
+    color: COLORS.textMuted,
     textAlign: 'center',
+    fontVariant: ['tabular-nums'],
   },
   listSection: {
     gap: SPACING.sm + 2,
@@ -674,7 +702,6 @@ const styles = StyleSheet.create({
     gap: SPACING.sm + 2,
   },
   activeRow: {
-    minHeight: 76,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -688,7 +715,7 @@ const styles = StyleSheet.create({
   },
   activeRowTablet: {
     paddingHorizontal: SPACING.xl,
-    paddingVertical: SPACING.lg + 2,
+    paddingVertical: SPACING.md + 4,
     borderRadius: RADIUS.xl,
   },
   activeMain: {

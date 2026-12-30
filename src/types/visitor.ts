@@ -10,6 +10,47 @@ export type VisitPurpose =
 
 export type VisitStatus = 'CHECKED_IN' | 'SIGNED_OUT';
 
+export type SignOutSyncStatus = 'SYNCED' | 'PENDING_SYNC';
+
+export interface PendingSignOutRecord {
+  id: string;
+  passId: string;
+  bookingCode: string | null;
+  visitorName: string;
+  siteId: string;
+  signedOutAt: number;
+  queuedAt: number;
+}
+
+export type QuickSignOutLookupErrorCode =
+  | 'INVALID_FORMAT'
+  | 'NOT_FOUND'
+  | 'ALREADY_SIGNED_OUT';
+
+export type QuickSignOutLookupResult =
+  | {
+      status: 'found';
+      visit: VisitorVisit;
+      matchedBy: 'qr' | 'manual';
+    }
+  | {
+      status: 'error';
+      code: QuickSignOutLookupErrorCode;
+      message: string;
+    };
+
+export interface SignOutActionResult {
+  visit: VisitorVisit;
+  syncStatus: SignOutSyncStatus;
+  queuedRecord: PendingSignOutRecord | null;
+}
+
+export type KioskCameraPermissionState =
+  | 'granted'
+  | 'not-determined'
+  | 'denied'
+  | 'unavailable';
+
 export type SiteZoneCategory =
   | 'entry'
   | 'reception'
@@ -114,6 +155,7 @@ export interface VisitorVisit extends VisitorCheckIn {
   status: VisitStatus;
   checkedInAt: number;
   signedOutAt: number | null;
+  signOutSyncStatus?: SignOutSyncStatus;
 }
 
 /** Structured QR badge payload rendered on the digital visitor badge. */

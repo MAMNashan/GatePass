@@ -1,7 +1,8 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
-import { useKioskLayout } from '../hooks/use-kiosk-layout';
+import { useTabletLayout } from '../hooks/use-tablet-layout';
+import { KioskCameraPermissionState } from '../types/visitor';
 import { CustomCard } from './custom-card';
 import { Icon } from './icon';
 import { VisitorNotice } from './visitor-notice';
@@ -21,13 +22,17 @@ interface VisitorQrScannerCardProps {
   demoTriggers: readonly QrDemoTrigger[];
   emptyDemoMessage?: string;
   error?: string | null;
+  permissionStatus?: KioskCameraPermissionState;
+  onRequestPermission?: () => void;
+  onOpenSettings?: () => void;
+  onManualFallback?: () => void;
   onScan: (rawQr: string) => void;
   testID?: string;
 }
 
 /**
- * Shared camera-safe QR scanner frame with 4-corner reticle, simulator/permission
- * fallback copy, and dev/demo QR scan triggers. Reused across Pre-registered and Sign Out.
+ * Shared camera-safe QR scanner frame with 4-corner reticle, lightweight
+ * permission fallback controls, and dev/demo QR scan triggers.
  */
 export function VisitorQrScannerCard({
   eyebrow,
@@ -37,10 +42,16 @@ export function VisitorQrScannerCard({
   demoTriggers,
   emptyDemoMessage,
   error,
+  permissionStatus = 'unavailable',
+  onRequestPermission,
+  onOpenSettings,
+  onManualFallback,
   onScan,
   testID,
 }: VisitorQrScannerCardProps) {
-  const { isTablet } = useKioskLayout();
+  const { isTablet, minTouchTarget } = useTabletLayout();
+  const isDenied = permissionStatus === 'denied';
+  const isPromptable = permissionStatus === 'not-determined';
 
   return (
     <CustomCard
@@ -49,20 +60,83 @@ export function VisitorQrScannerCard({
     >
       <Text style={styles.sectionEyebrow}>{eyebrow}</Text>
       <View style={[styles.cameraFrame, isTablet && styles.cameraFrameTablet]}>
-        <View style={styles.reticle}>
-          <View style={[styles.corner, styles.cornerTL]} />
-          <View style={[styles.corner, styles.cornerTR]} />
-          <View style={[styles.corner, styles.cornerBL]} />
-          <View style={[styles.corner, styles.cornerBR]} />
-          <Icon
-            name="qr"
-            size={isTablet ? 52 : 44}
-            color={COLORS.brandAccent}
-            strokeWidth={1.6}
-          />
-        </View>
-        <Text style={styles.cameraTitle}>{frameTitle}</Text>
-        <Text style={styles.cameraFallbackText}>{fallbackText}</Text>
+        {isDenied ? (
+          <View
+            style={styles.permissionFallback}
+            testID="camera-permission-denied"
+          >
+            <Icon name="camera" size={34} color={COLORS.brandAccent} />
+            <Text style={styles.cameraTitle}>Camera access denied</Text>
+            <Text style={styles.cameraFallbackText}>
+              Enable camera permission in Settings or enter your VIS- / BK- ID
+              manually.
+            </Text>
+            <View style={styles.permissionActions}>
+              {onOpenSettings ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open camera settings"
+                  onPress={onOpenSettings}
+                  style={({ pressed }) => [
+                    styles.permissionButton,
+                    { minHeight: minTouchTarget - 4 },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.permissionButtonText}>Open Settings</Text>
+                </Pressable>
+              ) : null}
+              {onManualFallback ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Enter ID manually"
+                  onPress={onManualFallback}
+                  style={({ pressed }) => [
+                    styles.permissionSecondary,
+                    { minHeight: minTouchTarget - 4 },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.permissionSecondaryText}>
+                    Manual Entry
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : (
+          <>
+            <View style={styles.reticle}>
+              <View style={[styles.corner, styles.cornerTL]} />
+              <View style={[styles.corner, styles.cornerTR]} />
+              <View style={[styles.corner, styles.cornerBL]} />
+              <View style={[styles.corner, styles.cornerBR]} />
+              <Icon
+                name="qr"
+                size={isTablet ? 48 : 44}
+                color={COLORS.brandAccent}
+                strokeWidth={1.6}
+              />
+            </View>
+            <Text style={styles.cameraTitle}>{frameTitle}</Text>
+            <Text style={styles.cameraFallbackText}>{fallbackText}</Text>
+            {isPromptable && onRequestPermission ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Enable camera scanner"
+                onPress={onRequestPermission}
+                style={({ pressed }) => [
+                  styles.permissionButton,
+                  { minHeight: minTouchTarget - 4 },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Icon name="camera" size={15} color={COLORS.white} />
+                <Text style={styles.permissionButtonText}>Enable Camera</Text>
+              </Pressable>
+            ) : null}
+          </>
+        )}
       </View>
 
       <View style={styles.demoScanSection}>
@@ -77,6 +151,7 @@ export function VisitorQrScannerCard({
                 onPress={() => onScan(trigger.payload)}
                 style={({ pressed }) => [
                   styles.demoScanChip,
+                  { minHeight: minTouchTarget - 4 },
                   pressed && styles.pressed,
                 ]}
               >
@@ -97,7 +172,7 @@ export function VisitorQrScannerCard({
   );
 }
 
-const CORNER_SIZE = 24;
+const CORNER_SIZE = 22;
 const CORNER_WIDTH = 3;
 
 const styles = StyleSheet.create({
@@ -105,7 +180,7 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
   },
   cardTablet: {
-    padding: SPACING.xl,
+    padding: SPACING.lg + 4,
     borderRadius: RADIUS.xl,
   },
   sectionEyebrow: {
@@ -114,23 +189,23 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
   },
   cameraFrame: {
-    minHeight: 204,
+    minHeight: 184,
     borderRadius: RADIUS.lg,
     backgroundColor: COLORS.brandNavy,
     alignItems: 'center',
     justifyContent: 'center',
     padding: SPACING.lg,
-    gap: SPACING.sm + 2,
+    gap: SPACING.sm,
   },
   cameraFrameTablet: {
-    minHeight: 214,
+    minHeight: 192,
   },
   reticle: {
-    width: 112,
-    height: 112,
+    width: 100,
+    height: 100,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: SPACING.xs,
+    marginBottom: 2,
   },
   corner: {
     position: 'absolute',
@@ -177,6 +252,44 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     maxWidth: 320,
   },
+  permissionFallback: {
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  permissionActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: SPACING.sm,
+    marginTop: SPACING.xs,
+  },
+  permissionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.primary,
+  },
+  permissionButtonText: {
+    ...TYPOGRAPHY.label,
+    color: COLORS.white,
+    fontWeight: '700',
+  },
+  permissionSecondary: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.brandNavySoft,
+    borderWidth: 1,
+    borderColor: COLORS.hairlineOnDark,
+  },
+  permissionSecondaryText: {
+    ...TYPOGRAPHY.label,
+    color: COLORS.textOnDark,
+  },
   demoScanSection: {
     gap: SPACING.xs + 2,
   },
@@ -191,7 +304,6 @@ const styles = StyleSheet.create({
   },
   demoScanChip: {
     flexGrow: 1,
-    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

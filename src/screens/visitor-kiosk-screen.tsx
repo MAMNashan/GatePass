@@ -21,7 +21,8 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { SITE_CONTACT } from '../constants/visitor-config';
-import { useKioskLayout } from '../hooks/use-kiosk-layout';
+import { useTabletLandscapeLock } from '../hooks/use-tablet-landscape-lock';
+import { useTabletLayout } from '../hooks/use-tablet-layout';
 import { useVisitorStore } from '../store/use-visitor-store';
 
 type KioskFlow = 'new-visitor' | 'pre-registered' | 'sign-out';
@@ -80,7 +81,9 @@ interface VisitorKioskScreenProps {
 }
 
 export function VisitorKioskScreen({ onExit }: VisitorKioskScreenProps) {
-  const { isTablet } = useKioskLayout();
+  useTabletLandscapeLock(true);
+  const { isTablet, sectionGap, cardPadding, minTouchTarget } =
+    useTabletLayout();
   const [flow, setFlow] = useState<KioskFlow | null>(null);
   const [isHelpVisible, setIsHelpVisible] = useState(false);
   const visits = useVisitorStore(state => state.visits);
@@ -120,7 +123,13 @@ export function VisitorKioskScreen({ onExit }: VisitorKioskScreenProps) {
         description="Glad you’re here. Choose an option below to check in, confirm a booking, or sign out."
         onBack={onExit}
       >
-        <View style={[styles.grid, isTablet && styles.gridTablet]}>
+        <View
+          style={[
+            styles.grid,
+            isTablet && styles.gridTablet,
+            { gap: sectionGap },
+          ]}
+        >
           {ACTIONS.map(
             ({
               id,
@@ -152,6 +161,14 @@ export function VisitorKioskScreen({ onExit }: VisitorKioskScreenProps) {
                     styles.card,
                     primary && styles.primaryCard,
                     isTablet && styles.cardTablet,
+                    isTablet && { padding: cardPadding },
+                    {
+                      minHeight: isTablet ? 204 : Math.max(112, minTouchTarget),
+                    },
+                    isTablet && { padding: cardPadding },
+                    {
+                      minHeight: isTablet ? 204 : Math.max(112, minTouchTarget),
+                    },
                     pressed && styles.pressed,
                   ]}
                 >
