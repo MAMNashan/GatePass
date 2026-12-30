@@ -42,6 +42,7 @@ const ATTENDANCE_TICK_MS = 15_000;
 interface GateScannerScreenProps {
   isActiveTab: boolean;
   onOpenActivityLog: () => void;
+  onOpenSiteLeadMode?: () => void;
   isEvacuationActive?: boolean;
   onEndEvacuation?: () => Promise<void> | void;
 }
@@ -49,6 +50,7 @@ interface GateScannerScreenProps {
 export function GateScannerScreen({
   isActiveTab,
   onOpenActivityLog,
+  onOpenSiteLeadMode,
   isEvacuationActive = false,
   onEndEvacuation,
 }: GateScannerScreenProps) {
@@ -288,13 +290,26 @@ export function GateScannerScreen({
           )}
         </View>
 
-        <AppButton
-          label={isEvacuationActive ? 'Manual mark safe' : 'Manual check-in'}
-          icon={isEvacuationActive ? 'shield' : 'user'}
-          variant="outline"
-          size="md"
-          onPress={openManualSheet}
-        />
+        <View style={styles.actionRow}>
+          <AppButton
+            label={isEvacuationActive ? 'Manual mark safe' : 'Manual check-in'}
+            icon={isEvacuationActive ? 'shield' : 'user'}
+            variant="outline"
+            size="md"
+            onPress={openManualSheet}
+            style={styles.flex}
+          />
+          {!isEvacuationActive && onOpenSiteLeadMode ? (
+            <AppButton
+              label="Site Lead mode"
+              icon="listChecks"
+              variant="secondary"
+              size="md"
+              onPress={onOpenSiteLeadMode}
+              style={styles.flex}
+            />
+          ) : null}
+        </View>
 
         {isEvacuationActive ? (
           <>
@@ -406,6 +421,10 @@ const styles = StyleSheet.create({
   },
   flex: {
     flex: 1,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
   },
   viewfinder: {
     borderRadius: RADIUS.xl,

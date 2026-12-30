@@ -102,6 +102,14 @@ export interface GateState {
   setCurrentWorker: (worker: EmployeeProfile) => void;
   hydrateFromDatabase: (workerEmail?: string) => Promise<void>;
   recordAccessScan: (payload: QrPassPayload, now?: number) => ActivityLogEntry;
+  /** Records an explicit CHECK_IN or CHECK_OUT (used by Site Lead mode). */
+  recordExplicitAttendance: (params: {
+    workerId: string;
+    workerName?: string;
+    siteId: string;
+    action: AttendanceAction;
+    now?: number;
+  }) => ActivityLogEntry;
   /** Merges scans made on other phones. Repeats are ignored by entry ID. */
   receiveAttendanceEntries: (entries: readonly ActivityLogEntry[]) => void;
   getWorkerStatus: (workerId: string) => AttendanceStatus;
@@ -237,6 +245,45 @@ export const useGateStore = create<GateState>()(
 
         gateRevision += 1;
         pendingScans.push({ entry, payload, scannedAt: now });
+        scheduleGateDbFlush().catch(() => undefined);
+
+        return entry;
+      },
+
+      recordExplicitAttendance: ({
+        workerId,
+        workerName,
+        siteId,
+        action,
+        now = Date.now(),
+      }) => {
+        const nextStatus: AttendanceStatus =
+          action === 'CHECK_IN' ? 'CHECKED_IN' : 'CHECKED_OUT';
+        const knownProfile = findCachedProfileByWorkerId(workerId);
+        const entry: ActivityLogEntry = {
+          id: `${workerId}-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          workerId,
+          workerName: workerName ?? knownProfile?.name,
+          siteId,
+          action,
+          timestamp: now,
+          result: 'ALLOWED',
+        };
+
+        set(state => ({
+          attendanceByWorker: {
+            ...state.attendanceByWorker,
+            [workerId]: nextStatus,
+          },
+          activityLog: [entry, ...state.activityLog].slice(
+            0,
+            MAX_ACTIVITY_LOG_ENTRIES,
+          ),
+          storageError: null,
+        }));
+
+        gateRevision += 1;
+        pendingScans.push({ entry, payload: null, scannedAt: now });
         scheduleGateDbFlush().catch(() => undefined);
 
         return entry;
