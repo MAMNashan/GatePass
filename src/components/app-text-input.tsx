@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -7,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { Icon } from './icon';
 
 interface AppTextInputProps
   extends Omit<TextInputProps, 'value' | 'onChangeText'> {
@@ -15,6 +17,9 @@ interface AppTextInputProps
   onChangeText: (value: string) => void;
   error?: string | null;
   helperText?: string;
+  /** When set, renders a compact circular `X` clear button inside the input while non-empty. */
+  onClear?: () => void;
+  clearAccessibilityLabel?: string;
 }
 
 export function AppTextInput({
@@ -23,40 +28,60 @@ export function AppTextInput({
   onChangeText,
   error,
   helperText,
+  onClear,
+  clearAccessibilityLabel,
   onFocus,
   onBlur,
   style,
   ...inputProps
 }: AppTextInputProps) {
   const [isFocused, setIsFocused] = useState(false);
+  const showClear = Boolean(onClear && value.length > 0);
 
   return (
     <View style={styles.container}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput
-        {...inputProps}
-        accessibilityLabel={inputProps.accessibilityLabel ?? label}
-        accessibilityHint={
-          inputProps.accessibilityHint ?? helperText ?? undefined
-        }
-        value={value}
-        onChangeText={onChangeText}
-        onFocus={event => {
-          setIsFocused(true);
-          onFocus?.(event);
-        }}
-        onBlur={event => {
-          setIsFocused(false);
-          onBlur?.(event);
-        }}
+      <View
         style={[
-          styles.input,
+          styles.inputWrap,
           isFocused && !error ? styles.inputFocused : null,
           error ? styles.inputError : null,
-          style,
         ]}
-        placeholderTextColor={COLORS.textMuted}
-      />
+      >
+        <TextInput
+          {...inputProps}
+          accessibilityLabel={inputProps.accessibilityLabel ?? label}
+          accessibilityHint={
+            inputProps.accessibilityHint ?? helperText ?? undefined
+          }
+          value={value}
+          onChangeText={onChangeText}
+          onFocus={event => {
+            setIsFocused(true);
+            onFocus?.(event);
+          }}
+          onBlur={event => {
+            setIsFocused(false);
+            onBlur?.(event);
+          }}
+          style={[styles.input, showClear && styles.inputWithClear, style]}
+          placeholderTextColor={COLORS.textMuted}
+        />
+        {showClear && onClear ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={clearAccessibilityLabel ?? `Clear ${label}`}
+            hitSlop={8}
+            onPress={onClear}
+            style={({ pressed }) => [
+              styles.clearButton,
+              pressed && styles.clearButtonPressed,
+            ]}
+          >
+            <Icon name="x" size={14} color={COLORS.textSecondary} />
+          </Pressable>
+        ) : null}
+      </View>
       {error ? (
         <Text accessibilityRole="alert" style={styles.error}>
           {error}
@@ -75,15 +100,38 @@ const styles = StyleSheet.create({
   label: {
     ...TYPOGRAPHY.subheading,
   },
-  input: {
+  inputWrap: {
     minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.surface,
+  },
+  input: {
+    flex: 1,
+    minHeight: 52,
     paddingHorizontal: SPACING.lg,
     color: COLORS.textPrimary,
     fontSize: 16,
+  },
+  inputWithClear: {
+    paddingRight: SPACING.xs,
+  },
+  clearButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    marginRight: SPACING.sm + 2,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearButtonPressed: {
+    opacity: 0.72,
   },
   inputError: {
     borderColor: COLORS.danger,

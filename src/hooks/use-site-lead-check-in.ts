@@ -34,6 +34,8 @@ import { useNow } from './use-now';
 import { useSiteAttendance } from './use-site-attendance';
 
 const ATTENDANCE_REFRESH_MS = 15_000;
+const MIN_SEARCH_PREVIEW_CHARS = 2;
+const MAX_SEARCH_PREVIEW_ITEMS = 5;
 
 export interface UseSiteLeadCheckInOptions {
   gateId?: string;
@@ -68,6 +70,8 @@ export interface SiteLeadCheckInController {
   pageSize: number;
   candidates: SiteLeadWorkerCandidate[];
   filteredCandidates: SiteLeadWorkerCandidate[];
+  quickSearchMatches: SiteLeadWorkerCandidate[];
+  isShortSearchQuery: boolean;
   totalMatches: number;
   hasMore: boolean;
   isSearching: boolean;
@@ -75,6 +79,9 @@ export interface SiteLeadCheckInController {
   loadMore: () => void;
   retrySearch: () => void;
   selectedWorker: SiteLeadWorkerCandidate | null;
+  selectedWorkerSyncStatus: SiteLeadSyncStatus;
+  lastScanNotice: string | null;
+  clearScanNotice: () => void;
   selectWorker: (worker: SiteLeadWorkerCandidate) => void;
   clearSelection: () => void;
   scanError: string | null;
@@ -157,6 +164,7 @@ export function useSiteLeadCheckIn(
   const [syntheticWorker, setSyntheticWorker] =
     useState<SiteLeadWorkerCandidate | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [lastScanNotice, setLastScanNotice] = useState<string | null>(null);
   const [conflict, setConflict] = useState<SiteLeadConflictState | null>(null);
   const [feedback, setFeedback] = useState<SiteLeadActionFeedback | null>(null);
   const [submittingAction, setSubmittingAction] =
@@ -168,15 +176,23 @@ export function useSiteLeadCheckIn(
   const isRetryingRef = useRef(false);
 
   const debouncedQuery = useDebouncedValue(query, searchDebounceMs);
+  const trimmedQuery = query.trim();
+  const trimmedDebouncedQuery = debouncedQuery.trim();
+  const isShortSearchQuery =
+    trimmedQuery.length > 0 && trimmedQuery.length < MIN_SEARCH_PREVIEW_CHARS;
+  const effectiveSearchQuery =
+    trimmedDebouncedQuery.length >= MIN_SEARCH_PREVIEW_CHARS
+      ? trimmedDebouncedQuery
+      : '';
 
   const localSearchPage = useMemo(
     () =>
       querySiteLeadWorkers(candidates, {
-        query: debouncedQuery,
+        query: effectiveSearchQuery,
         page,
         pageSize,
       }),
-    [candidates, debouncedQuery, page, pageSize],
+    [candidates, effectiveSearchQuery, page, pageSize],
   );
 
   useEffect(() => {
@@ -192,7 +208,7 @@ export function useSiteLeadCheckIn(
 
     Promise.resolve(
       searchAdapter({
-        query: debouncedQuery,
+        query: effectiveSearchQuery,
         page,
         pageSize,
         siteId: APP_CONFIG.CURRENT_SITE_ID,
@@ -229,11 +245,18 @@ export function useSiteLeadCheckIn(
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, page, pageSize, searchAdapter, searchReloadNonce]);
+  }, [effectiveSearchQuery, page, pageSize, searchAdapter, searchReloadNonce]);
 
   const filteredCandidates = searchAdapter
     ? remoteItems
     : localSearchPage.items;
+  const quickSearchMatches = useMemo(
+    () =>
+      trimmedDebouncedQuery.length >= MIN_SEARCH_PREVIEW_CHARS
+        ? filteredCandidates.slice(0, MAX_SEARCH_PREVIEW_ITEMS)
+        : [],
+    [filteredCandidates, trimmedDebouncedQuery],
+  );
   const totalMatches = searchAdapter ? remoteTotal : localSearchPage.total;
   const hasMore = searchAdapter ? remoteHasMore : localSearchPage.hasMore;
 
@@ -251,6 +274,17 @@ export function useSiteLeadCheckIn(
       ? syntheticWorker
       : null;
   }, [candidates, selectedWorkerId, syntheticWorker]);
+
+  const selectedWorkerSyncStatus: SiteLeadSyncStatus = useMemo(() => {
+    if (!selectedWorker) {
+      return 'SYNCED';
+    }
+    return queuedActions.some(
+      item => item.entry.workerId === selectedWorker.workerId,
+    )
+      ? 'QUEUED_OFFLINE'
+      : 'SYNCED';
+  }, [queuedActions, selectedWorker]);
 
   const wasOnlineRef = useRef(isOnline);
   useEffect(() => {
@@ -294,6 +328,7 @@ export function useSiteLeadCheckIn(
     setSelectedWorkerId(worker.workerId);
     setSyntheticWorker(worker);
     setScanError(null);
+    setLastScanNotice(null);
     setConflict(null);
     setFeedback(null);
   }, []);
@@ -301,12 +336,17 @@ export function useSiteLeadCheckIn(
   const clearSelection = useCallback(() => {
     setSelectedWorkerId(null);
     setSyntheticWorker(null);
+    setLastScanNotice(null);
     setConflict(null);
     setFeedback(null);
   }, []);
 
   const clearScanError = useCallback(() => {
     setScanError(null);
+  }, []);
+
+  const clearScanNotice = useCallback(() => {
+    setLastScanNotice(null);
   }, []);
 
   const clearFeedback = useCallback(() => {
@@ -326,11 +366,17 @@ export function useSiteLeadCheckIn(
       );
       if (result.status === 'error') {
         setScanError(result.message);
+        setLastScanNotice(null);
         setConflict(null);
         return;
       }
 
       setScanError(null);
+      setLastScanNotice(
+        result.matchedBy === 'qr'
+          ? `QR matched · ${result.worker.name} (${result.worker.workerId})`
+          : `ID matched · ${result.worker.name} (${result.worker.badgeId})`,
+      );
       setConflict(null);
       setFeedback(null);
       setManualIdState('');
@@ -503,6 +549,8 @@ export function useSiteLeadCheckIn(
     pageSize,
     candidates,
     filteredCandidates,
+    quickSearchMatches,
+    isShortSearchQuery,
     totalMatches,
     hasMore,
     isSearching,
@@ -510,6 +558,9 @@ export function useSiteLeadCheckIn(
     loadMore,
     retrySearch,
     selectedWorker,
+    selectedWorkerSyncStatus,
+    lastScanNotice,
+    clearScanNotice,
     selectWorker,
     clearSelection,
     scanError,

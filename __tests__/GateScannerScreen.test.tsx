@@ -546,99 +546,40 @@ describe('GateScannerScreen', () => {
     expect(activityCard().getByText('And 3 more')).toBeTruthy();
   });
 
-  describe('manual check-in', () => {
-    const openSheet = async () => {
-      await render(
-        <GateScannerScreen isActiveTab onOpenActivityLog={jest.fn()} />,
-      );
-      await fireEvent.press(
-        screen.getByRole('button', { name: 'Manual check-in' }),
-      );
-      // The roster loads from the database.
-      await waitFor(() => {
-        expect(
-          screen.getByRole('button', { name: 'Check in Priya Nair' }),
-        ).toBeTruthy();
-      });
-    };
-    const search = (text: string) =>
-      fireEvent.changeText(
-        screen.getByLabelText('Find a worker or visitor'),
-        text,
-      );
-
-    test('finds a worker, checks them in and out, and shows the result', async () => {
-      await openSheet();
-      expect(lastCameraProps.isActive).toBe(false);
-      await search('priya');
-      expect(
-        screen.queryByRole('button', { name: 'Check in Maya Silva' }),
-      ).toBeNull();
-      await fireEvent.press(
-        screen.getByRole('button', { name: 'Check in Priya Nair' }),
-      );
-
-      expect(screen.queryByTestId('manual-check-in-sheet')).toBeNull();
-      expect(lastCameraProps.isActive).toBe(true);
-      expect(screen.getByText('CHECKED IN')).toBeTruthy();
-      expect(screen.getByRole('tab', { name: 'Today active, 1' })).toBeTruthy();
-      expect(mockShareAttendanceEntry).toHaveBeenCalledWith(
-        useGateStore.getState().activityLog[0],
-      );
-
-      await fireEvent.press(
-        screen.getByRole('button', { name: 'Manual check-in' }),
-      );
-      await search('w004');
-      await fireEvent.press(
-        screen.getByRole('button', { name: 'Check out Priya Nair' }),
-      );
-      expect(screen.getByText('CHECKED OUT')).toBeTruthy();
-      expect(screen.getByRole('tab', { name: 'Today active, 0' })).toBeTruthy();
-      expect(
-        useGateStore.getState().activityLog.map(entry => entry.action),
-      ).toEqual(['CHECK_OUT', 'CHECK_IN']);
-      expect(mockShareAttendanceEntry).toHaveBeenCalledTimes(2);
-    });
-
-    test('applies the same site rule as a QR scan', async () => {
-      await openSheet();
-      await search('liam');
-      await fireEvent.press(
-        screen.getByRole('button', { name: 'Check in Liam Fernando' }),
-      );
-      expect(screen.getByText('DENIED')).toBeTruthy();
-      expect(
-        screen.getByText('Wrong site. Expected SITE-1, got SITE-2.'),
-      ).toBeTruthy();
-      expect(useGateStore.getState().activityLog).toHaveLength(0);
-    });
-
-    test('never records the opposite action if another phone was first', async () => {
-      await openSheet();
-      const staleButton = screen.getByRole('button', {
-        name: 'Check in Priya Nair',
-      });
-      // Both land before the button can redraw as "Check out".
-      await act(async () => {
-        useGateStore
-          .getState()
-          .recordAccessScan(createQrPassPayload('W004', 'SITE-1'));
-        staleButton.props.onClick({ stopPropagation: jest.fn() });
-      });
-      expect(useGateStore.getState().activityLog).toHaveLength(1);
-      expect(screen.getByText('Already checked in.')).toBeTruthy();
-    });
-
-    test('is not offered during an evacuation', async () => {
+  describe('Site Lead mode consolidation (no duplicate manual check-in)', () => {
+    test('does not render standalone Manual check-in and opens Site Lead mode instead', async () => {
+      const onOpenSiteLeadMode = jest.fn();
       await render(
         <GateScannerScreen
           isActiveTab
           onOpenActivityLog={jest.fn()}
+          onOpenSiteLeadMode={onOpenSiteLeadMode}
+        />,
+      );
+
+      expect(screen.queryByText('Manual check-in')).toBeNull();
+      expect(screen.queryByTestId('manual-check-in-sheet')).toBeNull();
+
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Site Lead mode' }),
+      );
+      expect(onOpenSiteLeadMode).toHaveBeenCalledTimes(1);
+    });
+
+    test('hides Site Lead mode during an active evacuation and keeps Manual mark safe', async () => {
+      await render(
+        <GateScannerScreen
+          isActiveTab
+          onOpenActivityLog={jest.fn()}
+          onOpenSiteLeadMode={jest.fn()}
           isEvacuationActive
         />,
       );
       expect(screen.queryByText('Manual check-in')).toBeNull();
+      expect(screen.queryByText('Site Lead mode')).toBeNull();
+      expect(
+        screen.getByRole('button', { name: 'Manual mark safe' }),
+      ).toBeTruthy();
     });
   });
 

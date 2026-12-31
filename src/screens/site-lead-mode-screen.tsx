@@ -13,6 +13,7 @@ import { AppButton } from '../components/app-button';
 import { AppTextInput } from '../components/app-text-input';
 import { CustomCard } from '../components/custom-card';
 import { Icon } from '../components/icon';
+import { SiteLeadSearchPreview } from '../components/site-lead-search-preview';
 import {
   getSiteLeadWorkerItemLayout,
   SiteLeadWorkerRow,
@@ -21,7 +22,13 @@ import {
 import { SiteLeadWorkerSummaryCard } from '../components/site-lead-worker-summary-card';
 import { VisitorQrScannerCard } from '../components/visitor-qr-scanner-card';
 import { APP_CONFIG } from '../constants/config';
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import {
+  CARD_SHADOW,
+  COLORS,
+  RADIUS,
+  SPACING,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useRenderProfiler } from '../hooks/use-render-profiler';
 import { useSiteLeadCheckIn } from '../hooks/use-site-lead-check-in';
 import { useTabletLandscapeLock } from '../hooks/use-tablet-landscape-lock';
@@ -81,6 +88,8 @@ export function SiteLeadModeScreen({
     setQuery,
     clearQuery,
     filteredCandidates,
+    quickSearchMatches,
+    isShortSearchQuery,
     totalMatches,
     hasMore,
     isSearching,
@@ -88,6 +97,9 @@ export function SiteLeadModeScreen({
     loadMore,
     retrySearch,
     selectedWorker,
+    selectedWorkerSyncStatus,
+    lastScanNotice,
+    clearScanNotice,
     selectWorker,
     clearSelection,
     scanError,
@@ -219,6 +231,8 @@ export function SiteLeadModeScreen({
               placeholder="e.g. W001 or BADGE-W001"
               value={manualId}
               onChangeText={setManualId}
+              onClear={() => setManualId('')}
+              clearAccessibilityLabel="Clear worker ID"
               autoCapitalize="characters"
               autoCorrect={false}
               returnKeyType="search"
@@ -246,30 +260,32 @@ export function SiteLeadModeScreen({
         <Text style={styles.sectionEyebrow}>
           WORKER SEARCH ({totalMatches})
         </Text>
-        {query.trim().length > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Clear search"
-            onPress={clearQuery}
-            style={({ pressed }) => [
-              styles.inlineLink,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.inlineLinkText}>Clear</Text>
-          </Pressable>
-        ) : null}
       </View>
 
       <AppTextInput
         label="Search worker"
-        placeholder="Name, worker ID, badge, or role"
+        placeholder="Type 2+ chars: name, W001, or BADGE-W005"
         value={query}
         onChangeText={setQuery}
+        onClear={clearQuery}
+        clearAccessibilityLabel="Clear search"
+        helperText={
+          isShortSearchQuery
+            ? 'Type at least 2 characters for instant worker matches.'
+            : undefined
+        }
         autoCapitalize="none"
         autoCorrect={false}
         testID="site-lead-search-input"
       />
+
+      {quickSearchMatches.length > 0 ? (
+        <SiteLeadSearchPreview
+          matches={quickSearchMatches}
+          selectedWorkerId={selectedWorkerId}
+          onSelect={selectWorker}
+        />
+      ) : null}
     </CustomCard>
   );
 
@@ -339,9 +355,37 @@ export function SiteLeadModeScreen({
         </CustomCard>
       ) : null}
 
+      {lastScanNotice ? (
+        <View
+          style={styles.scanNoticeCard}
+          testID="site-lead-scan-match-notice"
+        >
+          <View style={styles.scanNoticeIcon} accessible={false}>
+            <Icon name="check" size={16} color={COLORS.successDark} />
+          </View>
+          <View style={styles.scanNoticeBody}>
+            <Text style={styles.scanNoticeEyebrow}>MATCHED WORKER</Text>
+            <Text style={styles.scanNoticeText}>{lastScanNotice}</Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss match notice"
+            hitSlop={8}
+            onPress={clearScanNotice}
+            style={({ pressed }) => [
+              styles.iconCloseButton,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Icon name="x" size={15} color={COLORS.successDark} />
+          </Pressable>
+        </View>
+      ) : null}
+
       <SiteLeadWorkerSummaryCard
         worker={selectedWorker}
         gateId={activeGateId}
+        syncStatus={selectedWorkerSyncStatus}
         isSubmitting={isSubmitting}
         submittingAction={submittingAction}
         onCheckIn={handleCheckIn}
@@ -424,13 +468,14 @@ export function SiteLeadModeScreen({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Dismiss notification"
+              hitSlop={8}
               onPress={clearFeedback}
               style={({ pressed }) => [
-                styles.inlineLink,
+                styles.iconCloseButton,
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.inlineLinkText}>Dismiss</Text>
+              <Icon name="x" size={15} color={COLORS.textSecondary} />
             </Pressable>
           </View>
           <Text style={styles.feedbackMessage}>{feedback.message}</Text>
@@ -773,6 +818,56 @@ const styles = StyleSheet.create({
   errorMessage: {
     ...TYPOGRAPHY.caption,
     color: COLORS.dangerDeep,
+  },
+  iconCloseButton: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  scanNoticeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    paddingHorizontal: SPACING.md + 2,
+    paddingVertical: SPACING.md,
+    borderRadius: RADIUS.lg,
+    backgroundColor: COLORS.successLight,
+    borderWidth: 1,
+    borderColor: COLORS.successBorder,
+    ...CARD_SHADOW,
+  },
+  scanNoticeIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.successBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  scanNoticeBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  scanNoticeEyebrow: {
+    ...TYPOGRAPHY.overline,
+    fontSize: 10,
+    color: COLORS.successDark,
+    letterSpacing: 1,
+  },
+  scanNoticeText: {
+    ...TYPOGRAPHY.subheading,
+    fontSize: 14,
+    color: COLORS.textPrimary,
   },
   conflictCard: {
     gap: SPACING.sm,

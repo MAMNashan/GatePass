@@ -2,13 +2,14 @@ import React, { memo, useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { SiteLeadWorkerCandidate } from '../types/site-lead';
+import { getInitials } from '../utils/get-initials';
 import { Icon } from './icon';
 import {
   formatSiteLeadStatusLabel,
-  getSiteLeadStatusColor,
+  getSiteLeadStatusBadgeColors,
 } from './site-lead-worker-summary-card';
 
-export const SITE_LEAD_WORKER_ROW_HEIGHT = 68;
+export const SITE_LEAD_WORKER_ROW_HEIGHT = 74;
 export const SITE_LEAD_WORKER_ROW_GAP = 8;
 export const SITE_LEAD_WORKER_ROW_STRIDE =
   SITE_LEAD_WORKER_ROW_HEIGHT + SITE_LEAD_WORKER_ROW_GAP;
@@ -31,11 +32,11 @@ export function getSiteLeadWorkerItemLayout(
   };
 }
 
-/** Constant-height separator matching `SITE_LEAD_WORKER_ROW_GAP`. */
 function SiteLeadWorkerRowSeparatorBase() {
   return <View style={styles.separator} />;
 }
 
+/** Constant-height separator matching `SITE_LEAD_WORKER_ROW_GAP`. */
 export const SiteLeadWorkerRowSeparator = memo(SiteLeadWorkerRowSeparatorBase);
 
 function areRowPropsEqual(
@@ -49,14 +50,15 @@ function areRowPropsEqual(
     prev.worker.name === next.worker.name &&
     prev.worker.badgeId === next.worker.badgeId &&
     prev.worker.role === next.worker.role &&
+    prev.worker.siteId === next.worker.siteId &&
     prev.worker.attendanceStatus === next.worker.attendanceStatus &&
     prev.worker.lastEventAt === next.worker.lastEventAt
   );
 }
 
 /**
- * Memoized fixed-height worker list row tuned for 1,000+ Site Lead records.
- * Re-renders only when selection state or this worker's fields change.
+ * Memoized fixed-height worker directory row tuned for 1,000+ Site Lead records.
+ * Left-aligned initials avatar, clean identity hierarchy, and crisp status pill.
  */
 function SiteLeadWorkerRowBase({
   worker,
@@ -64,7 +66,8 @@ function SiteLeadWorkerRowBase({
   onSelect,
 }: SiteLeadWorkerRowProps) {
   const statusLabel = formatSiteLeadStatusLabel(worker.attendanceStatus);
-  const statusColor = getSiteLeadStatusColor(worker.attendanceStatus);
+  const statusColors = getSiteLeadStatusBadgeColors(worker.attendanceStatus);
+  const initials = getInitials(worker.name) || '?';
 
   const handlePress = useCallback(() => {
     onSelect(worker);
@@ -82,18 +85,38 @@ function SiteLeadWorkerRowBase({
         pressed && styles.pressed,
       ]}
     >
+      <View
+        style={[styles.avatar, { borderColor: statusColors.border }]}
+        accessible={false}
+      >
+        <Text style={styles.avatarText} allowFontScaling={false}>
+          {initials}
+        </Text>
+      </View>
+
       <View style={styles.info}>
         <Text style={styles.name} numberOfLines={1}>
           {worker.name}
         </Text>
         <Text style={styles.meta} numberOfLines={1}>
-          {worker.workerId} · {worker.badgeId} · {worker.role}
+          {worker.workerId} · {worker.siteId} · {worker.role}
         </Text>
       </View>
+
       <View style={styles.right}>
-        <Text style={[styles.statusText, { color: statusColor }]}>
-          {statusLabel}
-        </Text>
+        <View
+          style={[
+            styles.statusPill,
+            {
+              backgroundColor: statusColors.background,
+              borderColor: statusColors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.statusText, { color: statusColors.text }]}>
+            {statusLabel}
+          </Text>
+        </View>
         <Icon name="chevronRight" size={16} color={COLORS.textMuted} />
       </View>
     </Pressable>
@@ -107,10 +130,9 @@ const styles = StyleSheet.create({
     height: SITE_LEAD_WORKER_ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.md,
-    borderRadius: RADIUS.md,
+    gap: SPACING.md,
+    paddingHorizontal: SPACING.md + 2,
+    borderRadius: RADIUS.lg,
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surface,
@@ -118,6 +140,20 @@ const styles = StyleSheet.create({
   rowSelected: {
     borderColor: COLORS.primary,
     backgroundColor: COLORS.primaryLight,
+  },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    backgroundColor: COLORS.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.brandNavy,
   },
   info: {
     flex: 1,
@@ -135,10 +171,17 @@ const styles = StyleSheet.create({
   right: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.xs,
+    gap: SPACING.xs + 2,
+    flexShrink: 0,
+  },
+  statusPill: {
+    paddingHorizontal: SPACING.sm + 2,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
   },
   statusText: {
-    ...TYPOGRAPHY.label,
+    fontSize: 11,
     fontWeight: '700',
   },
   separator: {

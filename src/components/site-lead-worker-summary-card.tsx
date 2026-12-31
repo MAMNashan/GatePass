@@ -1,13 +1,21 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { APP_CONFIG } from '../constants/config';
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import {
+  CARD_SHADOW,
+  COLORS,
+  RADIUS,
+  SPACING,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { AttendanceAction } from '../types/gatepass';
 import {
   SiteLeadAttendanceStatus,
+  SiteLeadSyncStatus,
   SiteLeadWorkerCandidate,
 } from '../types/site-lead';
 import { formatDateTime } from '../utils/date-formatter';
+import { getInitials } from '../utils/get-initials';
 import { AppButton } from './app-button';
 import { CustomCard } from './custom-card';
 import { Icon } from './icon';
@@ -15,6 +23,7 @@ import { Icon } from './icon';
 interface SiteLeadWorkerSummaryCardProps {
   worker: SiteLeadWorkerCandidate | null;
   gateId: string;
+  syncStatus?: SiteLeadSyncStatus;
   isSubmitting: boolean;
   submittingAction: AttendanceAction | null;
   onCheckIn: () => void;
@@ -41,18 +50,43 @@ export function getSiteLeadStatusColor(
     return COLORS.successDark;
   }
   if (status === 'OUT') {
-    return COLORS.textSecondary;
+    return COLORS.primaryPressed;
   }
   return COLORS.textMuted;
 }
 
+export function getSiteLeadStatusBadgeColors(
+  status: SiteLeadAttendanceStatus,
+): { background: string; border: string; text: string } {
+  if (status === 'IN') {
+    return {
+      background: COLORS.successLight,
+      border: COLORS.successBorder,
+      text: COLORS.successDark,
+    };
+  }
+  if (status === 'OUT') {
+    return {
+      background: COLORS.primaryLight,
+      border: COLORS.primaryBorder,
+      text: COLORS.primaryPressed,
+    };
+  }
+  return {
+    background: COLORS.surfaceAlt,
+    border: COLORS.border,
+    text: COLORS.textSecondary,
+  };
+}
+
 /**
- * Displays the matched worker's identity, role, current check-in/out status,
- * last timestamp, status warning hint, and explicit Check-In / Check-Out CTAs.
+ * Elevated Worker Summary & Action card displaying profile initials, role,
+ * crisp status pill, sync state, 3-column metadata strip, and explicit CTAs.
  */
 export function SiteLeadWorkerSummaryCard({
   worker,
   gateId,
+  syncStatus = 'SYNCED',
   isSubmitting,
   submittingAction,
   onCheckIn,
@@ -61,6 +95,10 @@ export function SiteLeadWorkerSummaryCard({
 }: SiteLeadWorkerSummaryCardProps) {
   const isCheckedIn = worker?.attendanceStatus === 'IN';
   const isCheckedOut = worker?.attendanceStatus === 'OUT';
+  const statusColors = worker
+    ? getSiteLeadStatusBadgeColors(worker.attendanceStatus)
+    : null;
+  const isPendingSync = syncStatus === 'QUEUED_OFFLINE';
 
   return (
     <CustomCard style={styles.card} testID="site-lead-selected-worker">
@@ -70,59 +108,96 @@ export function SiteLeadWorkerSummaryCard({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Clear selected worker"
+            hitSlop={8}
             onPress={onClear}
             style={({ pressed }) => [
-              styles.inlineLink,
+              styles.closeIconButton,
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.inlineLinkText}>Clear</Text>
+            <Icon name="x" size={16} color={COLORS.textSecondary} />
           </Pressable>
         ) : null}
       </View>
 
-      {worker ? (
+      {worker && statusColors ? (
         <View style={styles.body}>
           <View style={styles.identityRow}>
+            <View
+              style={[styles.avatar, { borderColor: statusColors.border }]}
+              accessible={false}
+            >
+              <Text style={styles.avatarText} allowFontScaling={false}>
+                {getInitials(worker.name) || '?'}
+              </Text>
+            </View>
+
             <View style={styles.identityText}>
-              <Text style={styles.workerName}>{worker.name}</Text>
-              <Text style={styles.workerIds}>
+              <Text style={styles.workerName} numberOfLines={2}>
+                {worker.name}
+              </Text>
+              <Text style={styles.workerIds} numberOfLines={1}>
                 {worker.workerId} · {worker.badgeId}
               </Text>
-              <Text style={styles.workerRole} testID="site-lead-worker-role">
+              <Text
+                style={styles.workerRole}
+                testID="site-lead-worker-role"
+                numberOfLines={1}
+              >
                 {worker.role}
               </Text>
             </View>
+
             <View style={styles.statusColumn}>
-              <Text style={styles.detailLabel}>Status</Text>
-              <Text
-                testID="site-lead-worker-status"
+              <View
                 style={[
-                  styles.statusValue,
-                  { color: getSiteLeadStatusColor(worker.attendanceStatus) },
+                  styles.statusBadge,
+                  {
+                    backgroundColor: statusColors.background,
+                    borderColor: statusColors.border,
+                  },
                 ]}
               >
-                {formatSiteLeadStatusLabel(worker.attendanceStatus)}
+                <Text
+                  testID="site-lead-worker-status"
+                  style={[styles.statusValue, { color: statusColors.text }]}
+                >
+                  {formatSiteLeadStatusLabel(worker.attendanceStatus)}
+                </Text>
+              </View>
+              <Text
+                testID="site-lead-worker-sync-badge"
+                style={[
+                  styles.syncBadgeText,
+                  isPendingSync ? styles.syncPending : styles.syncSynced,
+                ]}
+              >
+                {isPendingSync ? 'Pending sync' : 'Synced'}
               </Text>
             </View>
           </View>
 
-          <View style={styles.detailGrid}>
-            <View style={styles.detailCell}>
+          <View style={styles.metaStrip}>
+            <View style={styles.metaCell}>
               <Text style={styles.detailLabel}>Site</Text>
-              <Text style={styles.detailValue}>
+              <Text style={styles.detailValue} numberOfLines={1}>
                 {worker.siteId || APP_CONFIG.CURRENT_SITE_ID}
               </Text>
             </View>
-            <View style={styles.detailCell}>
+            <View style={styles.metaDivider} accessible={false} />
+            <View style={styles.metaCell}>
               <Text style={styles.detailLabel}>Gate</Text>
-              <Text style={styles.detailValue}>{gateId}</Text>
+              <Text style={styles.detailValue} numberOfLines={1}>
+                {gateId}
+              </Text>
             </View>
-            <View style={styles.detailCell}>
+            <View style={styles.metaDivider} accessible={false} />
+            <View style={[styles.metaCell, styles.metaCellWide]}>
               <Text style={styles.detailLabel}>Last Activity</Text>
               <Text
                 style={styles.detailValue}
                 testID="site-lead-worker-last-timestamp"
+                numberOfLines={1}
               >
                 {worker.lastEventAt !== null
                   ? formatDateTime(worker.lastEventAt)
@@ -169,11 +244,13 @@ export function SiteLeadWorkerSummaryCard({
         </View>
       ) : (
         <View style={styles.emptySelection}>
-          <Icon name="user" size={26} color={COLORS.textMuted} />
+          <View style={styles.emptyIconCircle}>
+            <Icon name="user" size={24} color={COLORS.primary} />
+          </View>
           <Text style={styles.emptyTitle}>Select or scan a worker</Text>
           <Text style={styles.emptySubtitle}>
-            Scan a worker QR pass or badge, enter an ID manually, or pick a
-            worker from search to check them in or out.
+            Scan a worker QR pass or badge, enter an ID manually, or search by 2
+            or more characters to check a worker in or out.
           </Text>
         </View>
       )}
@@ -184,6 +261,10 @@ export function SiteLeadWorkerSummaryCard({
 const styles = StyleSheet.create({
   card: {
     gap: SPACING.md,
+    borderRadius: RADIUS.xl,
+    borderColor: COLORS.border,
+    padding: SPACING.lg + 2,
+    ...CARD_SHADOW,
   },
   headerRow: {
     flexDirection: 'row',
@@ -196,14 +277,15 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     letterSpacing: 1.1,
   },
-  inlineLink: {
-    paddingHorizontal: SPACING.xs,
-    paddingVertical: SPACING.xs,
-  },
-  inlineLinkText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.primary,
-    fontWeight: '700',
+  closeIconButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   body: {
     gap: SPACING.md,
@@ -211,8 +293,21 @@ const styles = StyleSheet.create({
   identityRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    justifyContent: 'space-between',
     gap: SPACING.md,
+  },
+  avatar: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 2,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: COLORS.brandNavy,
   },
   identityText: {
     flex: 1,
@@ -226,6 +321,7 @@ const styles = StyleSheet.create({
   workerIds: {
     ...TYPOGRAPHY.caption,
     color: COLORS.textSecondary,
+    fontVariant: ['tabular-nums'],
   },
   workerRole: {
     ...TYPOGRAPHY.caption,
@@ -235,34 +331,63 @@ const styles = StyleSheet.create({
   },
   statusColumn: {
     alignItems: 'flex-end',
-    gap: 2,
+    gap: 4,
+    flexShrink: 0,
+  },
+  statusBadge: {
+    paddingHorizontal: SPACING.sm + 2,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
   },
   statusValue: {
-    ...TYPOGRAPHY.subheading,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '700',
   },
-  detailGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.md,
-    paddingVertical: SPACING.sm,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: COLORS.border,
+  syncBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
-  detailCell: {
-    minWidth: 96,
-    flex: 1,
-    gap: 2,
-  },
-  detailLabel: {
-    ...TYPOGRAPHY.caption,
+  syncSynced: {
     color: COLORS.textMuted,
   },
+  syncPending: {
+    color: COLORS.warning,
+  },
+  metaStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: SPACING.sm + 2,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: SPACING.sm,
+  },
+  metaCell: {
+    flex: 0.9,
+    minWidth: 0,
+    gap: 2,
+  },
+  metaCellWide: {
+    flex: 1.4,
+  },
+  metaDivider: {
+    width: 1,
+    alignSelf: 'stretch',
+    backgroundColor: COLORS.border,
+  },
+  detailLabel: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    fontWeight: '600',
+  },
   detailValue: {
-    ...TYPOGRAPHY.label,
+    fontSize: 13,
     color: COLORS.textPrimary,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   statusHintRow: {
     flexDirection: 'row',
@@ -281,7 +406,7 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: 'row',
-    gap: SPACING.sm,
+    gap: SPACING.sm + 2,
   },
   flexButton: {
     flex: 1,
@@ -291,6 +416,14 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.xl,
     paddingHorizontal: SPACING.md,
     gap: SPACING.sm,
+  },
+  emptyIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   emptyTitle: {
     ...TYPOGRAPHY.subheading,
@@ -303,6 +436,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   pressed: {
-    opacity: 0.78,
+    opacity: 0.72,
   },
 });

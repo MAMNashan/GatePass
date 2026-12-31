@@ -14,7 +14,6 @@ import { CustomCard } from '../components/custom-card';
 import { EvacuationEndedCard } from '../components/evacuation-ended-card';
 import { EvacuationHeadcountCard } from '../components/evacuation-headcount-card';
 import { Icon } from '../components/icon';
-import { ManualCheckInSheet } from '../components/manual-check-in-sheet';
 import { ManualMarkSafeSheet } from '../components/manual-mark-safe-sheet';
 import { MarkedSafeList } from '../components/marked-safe-list';
 import { PracticeTriggersCard } from '../components/practice-triggers-card';
@@ -72,7 +71,6 @@ export function GateScannerScreen({
     handleOpenSettings,
     handleScanAgain,
     dismissFeedback,
-    submitManualCheck,
     submitManualSafe,
     simulateValidScan,
     simulateExpiredScan,
@@ -272,7 +270,7 @@ export function GateScannerScreen({
               <Text style={styles.panelText}>
                 Live scanning needs a physical iPhone. The Simulator has no
                 camera, so use{' '}
-                {isEvacuationActive ? 'Manual mark safe' : 'Manual check-in'} or
+                {isEvacuationActive ? 'Manual mark safe' : 'Site Lead mode'} or
                 the practice triggers below.
               </Text>
             </View>
@@ -290,26 +288,23 @@ export function GateScannerScreen({
           )}
         </View>
 
-        <View style={styles.actionRow}>
+        {isEvacuationActive ? (
           <AppButton
-            label={isEvacuationActive ? 'Manual mark safe' : 'Manual check-in'}
-            icon={isEvacuationActive ? 'shield' : 'user'}
+            label="Manual mark safe"
+            icon="shield"
             variant="outline"
             size="md"
             onPress={openManualSheet}
-            style={styles.flex}
           />
-          {!isEvacuationActive && onOpenSiteLeadMode ? (
-            <AppButton
-              label="Site Lead mode"
-              icon="listChecks"
-              variant="secondary"
-              size="md"
-              onPress={onOpenSiteLeadMode}
-              style={styles.flex}
-            />
-          ) : null}
-        </View>
+        ) : onOpenSiteLeadMode ? (
+          <AppButton
+            label="Site Lead mode"
+            icon="listChecks"
+            variant="secondary"
+            size="md"
+            onPress={onOpenSiteLeadMode}
+          />
+        ) : null}
 
         {isEvacuationActive ? (
           <>
@@ -363,15 +358,6 @@ export function GateScannerScreen({
         onViewWorker={selectWorker}
         onClose={closeDetails}
       />
-      <ManualCheckInSheet
-        visible={isManualSheetOpen && !isEvacuationActive}
-        workers={knownWorkers}
-        onClose={closeManualSheet}
-        onSubmit={(worker, action) => {
-          closeManualSheet();
-          submitManualCheck(worker, action);
-        }}
-      />
 
       <ManualMarkSafeSheet
         isSearchOpen={isManualSheetOpen && isEvacuationActive}
@@ -421,10 +407,6 @@ const styles = StyleSheet.create({
   },
   flex: {
     flex: 1,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
   },
   viewfinder: {
     borderRadius: RADIUS.xl,

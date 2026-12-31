@@ -27,6 +27,7 @@ import { APP_CONFIG } from '../src/constants/config';
 import { ensureDatabaseSeeded, resetDatabaseForTests } from '../src/db';
 import { SiteLeadModeScreen } from '../src/screens/site-lead-mode-screen';
 import { useGateStore } from '../src/store/use-gate-store';
+import { useNotificationStore } from '../src/store/use-notification-store';
 import { useSiteLeadStore } from '../src/store/use-site-lead-store';
 import {
   SiteLeadAttendanceApiResponse,
@@ -191,6 +192,7 @@ describe('site-lead-attendance-service', () => {
       storageError: null,
     });
     useSiteLeadStore.getState().resetSiteLeadQueue();
+    useNotificationStore.getState().clearAllNotifications();
   });
 
   afterEach(() => {
@@ -556,6 +558,7 @@ describe('SiteLeadModeScreen', () => {
       storageError: null,
     });
     useSiteLeadStore.getState().resetSiteLeadQueue();
+    useNotificationStore.getState().clearAllNotifications();
   });
 
   afterEach(() => {
@@ -817,6 +820,78 @@ describe('SiteLeadModeScreen', () => {
     });
     await waitFor(() => {
       expect(useSiteLeadStore.getState().queuedActions).toHaveLength(0);
+    });
+  });
+
+  test('surfaces instant 2-character search preview, populates worker summary, and dispatches attendance notification', async () => {
+    jest
+      .spyOn(apiClient, 'post')
+      .mockImplementation(async (_url, payload) => {
+        const body = payload as {
+          workerId: string;
+          action: 'CHECK_IN' | 'CHECK_OUT';
+        };
+        return buildMockApiResponse(body.workerId, body.action);
+      });
+
+    render(<SiteLeadModeScreen searchDebounceMs={0} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Select Alex Perera/u }),
+      ).toBeTruthy();
+    });
+    // Row index numbers (#1, #2, ...) are removed so avatars align cleanly on the left.
+    expect(screen.queryByText('#1')).toBeNull();
+
+    // 1 character shows helper prompt without opening instant preview; inline X clears input.
+    fireEvent.changeText(screen.getByTestId('site-lead-search-input'), 'p');
+    expect(
+      screen.getByText('Type at least 2 characters for instant worker matches.'),
+    ).toBeTruthy();
+    expect(screen.queryByTestId('site-lead-search-preview')).toBeNull();
+    fireEvent.press(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByTestId('site-lead-search-input').props.value).toBe('');
+
+    // 2 characters surfaces instant quick-pick matches with avatar + status pill.
+    fireEvent.changeText(screen.getByTestId('site-lead-search-input'), 'pr');
+    await waitFor(() => {
+      expect(screen.getByTestId('site-lead-search-preview')).toBeTruthy();
+    });
+
+    fireEvent.press(
+      within(screen.getByTestId('site-lead-search-preview')).getByRole(
+        'button',
+        { name: /Quick pick Priya Nair/u },
+      ),
+    );
+
+    const selected = within(screen.getByTestId('site-lead-selected-worker'));
+    expect(selected.getByText('Priya Nair')).toBeTruthy();
+    expect(
+      screen.getByTestId('site-lead-worker-sync-badge').props.children,
+    ).toBe('Synced');
+    // Icon-only close button replaces text "Clear" on summary header.
+    expect(
+      screen.getByRole('button', { name: 'Clear selected worker' }),
+    ).toBeTruthy();
+    expect(selected.queryByText('Clear')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Check In' }));
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('site-lead-worker-status').props.children).toBe(
+        'Checked In',
+      );
+    });
+
+    const notifications = useNotificationStore.getState().notifications;
+    expect(notifications[0]).toMatchObject({
+      workerId: 'W004',
+      title: 'Checked In',
+      action: 'CHECK_IN',
+      read: false,
     });
   });
 });
