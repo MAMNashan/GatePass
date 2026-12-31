@@ -710,22 +710,26 @@ describe('SiteLeadModeScreen', () => {
       screen.getByRole('button', { name: /Select Kavindi Dias/u }),
     ).toBeTruthy();
 
-    // Empty search shows empty state with 1-tap clear.
+    // Empty search shows empty state with 1-tap clear (after 250ms debounce).
     fireEvent.changeText(
       screen.getByTestId('site-lead-search-input'),
       'ZZZ-NO-MATCH',
     );
-    expect(screen.getByTestId('site-lead-search-empty')).toBeTruthy();
-    expect(screen.getByText('No matching workers found')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('site-lead-search-empty')).toBeTruthy();
+      expect(screen.getByText('No matching workers found')).toBeTruthy();
+    });
 
     fireEvent.press(
       within(screen.getByTestId('site-lead-search-empty')).getByRole('button', {
         name: 'Clear search',
       }),
     );
-    expect(
-      screen.getByRole('button', { name: /Select Alex Perera/u }),
-    ).toBeTruthy();
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Select Alex Perera/u }),
+      ).toBeTruthy();
+    });
   });
 
   test('supports pluggable W3-05 search adapter error and retry recovery', async () => {

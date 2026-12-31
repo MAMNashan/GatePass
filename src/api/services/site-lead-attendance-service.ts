@@ -2,7 +2,11 @@ import { APP_CONFIG } from '../../constants/config';
 import { findCachedProfileByWorkerId } from '../../db';
 import { useGateStore } from '../../store/use-gate-store';
 import { useSiteLeadStore } from '../../store/use-site-lead-store';
-import { AttendanceAction, AttendanceStatus } from '../../types/gatepass';
+import {
+  ActivityLogEntry,
+  AttendanceAction,
+  AttendanceStatus,
+} from '../../types/gatepass';
 import {
   SiteLeadAttendanceApiRequest,
   SiteLeadAttendanceApiResponse,
@@ -19,10 +23,12 @@ import { WorkerAttendanceSummary } from '../../utils/attendance-summary';
 import { validateQrCode } from '../../utils/qr-validator';
 import { mapApiError } from '../api-error';
 import { apiClient } from '../mocks/mock-api';
+import { getMockSiteLeadWorkers } from '../mocks/site-lead-workers-mock';
 import { shareAttendanceEntry } from './attendance-sync-service';
 
 export const SITE_LEAD_DEFAULT_GATE_ID = 'MAIN-GATE';
-export const SITE_LEAD_DEFAULT_PAGE_SIZE = 20;
+export const SITE_LEAD_DEFAULT_PAGE_SIZE = 25;
+export const SITE_LEAD_SEARCH_DEBOUNCE_MS = 250;
 
 const BADGE_PATTERN = /^[A-Za-z0-9_-]{2,40}$/;
 
@@ -103,6 +109,83 @@ export function buildSiteLeadCandidates(
   }));
 }
 
+/**
+ * Merges live roster candidates (`W001`..) with the deterministic 1,000+ mock
+ * worker directory (`W1001`..), guaranteeing zero duplicate `workerId`s and
+ * reflecting live check-in/out status for every worker.
+ */
+export function mergeSiteLeadWorkerDirectory(
+  rosterCandidates: readonly SiteLeadWorkerCandidate[],
+  attendanceByWorker: Readonly<Record<string, AttendanceStatus>>,
+  activityLog: readonly ActivityLogEntry[] = [],
+  mockDirectory: readonly SiteLeadWorkerCandidate[] = getMockSiteLeadWorkers(),
+): SiteLeadWorkerCandidate[] {
+  const seenIds = new Set<string>();
+  const merged: SiteLeadWorkerCandidate[] = [];
+
+  for (const candidate of rosterCandidates) {
+    const key = candidate.workerId.toUpperCase();
+    if (!seenIds.has(key)) {
+      seenIds.add(key);
+      merged.push(candidate);
+    }
+  }
+
+  // Index latest timestamp per worker in O(log) instead of O(N*M) scans.
+  const latestEventByWorker = new Map<string, number>();
+  for (const entry of activityLog) {
+    if (!latestEventByWorker.has(entry.workerId)) {
+      latestEventByWorker.set(entry.workerId, entry.timestamp);
+    }
+  }
+
+  for (const mockWorker of mockDirectory) {
+    const key = mockWorker.workerId.toUpperCase();
+    if (seenIds.has(key)) {
+      continue;
+    }
+    seenIds.add(key);
+
+    const liveStatus = attendanceByWorker[mockWorker.workerId];
+    const lastEventAt = latestEventByWorker.get(mockWorker.workerId) ?? null;
+
+    if (liveStatus === undefined && lastEventAt === null) {
+      // Reuse the immutable mock object reference to preserve React.memo hits.
+      merged.push(mockWorker);
+      continue;
+    }
+
+    merged.push({
+      ...mockWorker,
+      attendanceStatus:
+        liveStatus === 'CHECKED_IN'
+          ? 'IN'
+          : liveStatus === 'CHECKED_OUT'
+          ? 'OUT'
+          : mockWorker.attendanceStatus,
+      lastEventAt,
+    });
+  }
+
+  return merged;
+}
+
+/** Deduplicates a worker candidate list by `workerId`, keeping first occurrence. */
+export function deduplicateSiteLeadWorkers(
+  items: readonly SiteLeadWorkerCandidate[],
+): SiteLeadWorkerCandidate[] {
+  const seen = new Set<string>();
+  const unique: SiteLeadWorkerCandidate[] = [];
+  for (const item of items) {
+    const key = item.workerId.toUpperCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(item);
+    }
+  }
+  return unique;
+}
+
 /** Filters workers by name, worker ID, badge ID, role, or site ID. */
 export function searchSiteLeadWorkers(
   candidates: readonly SiteLeadWorkerCandidate[],
@@ -124,8 +207,9 @@ export function searchSiteLeadWorkers(
 }
 
 /**
- * Local paginated worker search helper designed to match the W3-05 remote
- * debounced search & pagination contract (`SiteLeadWorkerSearchAdapter`).
+ * Paginated worker search helper designed for 1,000+ records and compatible
+ * with the W3-05 remote debounced search & pagination contract.
+ * Returns deduplicated items up to `page * pageSize`.
  */
 export function querySiteLeadWorkers(
   candidates: readonly SiteLeadWorkerCandidate[],
@@ -136,7 +220,9 @@ export function querySiteLeadWorkers(
   const scoped = params.siteId
     ? candidates.filter(candidate => candidate.siteId === params.siteId)
     : candidates;
-  const matched = searchSiteLeadWorkers(scoped, params.query);
+  const matched = deduplicateSiteLeadWorkers(
+    searchSiteLeadWorkers(scoped, params.query),
+  );
   const endIndex = safePage * safePageSize;
 
   return {

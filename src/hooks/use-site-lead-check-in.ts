@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildSiteLeadCandidates,
+  deduplicateSiteLeadWorkers,
   executeSiteLeadTransition,
+  mergeSiteLeadWorkerDirectory,
   querySiteLeadWorkers,
   resolveSiteLeadWorkerScan,
   retrySiteLeadQueue,
   SITE_LEAD_DEFAULT_GATE_ID,
   SITE_LEAD_DEFAULT_PAGE_SIZE,
+  SITE_LEAD_SEARCH_DEBOUNCE_MS,
 } from '../api/services/site-lead-attendance-service';
 import { QrDemoTrigger } from '../components/visitor-qr-scanner-card';
 import { APP_CONFIG } from '../constants/config';
@@ -31,12 +34,13 @@ import { useNow } from './use-now';
 import { useSiteAttendance } from './use-site-attendance';
 
 const ATTENDANCE_REFRESH_MS = 15_000;
-const REMOTE_SEARCH_DEBOUNCE_MS = 250;
 
 export interface UseSiteLeadCheckInOptions {
   gateId?: string;
   pageSize?: number;
   searchDebounceMs?: number;
+  /** Includes the deterministic 1,000+ mock worker directory (default true). */
+  includeMockDirectory?: boolean;
   /** Optional W3-05 remote debounced search & pagination adapter. */
   searchAdapter?: SiteLeadWorkerSearchAdapter;
 }
@@ -57,8 +61,11 @@ export interface SiteLeadCheckInController {
   setManualId: (value: string) => void;
   submitManualLookup: () => void;
   query: string;
+  debouncedQuery: string;
   setQuery: (value: string) => void;
   clearQuery: () => void;
+  page: number;
+  pageSize: number;
   candidates: SiteLeadWorkerCandidate[];
   filteredCandidates: SiteLeadWorkerCandidate[];
   totalMatches: number;
@@ -89,10 +96,10 @@ export interface SiteLeadCheckInController {
 }
 
 /**
- * Decoupled state and orchestration hook for Site Lead Mode (W3-04):
- * handles worker QR/badge scanning, manual ID fallback, W3-05-ready debounced
- * paginated search, explicit Check-In / Check-Out actions with double-tap
- * protection, conflict overrides, and offline queue retries.
+ * Decoupled state and orchestration hook for Site Lead Mode (W3-04 / W3-05):
+ * handles worker QR/badge scanning, manual ID fallback, 1,000+ worker
+ * debounced search & deduplicated pagination, explicit Check-In / Check-Out
+ * with double-tap protection, conflict overrides, and offline queue retries.
  */
 export function useSiteLeadCheckIn(
   options: UseSiteLeadCheckInOptions = {},
@@ -100,7 +107,8 @@ export function useSiteLeadCheckIn(
   const {
     gateId = SITE_LEAD_DEFAULT_GATE_ID,
     pageSize = SITE_LEAD_DEFAULT_PAGE_SIZE,
-    searchDebounceMs = options.searchAdapter ? REMOTE_SEARCH_DEBOUNCE_MS : 0,
+    searchDebounceMs = SITE_LEAD_SEARCH_DEBOUNCE_MS,
+    includeMockDirectory = true,
     searchAdapter,
   } = options;
 
@@ -118,9 +126,21 @@ export function useSiteLeadCheckIn(
   );
   const { knownWorkers } = useSiteAttendance(true, now);
 
-  const candidates = useMemo(
+  const rosterCandidates = useMemo(
     () => buildSiteLeadCandidates(knownWorkers, attendanceByWorker),
     [attendanceByWorker, knownWorkers],
+  );
+
+  const candidates = useMemo(
+    () =>
+      includeMockDirectory
+        ? mergeSiteLeadWorkerDirectory(
+            rosterCandidates,
+            attendanceByWorker,
+            activityLog,
+          )
+        : rosterCandidates,
+    [activityLog, attendanceByWorker, includeMockDirectory, rosterCandidates],
   );
 
   const [manualId, setManualIdState] = useState('');
@@ -143,7 +163,7 @@ export function useSiteLeadCheckIn(
     useState<AttendanceAction | null>(null);
   const [isRetryingSync, setIsRetryingSync] = useState(false);
 
-  // Synchronous ref guard prevents double-taps within the same render tick.
+  // Synchronous ref guards prevent double-taps within the same render tick.
   const isSubmittingRef = useRef(false);
   const isRetryingRef = useRef(false);
 
@@ -182,7 +202,11 @@ export function useSiteLeadCheckIn(
         if (cancelled) {
           return;
         }
-        setRemoteItems(result.items);
+        setRemoteItems(prev =>
+          page <= 1
+            ? deduplicateSiteLeadWorkers(result.items)
+            : deduplicateSiteLeadWorkers([...prev, ...result.items]),
+        );
         setRemoteTotal(result.total);
         setRemoteHasMore(result.hasMore);
       })
@@ -425,7 +449,7 @@ export function useSiteLeadCheckIn(
   }, [gateId, isOnline]);
 
   const demoTriggers = useMemo<QrDemoTrigger[]>(() => {
-    const localWorkers = candidates.filter(
+    const localWorkers = rosterCandidates.filter(
       worker => worker.siteId === APP_CONFIG.CURRENT_SITE_ID,
     );
     const triggers: QrDemoTrigger[] = [];
@@ -462,7 +486,7 @@ export function useSiteLeadCheckIn(
     }
 
     return triggers;
-  }, [candidates]);
+  }, [rosterCandidates]);
 
   return {
     gateId,
@@ -472,8 +496,11 @@ export function useSiteLeadCheckIn(
     setManualId,
     submitManualLookup,
     query,
+    debouncedQuery,
     setQuery,
     clearQuery,
+    page,
+    pageSize,
     candidates,
     filteredCandidates,
     totalMatches,

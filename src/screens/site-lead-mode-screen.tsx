@@ -1,6 +1,8 @@
 import React, { useCallback, useRef } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
+  ListRenderItemInfo,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,13 +14,15 @@ import { AppTextInput } from '../components/app-text-input';
 import { CustomCard } from '../components/custom-card';
 import { Icon } from '../components/icon';
 import {
-  formatSiteLeadStatusLabel,
-  getSiteLeadStatusColor,
-  SiteLeadWorkerSummaryCard,
-} from '../components/site-lead-worker-summary-card';
+  getSiteLeadWorkerItemLayout,
+  SiteLeadWorkerRow,
+  SiteLeadWorkerRowSeparator,
+} from '../components/site-lead-worker-row';
+import { SiteLeadWorkerSummaryCard } from '../components/site-lead-worker-summary-card';
 import { VisitorQrScannerCard } from '../components/visitor-qr-scanner-card';
 import { APP_CONFIG } from '../constants/config';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { useRenderProfiler } from '../hooks/use-render-profiler';
 import { useSiteLeadCheckIn } from '../hooks/use-site-lead-check-in';
 import { useTabletLandscapeLock } from '../hooks/use-tablet-landscape-lock';
 import { useTabletLayout } from '../hooks/use-tablet-layout';
@@ -28,10 +32,21 @@ import {
 } from '../types/site-lead';
 import { formatTime } from '../utils/date-formatter';
 
+export const SITE_LEAD_FLATLIST_TUNING = {
+  initialNumToRender: 15,
+  maxToRenderPerBatch: 15,
+  windowSize: 7,
+  updateCellsBatchingPeriod: 50,
+  onEndReachedThreshold: 0.4,
+  removeClippedSubviews: true,
+} as const;
+
 interface SiteLeadModeScreenProps {
   onBack?: () => void;
   gateId?: string;
   pageSize?: number;
+  searchDebounceMs?: number;
+  includeMockDirectory?: boolean;
   searchAdapter?: SiteLeadWorkerSearchAdapter;
 }
 
@@ -39,9 +54,12 @@ export function SiteLeadModeScreen({
   onBack,
   gateId,
   pageSize,
+  searchDebounceMs,
+  includeMockDirectory,
   searchAdapter,
 }: SiteLeadModeScreenProps) {
   useTabletLandscapeLock(true);
+  useRenderProfiler('SiteLeadModeScreen');
 
   const {
     isTablet,
@@ -50,7 +68,7 @@ export function SiteLeadModeScreen({
     sectionGap,
     minTouchTarget,
   } = useTabletLayout();
-  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const listRef = useRef<FlatList<SiteLeadWorkerCandidate>>(null);
 
   const {
     gateId: activeGateId,
@@ -91,15 +109,17 @@ export function SiteLeadModeScreen({
   } = useSiteLeadCheckIn({
     gateId,
     pageSize,
+    searchDebounceMs,
+    includeMockDirectory,
     searchAdapter,
   });
 
+  const selectedWorkerId = selectedWorker?.workerId ?? null;
+
   const handleManualFallback = useCallback(() => {
     clearScanError();
-    if (!isTablet) {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }
-  }, [clearScanError, isTablet]);
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, [clearScanError]);
 
   const handleRequestPermission = useCallback(() => {
     cameraPermission.requestPermission().catch(() => undefined);
@@ -125,42 +145,54 @@ export function SiteLeadModeScreen({
     retryQueue().catch(() => undefined);
   }, [retryQueue]);
 
-  const renderCandidateRow = (worker: SiteLeadWorkerCandidate) => {
-    const isSelected = selectedWorker?.workerId === worker.workerId;
-    const statusLabel = formatSiteLeadStatusLabel(worker.attendanceStatus);
-    const statusColor = getSiteLeadStatusColor(worker.attendanceStatus);
+  const keyExtractor = useCallback(
+    (item: SiteLeadWorkerCandidate): string => item.workerId,
+    [],
+  );
 
-    return (
-      <Pressable
-        key={worker.workerId}
-        accessibilityRole="button"
-        accessibilityState={{ selected: isSelected }}
-        accessibilityLabel={`Select ${worker.name}, ${worker.workerId}, ${worker.role}, status ${statusLabel}`}
-        onPress={() => selectWorker(worker)}
-        style={({ pressed }) => [
-          styles.candidateRow,
-          { minHeight: minTouchTarget },
-          isSelected && styles.candidateRowSelected,
-          pressed && styles.pressed,
-        ]}
-      >
-        <View style={styles.candidateInfo}>
-          <Text style={styles.candidateName} numberOfLines={1}>
-            {worker.name}
-          </Text>
-          <Text style={styles.candidateMeta} numberOfLines={1}>
-            {worker.workerId} · {worker.badgeId} · {worker.role}
-          </Text>
-        </View>
-        <View style={styles.candidateRight}>
-          <Text style={[styles.statusText, { color: statusColor }]}>
-            {statusLabel}
-          </Text>
-          <Icon name="chevronRight" size={16} color={COLORS.textMuted} />
-        </View>
-      </Pressable>
-    );
-  };
+  const renderWorkerItem = useCallback(
+    ({ item }: ListRenderItemInfo<SiteLeadWorkerCandidate>) => (
+      <SiteLeadWorkerRow
+        worker={item}
+        isSelected={item.workerId === selectedWorkerId}
+        onSelect={selectWorker}
+      />
+    ),
+    [selectWorker, selectedWorkerId],
+  );
+
+  const handleEndReached = useCallback(() => {
+    if (hasMore && !isSearching && !searchError) {
+      loadMore();
+    }
+  }, [hasMore, isSearching, loadMore, searchError]);
+
+  const headerSection = (
+    <View style={styles.header}>
+      {onBack ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to Gate Scanner"
+          onPress={onBack}
+          style={({ pressed }) => [
+            styles.backButton,
+            { minWidth: minTouchTarget, minHeight: minTouchTarget },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Icon name="arrowLeft" size={20} color={COLORS.textPrimary} />
+        </Pressable>
+      ) : null}
+      <View style={styles.headerText}>
+        <Text accessibilityRole="header" style={styles.title}>
+          Site Lead Mode
+        </Text>
+        <Text style={styles.subtitle}>
+          {APP_CONFIG.CURRENT_SITE_ID} · {activeGateId}
+        </Text>
+      </View>
+    </View>
+  );
 
   const scannerSection = (
     <View style={[styles.columnStack, { gap: sectionGap }]}>
@@ -208,7 +240,7 @@ export function SiteLeadModeScreen({
     </View>
   );
 
-  const searchSection = (
+  const searchHeaderCard = (
     <CustomCard style={styles.card} testID="site-lead-search-card">
       <View style={styles.cardHeaderRow}>
         <Text style={styles.sectionEyebrow}>
@@ -238,54 +270,6 @@ export function SiteLeadModeScreen({
         autoCorrect={false}
         testID="site-lead-search-input"
       />
-
-      {searchError ? (
-        <View style={styles.emptyState} testID="site-lead-search-error">
-          <Icon name="alertTriangle" size={24} color={COLORS.dangerDark} />
-          <Text style={styles.emptyTitle}>Search failed</Text>
-          <Text style={styles.emptySubtitle}>{searchError}</Text>
-          <AppButton
-            label="Retry Search"
-            variant="outline"
-            size="sm"
-            onPress={retrySearch}
-          />
-        </View>
-      ) : isSearching && filteredCandidates.length === 0 ? (
-        <View style={styles.emptyState} testID="site-lead-search-loading">
-          <ActivityIndicator color={COLORS.primary} />
-          <Text style={styles.emptySubtitle}>Searching workers…</Text>
-        </View>
-      ) : filteredCandidates.length > 0 ? (
-        <View style={styles.candidateList}>
-          {filteredCandidates.map(renderCandidateRow)}
-          {hasMore ? (
-            <AppButton
-              label="Load more workers"
-              variant="outline"
-              size="sm"
-              loading={isSearching}
-              onPress={loadMore}
-            />
-          ) : null}
-        </View>
-      ) : (
-        <View style={styles.emptyState} testID="site-lead-search-empty">
-          <Icon name="search" size={24} color={COLORS.textMuted} />
-          <Text style={styles.emptyTitle}>No matching workers found</Text>
-          <Text style={styles.emptySubtitle}>
-            Check the spelling, worker ID, badge number, or role and try again.
-          </Text>
-          {query.trim().length > 0 ? (
-            <AppButton
-              label="Clear search"
-              variant="outline"
-              size="sm"
-              onPress={clearQuery}
-            />
-          ) : null}
-        </View>
-      )}
     </CustomCard>
   );
 
@@ -458,95 +442,188 @@ export function SiteLeadModeScreen({
     </View>
   );
 
-  return (
-    <ScrollView
-      ref={scrollRef}
-      style={styles.container}
-      contentContainerStyle={[
-        styles.content,
-        {
-          paddingHorizontal: horizontalPadding,
-          gap: sectionGap,
-        },
-      ]}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-    >
-      <View
-        style={[
-          styles.inner,
-          isTablet && styles.innerTablet,
-          isTablet && { maxWidth: maxContentWidth },
-          { gap: sectionGap },
-        ]}
-      >
-        <View style={styles.header}>
-          {onBack ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Back to Gate Scanner"
-              onPress={onBack}
-              style={({ pressed }) => [
-                styles.backButton,
-                { minWidth: minTouchTarget, minHeight: minTouchTarget },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Icon name="arrowLeft" size={20} color={COLORS.textPrimary} />
-            </Pressable>
-          ) : null}
-          <View style={styles.headerText}>
-            <Text accessibilityRole="header" style={styles.title}>
-              Site Lead Mode
-            </Text>
-            <Text style={styles.subtitle}>
-              {APP_CONFIG.CURRENT_SITE_ID} · {activeGateId}
-            </Text>
-          </View>
-        </View>
+  const listEmptyElement = searchError ? (
+    <CustomCard style={styles.emptyState} testID="site-lead-search-error">
+      <Icon name="alertTriangle" size={24} color={COLORS.dangerDark} />
+      <Text style={styles.emptyTitle}>Search failed</Text>
+      <Text style={styles.emptySubtitle}>{searchError}</Text>
+      <AppButton
+        label="Retry Search"
+        variant="outline"
+        size="sm"
+        onPress={retrySearch}
+      />
+    </CustomCard>
+  ) : isSearching ? (
+    <CustomCard style={styles.emptyState} testID="site-lead-search-loading">
+      <ActivityIndicator color={COLORS.primary} />
+      <Text style={styles.emptySubtitle}>Searching workers…</Text>
+    </CustomCard>
+  ) : (
+    <CustomCard style={styles.emptyState} testID="site-lead-search-empty">
+      <Icon name="search" size={24} color={COLORS.textMuted} />
+      <Text style={styles.emptyTitle}>No matching workers found</Text>
+      <Text style={styles.emptySubtitle}>
+        Check the spelling, worker ID, badge number, or role and try again.
+      </Text>
+      {query.trim().length > 0 ? (
+        <AppButton
+          label="Clear search"
+          variant="outline"
+          size="sm"
+          onPress={clearQuery}
+        />
+      ) : null}
+    </CustomCard>
+  );
 
-        {isTablet ? (
+  const listFooterElement =
+    filteredCandidates.length > 0 ? (
+      <View style={styles.listFooter}>
+        {hasMore ? (
+          <AppButton
+            label="Load more workers"
+            variant="outline"
+            size="sm"
+            loading={isSearching}
+            onPress={loadMore}
+          />
+        ) : (
+          <Text style={styles.listFooterMeta}>
+            Showing all {filteredCandidates.length} matching{' '}
+            {filteredCandidates.length === 1 ? 'worker' : 'workers'}
+          </Text>
+        )}
+      </View>
+    ) : undefined;
+
+  const listData = searchError ? [] : filteredCandidates;
+
+  if (isTablet) {
+    const tabletLeftHeader = (
+      <View style={[styles.listHeaderStack, { gap: sectionGap }]}>
+        {scannerSection}
+        {searchHeaderCard}
+      </View>
+    );
+
+    return (
+      <View
+        style={[styles.screenRoot, { paddingHorizontal: horizontalPadding }]}
+      >
+        <View
+          style={[
+            styles.tabletContainer,
+            { maxWidth: maxContentWidth, gap: sectionGap },
+          ]}
+        >
+          {headerSection}
           <View
             style={[styles.tabletGrid, { gap: sectionGap }]}
             testID="site-lead-tablet-grid"
           >
-            <View style={[styles.tabletColumn, { gap: sectionGap }]}>
-              {scannerSection}
-              {searchSection}
+            <View style={styles.tabletColumn}>
+              <FlatList
+                ref={listRef}
+                testID="site-lead-worker-list"
+                data={listData}
+                keyExtractor={keyExtractor}
+                renderItem={renderWorkerItem}
+                ItemSeparatorComponent={SiteLeadWorkerRowSeparator}
+                getItemLayout={getSiteLeadWorkerItemLayout}
+                ListHeaderComponent={tabletLeftHeader}
+                ListEmptyComponent={listEmptyElement}
+                ListFooterComponent={listFooterElement}
+                extraData={selectedWorkerId}
+                initialNumToRender={
+                  SITE_LEAD_FLATLIST_TUNING.initialNumToRender
+                }
+                maxToRenderPerBatch={
+                  SITE_LEAD_FLATLIST_TUNING.maxToRenderPerBatch
+                }
+                windowSize={SITE_LEAD_FLATLIST_TUNING.windowSize}
+                updateCellsBatchingPeriod={
+                  SITE_LEAD_FLATLIST_TUNING.updateCellsBatchingPeriod
+                }
+                removeClippedSubviews={
+                  SITE_LEAD_FLATLIST_TUNING.removeClippedSubviews
+                }
+                onEndReached={handleEndReached}
+                onEndReachedThreshold={
+                  SITE_LEAD_FLATLIST_TUNING.onEndReachedThreshold
+                }
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.listContent}
+              />
             </View>
-            <View style={[styles.tabletColumn, { gap: sectionGap }]}>
+            <ScrollView
+              style={styles.tabletColumn}
+              contentContainerStyle={styles.rightColumnContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
               {statusAndActionsSection}
-            </View>
+            </ScrollView>
           </View>
-        ) : (
-          <View
-            style={[styles.phoneStack, { gap: sectionGap }]}
-            testID="site-lead-phone-stack"
-          >
-            {scannerSection}
-            {statusAndActionsSection}
-            {searchSection}
-          </View>
-        )}
+        </View>
       </View>
-    </ScrollView>
+    );
+  }
+
+  const phoneListHeader = (
+    <View style={[styles.listHeaderStack, { gap: sectionGap }]}>
+      {headerSection}
+      {scannerSection}
+      {statusAndActionsSection}
+      {searchHeaderCard}
+    </View>
+  );
+
+  return (
+    <View style={styles.screenRoot} testID="site-lead-phone-stack">
+      <FlatList
+        ref={listRef}
+        testID="site-lead-worker-list"
+        data={listData}
+        keyExtractor={keyExtractor}
+        renderItem={renderWorkerItem}
+        ItemSeparatorComponent={SiteLeadWorkerRowSeparator}
+        getItemLayout={getSiteLeadWorkerItemLayout}
+        ListHeaderComponent={phoneListHeader}
+        ListEmptyComponent={listEmptyElement}
+        ListFooterComponent={listFooterElement}
+        extraData={selectedWorkerId}
+        initialNumToRender={SITE_LEAD_FLATLIST_TUNING.initialNumToRender}
+        maxToRenderPerBatch={SITE_LEAD_FLATLIST_TUNING.maxToRenderPerBatch}
+        windowSize={SITE_LEAD_FLATLIST_TUNING.windowSize}
+        updateCellsBatchingPeriod={
+          SITE_LEAD_FLATLIST_TUNING.updateCellsBatchingPeriod
+        }
+        removeClippedSubviews={SITE_LEAD_FLATLIST_TUNING.removeClippedSubviews}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={SITE_LEAD_FLATLIST_TUNING.onEndReachedThreshold}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.phoneListContent,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screenRoot: {
     flex: 1,
     backgroundColor: COLORS.background,
   },
-  content: {
-    paddingTop: SPACING.lg,
-    paddingBottom: SPACING.xxl,
-  },
-  inner: {
+  tabletContainer: {
+    flex: 1,
     width: '100%',
-  },
-  innerTablet: {
     alignSelf: 'center',
+    paddingTop: SPACING.lg,
   },
   header: {
     flexDirection: 'row',
@@ -573,15 +650,36 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   tabletGrid: {
+    flex: 1,
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'stretch',
   },
   tabletColumn: {
     flex: 1,
     minWidth: 0,
   },
-  phoneStack: {
+  listContent: {
+    paddingBottom: SPACING.xxl,
+  },
+  phoneListContent: {
+    paddingTop: SPACING.lg,
+    paddingBottom: SPACING.xxl,
+  },
+  rightColumnContent: {
+    paddingBottom: SPACING.xxl,
+  },
+  listHeaderStack: {
     width: '100%',
+    marginBottom: SPACING.sm,
+  },
+  listFooter: {
+    paddingTop: SPACING.md,
+    alignItems: 'center',
+  },
+  listFooterMeta: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.textMuted,
+    textAlign: 'center',
   },
   columnStack: {
     width: '100%',
@@ -620,47 +718,6 @@ const styles = StyleSheet.create({
   },
   lookupButton: {
     minHeight: 54,
-  },
-  candidateList: {
-    gap: SPACING.xs + 2,
-  },
-  candidateRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm + 2,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-  },
-  candidateRowSelected: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primaryLight,
-  },
-  candidateInfo: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  candidateName: {
-    ...TYPOGRAPHY.subheading,
-    color: COLORS.textPrimary,
-  },
-  candidateMeta: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  candidateRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-  },
-  statusText: {
-    ...TYPOGRAPHY.label,
-    fontWeight: '700',
   },
   emptyState: {
     alignItems: 'center',
