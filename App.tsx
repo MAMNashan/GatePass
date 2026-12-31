@@ -11,6 +11,7 @@ import { EmailLoginScreen } from './src/screens/email-login-screen';
 import { EmailOtpScreen } from './src/screens/email-otp-screen';
 import { OnboardingScreen } from './src/screens/onboarding-screen';
 import { EmergencyOverlay } from './src/components/emergency-overlay';
+import { LocalNotificationBanner } from './src/components/local-notification-banner';
 import { OfflineBanner } from './src/components/offline-banner';
 import { AnimatedSplashScreen } from './src/components/splash-screen';
 import { StatusBanner } from './src/components/status-banner';
@@ -103,6 +104,15 @@ export function App() {
   );
   const unreadNotificationCount = useNotificationStore(state =>
     countUnreadNotifications(state.notifications),
+  );
+  const foregroundBanner = useNotificationStore(
+    state => state.foregroundBanner,
+  );
+  const dismissForegroundBanner = useNotificationStore(
+    state => state.dismissForegroundBanner,
+  );
+  const markNotificationAsRead = useNotificationStore(
+    state => state.markAsRead,
   );
   const isManagerEvacuationActive = useAlarmStore(
     state => state.isManagerEvacuationActive,
@@ -457,6 +467,17 @@ export function App() {
                 mqttStatus={mqttStatus}
                 onRetry={reconnectMQTT}
               />
+              {!isEvacuationLockedForManager && activeAlarm === null ? (
+                <LocalNotificationBanner
+                  notification={foregroundBanner}
+                  onPress={item => {
+                    markNotificationAsRead(item.id);
+                    dismissForegroundBanner();
+                    setIsNotificationCentreOpen(true);
+                  }}
+                  onDismiss={dismissForegroundBanner}
+                />
+              ) : null}
               <View style={styles.screenContainer}>
                 {isNotificationCentreOpen && !isEvacuationLockedForManager ? (
                   <NotificationCentreScreen

@@ -6,6 +6,16 @@ import {
 } from '../../types/notification';
 import { apiClient } from '../mocks/mock-api';
 
+export {
+  ATTENDANCE_NOTIFICATION_DEDUPE_MS,
+  buildSimulatedAttendancePushPayload,
+  dispatchAttendanceNotification,
+  emitSimulatedLocalAttendancePush,
+  formatAttendanceNotificationContent,
+  registerLocalNotificationHandler,
+  resetAttendanceNotificationDedupeForTests,
+} from './attendance-notification-dispatch';
+
 /** Counts unread items in a notification list. */
 export function countUnreadNotifications(
   notifications: readonly AppNotification[],

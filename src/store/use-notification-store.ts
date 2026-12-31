@@ -5,6 +5,7 @@ import { APP_CONFIG } from '../constants/config';
 import { AppNotification } from '../types/notification';
 
 const STORAGE_KEY = 'gatepass-notifications-v1';
+const MAX_NOTIFICATIONS = 200;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
@@ -55,15 +56,30 @@ export function createSeedNotifications(
 export interface NotificationStoreState {
   notifications: AppNotification[];
   lastRefreshedAt: number | null;
+  foregroundBanner: AppNotification | null;
 
+  addNotification: (notification: AppNotification) => void;
+  recordAttendanceNotification: (notification: AppNotification) => void;
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
   mergeNotifications: (
     incoming: readonly AppNotification[],
     refreshedAt?: number,
   ) => void;
+  setForegroundBanner: (notification: AppNotification | null) => void;
+  dismissForegroundBanner: () => void;
   clearAllNotifications: () => void;
   resetNotifications: (now?: number) => void;
+}
+
+function prependNotification(
+  existing: readonly AppNotification[],
+  incoming: AppNotification,
+): AppNotification[] {
+  if (existing.some(item => item.id === incoming.id)) {
+    return [...existing];
+  }
+  return [incoming, ...existing].slice(0, MAX_NOTIFICATIONS);
 }
 
 export const useNotificationStore = create<NotificationStoreState>()(
@@ -71,6 +87,17 @@ export const useNotificationStore = create<NotificationStoreState>()(
     set => ({
       notifications: createSeedNotifications(),
       lastRefreshedAt: null,
+      foregroundBanner: null,
+
+      addNotification: (notification: AppNotification) =>
+        set(state => ({
+          notifications: prependNotification(state.notifications, notification),
+        })),
+
+      recordAttendanceNotification: (notification: AppNotification) =>
+        set(state => ({
+          notifications: prependNotification(state.notifications, notification),
+        })),
 
       markAsRead: (id: string) =>
         set(state => ({
@@ -106,9 +133,9 @@ export const useNotificationStore = create<NotificationStoreState>()(
             });
           }
 
-          const merged = [...byId.values()].sort(
-            (a, b) => b.timestamp - a.timestamp,
-          );
+          const merged = [...byId.values()]
+            .sort((a, b) => b.timestamp - a.timestamp)
+            .slice(0, MAX_NOTIFICATIONS);
 
           return {
             notifications: merged,
@@ -116,16 +143,23 @@ export const useNotificationStore = create<NotificationStoreState>()(
           };
         }),
 
+      setForegroundBanner: (notification: AppNotification | null) =>
+        set({ foregroundBanner: notification }),
+
+      dismissForegroundBanner: () => set({ foregroundBanner: null }),
+
       clearAllNotifications: () =>
         set({
           notifications: [],
           lastRefreshedAt: null,
+          foregroundBanner: null,
         }),
 
       resetNotifications: (now: number = Date.now()) =>
         set({
           notifications: createSeedNotifications(now),
           lastRefreshedAt: null,
+          foregroundBanner: null,
         }),
     }),
     {

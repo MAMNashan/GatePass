@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { dispatchAttendanceNotification } from '../api/services/attendance-notification-dispatch';
 import { recordAccessQrTokenMetadata } from '../api/services/evacuation-qr-service';
 import { SAMPLE_CURRENT_WORKER } from '../constants/config';
 import {
@@ -285,6 +286,15 @@ export const useGateStore = create<GateState>()(
         gateRevision += 1;
         pendingScans.push({ entry, payload: null, scannedAt: now });
         scheduleGateDbFlush().catch(() => undefined);
+
+        dispatchAttendanceNotification({
+          entryId: entry.id,
+          workerId: entry.workerId,
+          workerName: entry.workerName,
+          action: entry.action,
+          siteId: entry.siteId,
+          timestamp: entry.timestamp,
+        });
 
         return entry;
       },

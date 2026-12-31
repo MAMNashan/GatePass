@@ -6,6 +6,7 @@ import {
   useCameraPermission,
   useCodeScanner,
 } from 'react-native-vision-camera';
+import { dispatchAttendanceNotification } from '../api/services/attendance-notification-dispatch';
 import { shareAttendanceEntry } from '../api/services/attendance-sync-service';
 import {
   issueWorkerEvacuationQrToken,
@@ -162,6 +163,14 @@ export function useGateScanner(
       const entry = recordAccessScan(payload, now);
       acceptedWorkersRef.current.set(payload.workerId, now);
       shareAttendanceEntry(entry).catch(() => undefined);
+      dispatchAttendanceNotification({
+        entryId: entry.id,
+        workerId: entry.workerId,
+        workerName: entry.workerName,
+        action: entry.action,
+        siteId: entry.siteId,
+        timestamp: entry.timestamp,
+      });
       showFeedback(sequence, {
         id: entry.id,
         status: 'ALLOWED',
