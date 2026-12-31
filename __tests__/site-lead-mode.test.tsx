@@ -11,21 +11,28 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
+import { apiClient } from '../src/api/mocks/mock-api';
 import {
   buildSiteLeadCandidates,
   executeSiteLeadTransition,
   formatWorkerBadgeId,
+  querySiteLeadWorkers,
   resolveSiteLeadWorkerScan,
   retrySiteLeadQueue,
   searchSiteLeadWorkers,
   SITE_LEAD_DEFAULT_GATE_ID,
+  submitSiteLeadAttendanceApi,
 } from '../src/api/services/site-lead-attendance-service';
 import { APP_CONFIG } from '../src/constants/config';
 import { ensureDatabaseSeeded, resetDatabaseForTests } from '../src/db';
 import { SiteLeadModeScreen } from '../src/screens/site-lead-mode-screen';
 import { useGateStore } from '../src/store/use-gate-store';
 import { useSiteLeadStore } from '../src/store/use-site-lead-store';
-import { SiteLeadWorkerCandidate } from '../src/types/site-lead';
+import {
+  SiteLeadAttendanceApiResponse,
+  SiteLeadWorkerCandidate,
+  SiteLeadWorkerSearchAdapter,
+} from '../src/types/site-lead';
 import { WorkerAttendanceSummary } from '../src/utils/attendance-summary';
 import { createQrPassPayload } from '../src/utils/qr-validator';
 
@@ -154,8 +161,26 @@ function makeSummary(
   };
 }
 
+function buildMockApiResponse(
+  workerId: string,
+  action: 'CHECK_IN' | 'CHECK_OUT',
+): { data: SiteLeadAttendanceApiResponse } {
+  return {
+    data: {
+      entryId: `entry-${workerId}`,
+      workerId,
+      action,
+      gateId: SITE_LEAD_DEFAULT_GATE_ID,
+      recordedAt: Date.now(),
+      status: 'RECORDED',
+    },
+  };
+}
+
 describe('site-lead-attendance-service', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await resetDatabaseForTests();
+    await ensureDatabaseSeeded();
     mockShareAttendanceEntry.mockReset();
     mockShareAttendanceEntry.mockResolvedValue(undefined);
     useGateStore.setState({
@@ -168,7 +193,11 @@ describe('site-lead-attendance-service', () => {
     useSiteLeadStore.getState().resetSiteLeadQueue();
   });
 
-  test('maps worker statuses (In / Out / Unknown) and searches by name, worker ID, and badge', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('maps worker statuses, roles, and supports paginated search by name, ID, badge, and role', () => {
     const candidates = buildSiteLeadCandidates(
       [
         makeSummary({
@@ -195,28 +224,47 @@ describe('site-lead-attendance-service', () => {
       },
     );
 
-    expect(candidates.map(c => [c.workerId, c.badgeId, c.attendanceStatus])).toEqual([
-      ['W001', 'BADGE-W001', 'IN'],
-      ['W002', 'BADGE-W002', 'OUT'],
-      ['W004', 'BADGE-W004', 'UNKNOWN'],
+    expect(
+      candidates.map(c => [c.workerId, c.badgeId, c.role, c.attendanceStatus]),
+    ).toEqual([
+      ['W001', 'BADGE-W001', 'Field Engineer', 'IN'],
+      ['W002', 'BADGE-W002', 'Safety Officer', 'OUT'],
+      ['W004', 'BADGE-W004', 'Structural Technician', 'UNKNOWN'],
     ]);
 
-    expect(searchSiteLeadWorkers(candidates, 'maya')).toHaveLength(1);
-    expect(searchSiteLeadWorkers(candidates, 'w004')[0].name).toBe(
-      'Priya Nair',
+    expect(searchSiteLeadWorkers(candidates, 'safety officer')[0].workerId).toBe(
+      'W002',
     );
     expect(searchSiteLeadWorkers(candidates, 'badge-w001')[0].workerId).toBe(
       'W001',
     );
     expect(searchSiteLeadWorkers(candidates, 'nonexistent')).toHaveLength(0);
+
+    const page1 = querySiteLeadWorkers(candidates, {
+      query: '',
+      page: 1,
+      pageSize: 2,
+    });
+    expect(page1.items).toHaveLength(2);
+    expect(page1.total).toBe(3);
+    expect(page1.hasMore).toBe(true);
+
+    const page2 = querySiteLeadWorkers(candidates, {
+      query: '',
+      page: 2,
+      pageSize: 2,
+    });
+    expect(page2.items).toHaveLength(3);
+    expect(page2.hasMore).toBe(false);
   });
 
-  test('resolves QR pass and badge scans and reports invalid, expired, wrong-site, and unknown scans', () => {
+  test('resolves QR pass and manual badge/ID lookups and reports invalid, expired, wrong-site, and not-found errors', () => {
     const candidates: SiteLeadWorkerCandidate[] = [
       {
         workerId: 'W001',
         badgeId: formatWorkerBadgeId('W001'),
         name: 'Alex Perera',
+        role: 'Field Engineer',
         siteId: APP_CONFIG.CURRENT_SITE_ID,
         attendanceStatus: 'UNKNOWN',
         lastEventAt: null,
@@ -225,6 +273,7 @@ describe('site-lead-attendance-service', () => {
         workerId: 'W003',
         badgeId: formatWorkerBadgeId('W003'),
         name: 'Liam Fernando',
+        role: 'Site Coordinator',
         siteId: 'SITE-2',
         attendanceStatus: 'UNKNOWN',
         lastEventAt: null,
@@ -245,7 +294,7 @@ describe('site-lead-attendance-service', () => {
     ).toMatchObject({
       status: 'matched',
       matchedBy: 'qr',
-      worker: { workerId: 'W001' },
+      worker: { workerId: 'W001', role: 'Field Engineer' },
     });
 
     expect(
@@ -261,8 +310,26 @@ describe('site-lead-attendance-service', () => {
       worker: { workerId: 'W001' },
     });
 
+    expect(
+      resolveSiteLeadWorkerScan(
+        'w001',
+        candidates,
+        APP_CONFIG.CURRENT_SITE_ID,
+        now,
+      ),
+    ).toMatchObject({
+      status: 'matched',
+      matchedBy: 'badge',
+      worker: { workerId: 'W001' },
+    });
+
     const expiredQr = JSON.stringify(
-      createQrPassPayload('W001', APP_CONFIG.CURRENT_SITE_ID, now - 60_000, 30_000),
+      createQrPassPayload(
+        'W001',
+        APP_CONFIG.CURRENT_SITE_ID,
+        now - 60_000,
+        30_000,
+      ),
     );
     expect(
       resolveSiteLeadWorkerScan(
@@ -313,11 +380,44 @@ describe('site-lead-attendance-service', () => {
     });
   });
 
-  test('executes explicit check-in/check-out, prevents conflicting duplicates, supports override, and retries offline queue', async () => {
+  test('submits attendance through the Axios mock API endpoint', async () => {
+    const response = await submitSiteLeadAttendanceApi({
+      entryId: 'entry-1',
+      workerId: 'W001',
+      workerName: 'Alex Perera',
+      siteId: APP_CONFIG.CURRENT_SITE_ID,
+      gateId: SITE_LEAD_DEFAULT_GATE_ID,
+      action: 'CHECK_IN',
+      timestamp: 100_000,
+      overridden: false,
+    });
+
+    expect(response).toEqual({
+      entryId: 'entry-1',
+      workerId: 'W001',
+      action: 'CHECK_IN',
+      gateId: SITE_LEAD_DEFAULT_GATE_ID,
+      recordedAt: 100_000,
+      status: 'RECORDED',
+    });
+  });
+
+  test('executes explicit check-in/out, blocks duplicates with override, and queues/retries offline actions', async () => {
+    const postSpy = jest
+      .spyOn(apiClient, 'post')
+      .mockImplementation(async (_url, payload) => {
+        const body = payload as {
+          workerId: string;
+          action: 'CHECK_IN' | 'CHECK_OUT';
+        };
+        return buildMockApiResponse(body.workerId, body.action);
+      });
+
     const worker: SiteLeadWorkerCandidate = {
       workerId: 'W001',
       badgeId: 'BADGE-W001',
       name: 'Alex Perera',
+      role: 'Field Engineer',
       siteId: APP_CONFIG.CURRENT_SITE_ID,
       attendanceStatus: 'UNKNOWN',
       lastEventAt: null,
@@ -336,6 +436,7 @@ describe('site-lead-attendance-service', () => {
       overridden: false,
       entry: { workerId: 'W001', action: 'CHECK_IN' },
     });
+    expect(postSpy).toHaveBeenCalledTimes(1);
     expect(useGateStore.getState().attendanceByWorker.W001).toBe('CHECKED_IN');
 
     // Duplicate CHECK_IN when already IN returns conflict.
@@ -350,7 +451,7 @@ describe('site-lead-attendance-service', () => {
       conflict: { code: 'CONFLICT_ALREADY_IN', requestedAction: 'CHECK_IN' },
     });
 
-    // Override records explicit CHECK_IN cleanly.
+    // Confirmed override records explicit CHECK_IN cleanly.
     const overrideResult = await executeSiteLeadTransition({
       worker: { ...worker, attendanceStatus: 'IN' },
       action: 'CHECK_IN',
@@ -364,7 +465,7 @@ describe('site-lead-attendance-service', () => {
       entry: { workerId: 'W001', action: 'CHECK_IN' },
     });
 
-    // Offline CHECK_OUT queues locally and retries when back online.
+    // Offline CHECK_OUT queues locally and skips online API call.
     const offlineOutResult = await executeSiteLeadTransition({
       worker: { ...worker, attendanceStatus: 'IN' },
       action: 'CHECK_OUT',
@@ -390,12 +491,12 @@ describe('site-lead-attendance-service', () => {
       conflict: { code: 'CONFLICT_ALREADY_OUT', requestedAction: 'CHECK_OUT' },
     });
 
-    // Retry while offline fails cleanly without dropping queued items.
+    // Retry while offline retains queued actions.
     const offlineRetry = await retrySiteLeadQueue(false);
     expect(offlineRetry.remainingCount).toBe(1);
     expect(offlineRetry.error).toBeTruthy();
 
-    // Retry when online flushes queue.
+    // Retry when online flushes via Axios + MQTT.
     const onlineRetry = await retrySiteLeadQueue(true);
     expect(onlineRetry).toEqual({
       syncedCount: 1,
@@ -405,12 +506,16 @@ describe('site-lead-attendance-service', () => {
     expect(useSiteLeadStore.getState().queuedActions).toHaveLength(0);
   });
 
-  test('queues locally when network sync fails during online check-in', async () => {
-    mockShareAttendanceEntry.mockRejectedValueOnce(new Error('Broker offline'));
+  test('falls back to offline queue when API submission fails while online', async () => {
+    jest
+      .spyOn(apiClient, 'post')
+      .mockRejectedValueOnce(new Error('Service temporarily unavailable'));
+
     const worker: SiteLeadWorkerCandidate = {
       workerId: 'W002',
       badgeId: 'BADGE-W002',
       name: 'Maya Silva',
+      role: 'Safety Officer',
       siteId: APP_CONFIG.CURRENT_SITE_ID,
       attendanceStatus: 'UNKNOWN',
       lastEventAt: null,
@@ -427,7 +532,9 @@ describe('site-lead-attendance-service', () => {
       syncStatus: 'QUEUED_OFFLINE',
     });
     expect(useSiteLeadStore.getState().queuedActions).toHaveLength(1);
-    expect(useSiteLeadStore.getState().lastSyncError).toBe('Broker offline');
+    expect(useSiteLeadStore.getState().lastSyncError).toBe(
+      'Service temporarily unavailable',
+    );
   });
 });
 
@@ -451,8 +558,33 @@ describe('SiteLeadModeScreen', () => {
     useSiteLeadStore.getState().resetSiteLeadQueue();
   });
 
-  test('scans a worker QR, checks them in, blocks duplicate check-in with override, and checks them out', async () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('renders tablet landscape layout, displays worker role/status/timestamp, prevents double-tap duplicates, and handles check-in/out conflicts', async () => {
+    let resolveFirstPost:
+      | ((value: { data: SiteLeadAttendanceApiResponse }) => void)
+      | null = null;
+    const postSpy = jest
+      .spyOn(apiClient, 'post')
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveFirstPost = resolve;
+          }),
+      )
+      .mockImplementation(async (_url, payload) => {
+        const body = payload as {
+          workerId: string;
+          action: 'CHECK_IN' | 'CHECK_OUT';
+        };
+        return buildMockApiResponse(body.workerId, body.action);
+      });
+
     render(<SiteLeadModeScreen />);
+
+    expect(screen.getByTestId('site-lead-tablet-grid')).toBeTruthy();
 
     await waitFor(() => {
       expect(
@@ -468,29 +600,44 @@ describe('SiteLeadModeScreen', () => {
       within(screen.getByTestId('site-lead-selected-worker'));
     expect(selectedCard().getByText('Alex Perera')).toBeTruthy();
     expect(selectedCard().getByText('W001 · BADGE-W001')).toBeTruthy();
-    expect(screen.getByTestId('site-lead-worker-status').props.children).toBe(
-      'Unknown',
+    expect(screen.getByTestId('site-lead-worker-role').props.children).toBe(
+      'Field Engineer',
     );
+    expect(screen.getByTestId('site-lead-worker-status').props.children).toBe(
+      'Not Checked In',
+    );
+    expect(
+      screen.getByTestId('site-lead-worker-last-timestamp').props.children,
+    ).toBe('No activity recorded');
 
-    // Explicit Check In updates status to In.
-    await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Check In' }));
+    // Double-tap Check In rapidly while request is in flight: only one submission runs.
+    const checkInButton = screen.getByRole('button', { name: 'Check In' });
+    act(() => {
+      fireEvent.press(checkInButton);
+      fireEvent.press(checkInButton);
     });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirstPost?.(buildMockApiResponse('W001', 'CHECK_IN'));
+    });
+
     await waitFor(() => {
       expect(screen.getByTestId('site-lead-worker-status').props.children).toBe(
-        'In',
+        'Checked In',
       );
     });
+    expect(screen.getByTestId('site-lead-status-hint')).toBeTruthy();
     expect(screen.getByTestId('site-lead-action-feedback')).toBeTruthy();
+    expect(useGateStore.getState().activityLog).toHaveLength(1);
 
-    // Tapping Check In again opens the duplicate conflict card.
+    // Tapping Check In again shows already-checked-in conflict warning with override.
     await act(async () => {
       fireEvent.press(screen.getByRole('button', { name: 'Check In' }));
     });
     expect(screen.getByTestId('site-lead-conflict-card')).toBeTruthy();
     expect(screen.getByText('Worker already checked in')).toBeTruthy();
 
-    // Confirm Override records explicit check-in and closes conflict card.
     await act(async () => {
       fireEvent.press(screen.getByRole('button', { name: 'Confirm Override' }));
     });
@@ -499,54 +646,71 @@ describe('SiteLeadModeScreen', () => {
     });
     expect(useGateStore.getState().activityLog).toHaveLength(2);
 
-    // Explicit Check Out transitions status to Out.
+    // Explicit Check Out transitions worker to Checked Out.
     await act(async () => {
       fireEvent.press(screen.getByRole('button', { name: 'Check Out' }));
     });
     await waitFor(() => {
       expect(screen.getByTestId('site-lead-worker-status').props.children).toBe(
-        'Out',
+        'Checked Out',
       );
     });
 
-    // Tapping Check Out again triggers already-checked-out conflict.
+    // Tapping Check Out again opens already-checked-out conflict.
     await act(async () => {
       fireEvent.press(screen.getByRole('button', { name: 'Check Out' }));
     });
     expect(screen.getByText('Worker already checked out')).toBeTruthy();
   });
 
-  test('supports badge scan, text search by name/badge, empty state, and invalid scan feedback', async () => {
-    render(<SiteLeadModeScreen />);
+  test('supports manual ID lookup, worker-not-found error, paginated search, and empty search recovery', async () => {
+    render(<SiteLeadModeScreen pageSize={2} />);
 
     await waitFor(() => {
-      expect(screen.getByTestId('site-lead-search-input')).toBeTruthy();
+      expect(screen.getByTestId('site-lead-manual-id-input')).toBeTruthy();
       expect(
-        screen.getByRole('button', { name: /Select Priya Nair/u }),
+        screen.getByRole('button', { name: 'Load more workers' }),
       ).toBeTruthy();
     });
 
-    // Search by badge ID.
+    // Manual ID fallback: unknown worker shows clear Worker not found error.
     fireEvent.changeText(
-      screen.getByTestId('site-lead-search-input'),
+      screen.getByTestId('site-lead-manual-id-input'),
+      'W999',
+    );
+    fireEvent.press(screen.getByRole('button', { name: 'Look up worker by ID' }));
+    expect(screen.getByTestId('site-lead-scan-error')).toBeTruthy();
+    expect(screen.getByText(/Worker not found for "W999"/u)).toBeTruthy();
+
+    // Manual ID fallback: valid worker ID selects worker and clears error.
+    fireEvent.changeText(
+      screen.getByTestId('site-lead-manual-id-input'),
       'BADGE-W004',
     );
-    expect(
-      screen.getByRole('button', { name: /Select Priya Nair/u }),
-    ).toBeTruthy();
-    expect(
-      screen.queryByRole('button', { name: /Select Alex Perera/u }),
-    ).toBeNull();
-
-    // Select search match.
-    fireEvent.press(screen.getByRole('button', { name: /Select Priya Nair/u }));
+    fireEvent.press(screen.getByRole('button', { name: 'Look up worker by ID' }));
+    expect(screen.queryByTestId('site-lead-scan-error')).toBeNull();
     expect(
       within(screen.getByTestId('site-lead-selected-worker')).getByText(
         'Priya Nair',
       ),
     ).toBeTruthy();
+    expect(screen.getByTestId('site-lead-worker-role').props.children).toBe(
+      'Structural Technician',
+    );
 
-    // Non-matching search shows empty state with 1-tap clear.
+    // Pagination loads more workers (page 1 = 2 items -> page 2 = 4 items).
+    expect(
+      screen.getAllByRole('button', { name: /^Select /u }),
+    ).toHaveLength(2);
+    fireEvent.press(screen.getByRole('button', { name: 'Load more workers' }));
+    expect(
+      screen.getAllByRole('button', { name: /^Select /u }),
+    ).toHaveLength(4);
+    expect(
+      screen.getByRole('button', { name: /Select Kavindi Dias/u }),
+    ).toBeTruthy();
+
+    // Empty search shows empty state with 1-tap clear.
     fireEvent.changeText(
       screen.getByTestId('site-lead-search-input'),
       'ZZZ-NO-MATCH',
@@ -562,19 +726,57 @@ describe('SiteLeadModeScreen', () => {
     expect(
       screen.getByRole('button', { name: /Select Alex Perera/u }),
     ).toBeTruthy();
-
-    // Invalid scan shows inline error card with Try Again dismissal.
-    fireEvent.press(
-      screen.getByRole('button', { name: 'Simulate invalid worker scan' }),
-    );
-    expect(screen.getByTestId('site-lead-scan-error')).toBeTruthy();
-    expect(screen.getByText('Scan not recognised')).toBeTruthy();
-
-    fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
-    expect(screen.queryByTestId('site-lead-scan-error')).toBeNull();
   });
 
-  test('shows camera permission fallback, queues actions offline, and retries sync on phone layout', async () => {
+  test('supports pluggable W3-05 search adapter error and retry recovery', async () => {
+    const adapter: jest.MockedFunction<SiteLeadWorkerSearchAdapter> = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('Search service unavailable'))
+      .mockResolvedValueOnce({
+        items: [
+          {
+            workerId: 'W001',
+            badgeId: 'BADGE-W001',
+            name: 'Alex Perera',
+            role: 'Field Engineer',
+            siteId: APP_CONFIG.CURRENT_SITE_ID,
+            attendanceStatus: 'UNKNOWN',
+            lastEventAt: null,
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 20,
+        hasMore: false,
+      });
+
+    render(<SiteLeadModeScreen searchAdapter={adapter} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('site-lead-search-error')).toBeTruthy();
+      expect(screen.getByText('Search service unavailable')).toBeTruthy();
+    });
+
+    fireEvent.press(screen.getByRole('button', { name: 'Retry Search' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Select Alex Perera/u }),
+      ).toBeTruthy();
+    });
+  });
+
+  test('shows camera permission fallback, queues actions offline, and syncs on reconnect in phone layout', async () => {
+    jest
+      .spyOn(apiClient, 'post')
+      .mockImplementation(async (_url, payload) => {
+        const body = payload as {
+          workerId: string;
+          action: 'CHECK_IN' | 'CHECK_OUT';
+        };
+        return buildMockApiResponse(body.workerId, body.action);
+      });
+
     mockWindow.width = 390;
     mockWindow.height = 844;
     mockCameraStatus = 'denied';
@@ -583,6 +785,8 @@ describe('SiteLeadModeScreen', () => {
 
     render(<SiteLeadModeScreen onBack={onBack} />);
 
+    expect(screen.getByTestId('site-lead-phone-stack')).toBeTruthy();
+
     await waitFor(() => {
       expect(screen.getByTestId('camera-permission-denied')).toBeTruthy();
       expect(
@@ -590,13 +794,11 @@ describe('SiteLeadModeScreen', () => {
       ).toBeTruthy();
     });
 
-    // Back button works on phone layout.
     fireEvent.press(
       screen.getByRole('button', { name: 'Back to Gate Scanner' }),
     );
     expect(onBack).toHaveBeenCalledTimes(1);
 
-    // Offline Check In queues locally and shows Retry Sync banner.
     fireEvent.press(screen.getByRole('button', { name: /Select Maya Silva/u }));
     await act(async () => {
       fireEvent.press(screen.getByRole('button', { name: 'Check In' }));
@@ -606,7 +808,6 @@ describe('SiteLeadModeScreen', () => {
     });
     expect(screen.getByTestId('site-lead-queue-banner')).toBeTruthy();
 
-    // Retry while online clears the queued action.
     await act(async () => {
       setOnline(true);
     });

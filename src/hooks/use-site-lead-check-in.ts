@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildSiteLeadCandidates,
   executeSiteLeadTransition,
+  querySiteLeadWorkers,
   resolveSiteLeadWorkerScan,
   retrySiteLeadQueue,
-  searchSiteLeadWorkers,
   SITE_LEAD_DEFAULT_GATE_ID,
+  SITE_LEAD_DEFAULT_PAGE_SIZE,
 } from '../api/services/site-lead-attendance-service';
 import { QrDemoTrigger } from '../components/visitor-qr-scanner-card';
 import { APP_CONFIG } from '../constants/config';
@@ -17,8 +18,10 @@ import {
   SiteLeadQueuedAction,
   SiteLeadSyncStatus,
   SiteLeadWorkerCandidate,
+  SiteLeadWorkerSearchAdapter,
 } from '../types/site-lead';
 import { createQrPassPayload } from '../utils/qr-validator';
+import { useDebouncedValue } from './use-debounced-value';
 import {
   KioskCameraPermissionResult,
   useKioskCameraPermission,
@@ -28,6 +31,15 @@ import { useNow } from './use-now';
 import { useSiteAttendance } from './use-site-attendance';
 
 const ATTENDANCE_REFRESH_MS = 15_000;
+const REMOTE_SEARCH_DEBOUNCE_MS = 250;
+
+export interface UseSiteLeadCheckInOptions {
+  gateId?: string;
+  pageSize?: number;
+  searchDebounceMs?: number;
+  /** Optional W3-05 remote debounced search & pagination adapter. */
+  searchAdapter?: SiteLeadWorkerSearchAdapter;
+}
 
 export interface SiteLeadActionFeedback {
   tone: 'success' | 'warning' | 'error';
@@ -41,11 +53,20 @@ export interface SiteLeadCheckInController {
   gateId: string;
   isOnline: boolean;
   cameraPermission: KioskCameraPermissionResult;
+  manualId: string;
+  setManualId: (value: string) => void;
+  submitManualLookup: () => void;
   query: string;
   setQuery: (value: string) => void;
   clearQuery: () => void;
   candidates: SiteLeadWorkerCandidate[];
   filteredCandidates: SiteLeadWorkerCandidate[];
+  totalMatches: number;
+  hasMore: boolean;
+  isSearching: boolean;
+  searchError: string | null;
+  loadMore: () => void;
+  retrySearch: () => void;
   selectedWorker: SiteLeadWorkerCandidate | null;
   selectWorker: (worker: SiteLeadWorkerCandidate) => void;
   clearSelection: () => void;
@@ -58,6 +79,7 @@ export interface SiteLeadCheckInController {
   feedback: SiteLeadActionFeedback | null;
   clearFeedback: () => void;
   isSubmitting: boolean;
+  submittingAction: AttendanceAction | null;
   submitAction: (action: AttendanceAction) => Promise<void>;
   queuedActions: SiteLeadQueuedAction[];
   lastSyncError: string | null;
@@ -68,12 +90,20 @@ export interface SiteLeadCheckInController {
 
 /**
  * Decoupled state and orchestration hook for Site Lead Mode (W3-04):
- * handles worker QR/badge scanning, roster search, explicit Check-In / Check-Out
- * actions, conflict confirmation overrides, and offline queue retries.
+ * handles worker QR/badge scanning, manual ID fallback, W3-05-ready debounced
+ * paginated search, explicit Check-In / Check-Out actions with double-tap
+ * protection, conflict overrides, and offline queue retries.
  */
 export function useSiteLeadCheckIn(
-  gateId: string = SITE_LEAD_DEFAULT_GATE_ID,
+  options: UseSiteLeadCheckInOptions = {},
 ): SiteLeadCheckInController {
+  const {
+    gateId = SITE_LEAD_DEFAULT_GATE_ID,
+    pageSize = SITE_LEAD_DEFAULT_PAGE_SIZE,
+    searchDebounceMs = options.searchAdapter ? REMOTE_SEARCH_DEBOUNCE_MS : 0,
+    searchAdapter,
+  } = options;
+
   const { isOnline } = useNetworkStatus();
   const cameraPermission = useKioskCameraPermission();
 
@@ -93,20 +123,95 @@ export function useSiteLeadCheckIn(
     [attendanceByWorker, knownWorkers],
   );
 
+  const [manualId, setManualIdState] = useState('');
   const [query, setQueryState] = useState('');
+  const [page, setPage] = useState(1);
+  const [searchReloadNonce, setSearchReloadNonce] = useState(0);
+  const [remoteItems, setRemoteItems] = useState<SiteLeadWorkerCandidate[]>([]);
+  const [remoteTotal, setRemoteTotal] = useState(0);
+  const [remoteHasMore, setRemoteHasMore] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [syntheticWorker, setSyntheticWorker] =
     useState<SiteLeadWorkerCandidate | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<SiteLeadConflictState | null>(null);
   const [feedback, setFeedback] = useState<SiteLeadActionFeedback | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submittingAction, setSubmittingAction] =
+    useState<AttendanceAction | null>(null);
   const [isRetryingSync, setIsRetryingSync] = useState(false);
 
-  const filteredCandidates = useMemo(
-    () => searchSiteLeadWorkers(candidates, query),
-    [candidates, query],
+  // Synchronous ref guard prevents double-taps within the same render tick.
+  const isSubmittingRef = useRef(false);
+  const isRetryingRef = useRef(false);
+
+  const debouncedQuery = useDebouncedValue(query, searchDebounceMs);
+
+  const localSearchPage = useMemo(
+    () =>
+      querySiteLeadWorkers(candidates, {
+        query: debouncedQuery,
+        page,
+        pageSize,
+      }),
+    [candidates, debouncedQuery, page, pageSize],
   );
+
+  useEffect(() => {
+    if (!searchAdapter) {
+      setIsSearching(false);
+      setSearchError(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setIsSearching(true);
+    setSearchError(null);
+
+    Promise.resolve(
+      searchAdapter({
+        query: debouncedQuery,
+        page,
+        pageSize,
+        siteId: APP_CONFIG.CURRENT_SITE_ID,
+      }),
+    )
+      .then(result => {
+        if (cancelled) {
+          return;
+        }
+        setRemoteItems(result.items);
+        setRemoteTotal(result.total);
+        setRemoteHasMore(result.hasMore);
+      })
+      .catch(error => {
+        if (cancelled) {
+          return;
+        }
+        setSearchError(
+          error instanceof Error
+            ? error.message
+            : 'Unable to search workers right now.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsSearching(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery, page, pageSize, searchAdapter, searchReloadNonce]);
+
+  const filteredCandidates = searchAdapter
+    ? remoteItems
+    : localSearchPage.items;
+  const totalMatches = searchAdapter ? remoteTotal : localSearchPage.total;
+  const hasMore = searchAdapter ? remoteHasMore : localSearchPage.hasMore;
 
   const selectedWorker = useMemo(() => {
     if (!selectedWorkerId) {
@@ -132,13 +237,33 @@ export function useSiteLeadCheckIn(
     }
   }, [isOnline, queuedActions.length]);
 
+  const setManualId = useCallback((value: string) => {
+    setManualIdState(value);
+    setScanError(null);
+  }, []);
+
   const setQuery = useCallback((value: string) => {
     setQueryState(value);
+    setPage(1);
     setScanError(null);
   }, []);
 
   const clearQuery = useCallback(() => {
     setQueryState('');
+    setPage(1);
+    setSearchError(null);
+  }, []);
+
+  const loadMore = useCallback(() => {
+    if (!hasMore || isSearching) {
+      return;
+    }
+    setPage(prev => prev + 1);
+  }, [hasMore, isSearching]);
+
+  const retrySearch = useCallback(() => {
+    setSearchError(null);
+    setSearchReloadNonce(prev => prev + 1);
   }, []);
 
   const selectWorker = useCallback((worker: SiteLeadWorkerCandidate) => {
@@ -184,11 +309,16 @@ export function useSiteLeadCheckIn(
       setScanError(null);
       setConflict(null);
       setFeedback(null);
+      setManualIdState('');
       setSelectedWorkerId(result.worker.workerId);
       setSyntheticWorker(result.worker);
     },
     [candidates],
   );
+
+  const submitManualLookup = useCallback(() => {
+    handleScanWorker(manualId);
+  }, [handleScanWorker, manualId]);
 
   const runTransition = useCallback(
     async (
@@ -196,10 +326,11 @@ export function useSiteLeadCheckIn(
       action: AttendanceAction,
       allowOverride: boolean,
     ): Promise<void> => {
-      if (isSubmitting) {
+      if (isSubmittingRef.current) {
         return;
       }
-      setIsSubmitting(true);
+      isSubmittingRef.current = true;
+      setSubmittingAction(action);
       try {
         const result = await executeSiteLeadTransition({
           worker,
@@ -235,10 +366,11 @@ export function useSiteLeadCheckIn(
           syncStatus: result.syncStatus,
         });
       } finally {
-        setIsSubmitting(false);
+        isSubmittingRef.current = false;
+        setSubmittingAction(null);
       }
     },
-    [gateId, isOnline, isSubmitting],
+    [gateId, isOnline],
   );
 
   const submitAction = useCallback(
@@ -260,9 +392,10 @@ export function useSiteLeadCheckIn(
   }, [conflict, runTransition, selectedWorker]);
 
   const retryQueue = useCallback(async (): Promise<void> => {
-    if (isRetryingSync) {
+    if (isRetryingRef.current) {
       return;
     }
+    isRetryingRef.current = true;
     setIsRetryingSync(true);
     try {
       const result = await retrySiteLeadQueue(isOnline);
@@ -286,9 +419,10 @@ export function useSiteLeadCheckIn(
         });
       }
     } finally {
+      isRetryingRef.current = false;
       setIsRetryingSync(false);
     }
-  }, [gateId, isOnline, isRetryingSync]);
+  }, [gateId, isOnline]);
 
   const demoTriggers = useMemo<QrDemoTrigger[]>(() => {
     const localWorkers = candidates.filter(
@@ -334,11 +468,20 @@ export function useSiteLeadCheckIn(
     gateId,
     isOnline,
     cameraPermission,
+    manualId,
+    setManualId,
+    submitManualLookup,
     query,
     setQuery,
     clearQuery,
     candidates,
     filteredCandidates,
+    totalMatches,
+    hasMore,
+    isSearching,
+    searchError,
+    loadMore,
+    retrySearch,
     selectedWorker,
     selectWorker,
     clearSelection,
@@ -350,7 +493,8 @@ export function useSiteLeadCheckIn(
     confirmConflictOverride,
     feedback,
     clearFeedback,
-    isSubmitting,
+    isSubmitting: submittingAction !== null,
+    submittingAction,
     submitAction,
     queuedActions,
     lastSyncError,

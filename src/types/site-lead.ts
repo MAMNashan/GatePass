@@ -6,9 +6,49 @@ export interface SiteLeadWorkerCandidate {
   workerId: string;
   badgeId: string;
   name: string;
+  role: string;
   siteId: string;
   attendanceStatus: SiteLeadAttendanceStatus;
   lastEventAt: number | null;
+}
+
+export interface SiteLeadWorkerSearchParams {
+  query: string;
+  page: number;
+  pageSize: number;
+  siteId?: string;
+}
+
+export interface SiteLeadWorkerSearchPage {
+  items: SiteLeadWorkerCandidate[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+}
+
+export type SiteLeadWorkerSearchAdapter = (
+  params: SiteLeadWorkerSearchParams,
+) => Promise<SiteLeadWorkerSearchPage> | SiteLeadWorkerSearchPage;
+
+export interface SiteLeadAttendanceApiRequest {
+  entryId: string;
+  workerId: string;
+  workerName: string;
+  siteId: string;
+  gateId: string;
+  action: AttendanceAction;
+  timestamp: number;
+  overridden: boolean;
+}
+
+export interface SiteLeadAttendanceApiResponse {
+  entryId: string;
+  workerId: string;
+  action: AttendanceAction;
+  gateId: string;
+  recordedAt: number;
+  status: 'RECORDED';
 }
 
 export type SiteLeadScanErrorCode =

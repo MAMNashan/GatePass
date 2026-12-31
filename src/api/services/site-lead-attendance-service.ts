@@ -4,18 +4,25 @@ import { useGateStore } from '../../store/use-gate-store';
 import { useSiteLeadStore } from '../../store/use-site-lead-store';
 import { AttendanceAction, AttendanceStatus } from '../../types/gatepass';
 import {
+  SiteLeadAttendanceApiRequest,
+  SiteLeadAttendanceApiResponse,
   SiteLeadAttendanceStatus,
   SiteLeadQueuedAction,
   SiteLeadScanErrorCode,
   SiteLeadScanResult,
   SiteLeadTransitionResult,
   SiteLeadWorkerCandidate,
+  SiteLeadWorkerSearchPage,
+  SiteLeadWorkerSearchParams,
 } from '../../types/site-lead';
 import { WorkerAttendanceSummary } from '../../utils/attendance-summary';
 import { validateQrCode } from '../../utils/qr-validator';
+import { mapApiError } from '../api-error';
+import { apiClient } from '../mocks/mock-api';
 import { shareAttendanceEntry } from './attendance-sync-service';
 
 export const SITE_LEAD_DEFAULT_GATE_ID = 'MAIN-GATE';
+export const SITE_LEAD_DEFAULT_PAGE_SIZE = 20;
 
 const BADGE_PATTERN = /^[A-Za-z0-9_-]{2,40}$/;
 
@@ -37,6 +44,17 @@ export interface SiteLeadQueueRetryResult {
 /** Formats a canonical badge identifier from a worker ID. */
 export function formatWorkerBadgeId(workerId: string): string {
   return `BADGE-${workerId.trim().toUpperCase()}`;
+}
+
+function resolveWorkerRole(workerId: string): string {
+  const cachedProfile = findCachedProfileByWorkerId(workerId);
+  if (cachedProfile?.jobTitle?.trim()) {
+    return cachedProfile.jobTitle.trim();
+  }
+  if (cachedProfile?.role === 'manager') {
+    return 'Site Manager';
+  }
+  return 'Worker';
 }
 
 function deriveAttendanceStatus(
@@ -78,13 +96,14 @@ export function buildSiteLeadCandidates(
     workerId: worker.workerId,
     badgeId: formatWorkerBadgeId(worker.workerId),
     name: worker.workerName,
+    role: resolveWorkerRole(worker.workerId),
     siteId: worker.siteId,
     attendanceStatus: deriveAttendanceStatus(worker, attendanceByWorker),
     lastEventAt: deriveLastEventTimestamp(worker),
   }));
 }
 
-/** Filters workers by name, worker ID, badge ID, or site ID. */
+/** Filters workers by name, worker ID, badge ID, role, or site ID. */
 export function searchSiteLeadWorkers(
   candidates: readonly SiteLeadWorkerCandidate[],
   query: string,
@@ -98,12 +117,38 @@ export function searchSiteLeadWorkers(
       candidate.name,
       candidate.workerId,
       candidate.badgeId,
+      candidate.role,
       candidate.siteId,
     ].some(field => field.toLowerCase().includes(normalized)),
   );
 }
 
-/** Resolves a scanned worker QR pass or badge code against the site roster. */
+/**
+ * Local paginated worker search helper designed to match the W3-05 remote
+ * debounced search & pagination contract (`SiteLeadWorkerSearchAdapter`).
+ */
+export function querySiteLeadWorkers(
+  candidates: readonly SiteLeadWorkerCandidate[],
+  params: SiteLeadWorkerSearchParams,
+): SiteLeadWorkerSearchPage {
+  const safePage = Math.max(1, Math.floor(params.page));
+  const safePageSize = Math.max(1, Math.floor(params.pageSize));
+  const scoped = params.siteId
+    ? candidates.filter(candidate => candidate.siteId === params.siteId)
+    : candidates;
+  const matched = searchSiteLeadWorkers(scoped, params.query);
+  const endIndex = safePage * safePageSize;
+
+  return {
+    items: matched.slice(0, endIndex),
+    total: matched.length,
+    page: safePage,
+    pageSize: safePageSize,
+    hasMore: endIndex < matched.length,
+  };
+}
+
+/** Resolves a scanned worker QR pass or manual badge/worker ID against the site roster. */
 export function resolveSiteLeadWorkerScan(
   rawInput: string,
   candidates: readonly SiteLeadWorkerCandidate[],
@@ -115,7 +160,7 @@ export function resolveSiteLeadWorkerScan(
     return {
       status: 'error',
       code: 'INVALID_SCAN',
-      message: 'Scanned code is empty. Try scanning again or search manually.',
+      message: 'Enter or scan a worker QR pass, worker ID, or badge code.',
     };
   }
 
@@ -157,6 +202,7 @@ export function resolveSiteLeadWorkerScan(
         workerId: payload.workerId,
         badgeId: formatWorkerBadgeId(payload.workerId),
         name: cachedProfile?.name ?? payload.workerId,
+        role: resolveWorkerRole(payload.workerId),
         siteId: payload.siteId,
         attendanceStatus: 'UNKNOWN',
         lastEventAt: null,
@@ -171,7 +217,7 @@ export function resolveSiteLeadWorkerScan(
       status: 'error',
       code: 'INVALID_SCAN',
       message:
-        'Invalid badge or QR code. Scan a valid worker pass or search manually.',
+        'Invalid badge or QR code. Scan a valid worker pass or enter a worker ID (e.g. W001).',
     };
   }
 
@@ -191,7 +237,7 @@ export function resolveSiteLeadWorkerScan(
     return {
       status: 'error',
       code: 'NOT_FOUND',
-      message: `No worker found for "${trimmed}". Try searching by name or worker ID.`,
+      message: `Worker not found for "${trimmed}". Check the ID or search by name.`,
     };
   }
 
@@ -211,10 +257,22 @@ export function resolveSiteLeadWorkerScan(
   };
 }
 
+/** Submits a Site Lead attendance transition via the Axios API client. */
+export async function submitSiteLeadAttendanceApi(
+  request: SiteLeadAttendanceApiRequest,
+): Promise<SiteLeadAttendanceApiResponse> {
+  const { data } = await apiClient.post<SiteLeadAttendanceApiResponse>(
+    '/site-lead/attendance',
+    request,
+  );
+  return data;
+}
+
 /**
  * Records an explicit CHECK_IN or CHECK_OUT for a worker in Site Lead mode.
  * Detects conflicting duplicate transitions unless `allowOverride` is true,
- * persists locally via `useGateStore`, and queues for retry if offline or sync fails.
+ * persists locally via `useGateStore`, submits via Axios + MQTT when online,
+ * and queues into `useSiteLeadStore` for retry if offline or sync fails.
  */
 export async function executeSiteLeadTransition({
   worker,
@@ -288,7 +346,18 @@ export async function executeSiteLeadTransition({
   }
 
   try {
+    await submitSiteLeadAttendanceApi({
+      entryId: entry.id,
+      workerId: entry.workerId,
+      workerName: worker.name,
+      siteId: entry.siteId,
+      gateId,
+      action: entry.action,
+      timestamp: entry.timestamp,
+      overridden: allowOverride,
+    });
     await shareAttendanceEntry(entry);
+
     if (useSiteLeadStore.getState().queuedActions.length === 0) {
       useSiteLeadStore.getState().setLastSyncError(null);
     }
@@ -301,10 +370,9 @@ export async function executeSiteLeadTransition({
       message: `${worker.name} ${verb} at ${gateId}.`,
     };
   } catch (error) {
+    const apiError = mapApiError(error);
     const errorMessage =
-      error instanceof Error
-        ? error.message
-        : 'Unable to sync attendance action.';
+      apiError.message || 'Unable to sync attendance action.';
     useSiteLeadStore.getState().enqueueAction({
       id: entry.id,
       entry,
@@ -358,11 +426,21 @@ export async function retrySiteLeadQueue(
 
   for (const item of [...queuedActions].reverse()) {
     try {
+      await submitSiteLeadAttendanceApi({
+        entryId: item.entry.id,
+        workerId: item.entry.workerId,
+        workerName: item.workerName,
+        siteId: item.entry.siteId,
+        gateId: item.gateId,
+        action: item.entry.action,
+        timestamp: item.entry.timestamp,
+        overridden: false,
+      });
       await shareAttendanceEntry(item.entry);
       syncedCount += 1;
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Unable to sync action.';
+      const apiError = mapApiError(error);
+      const message = apiError.message || 'Unable to sync action.';
       lastError = message;
       remaining.push({
         ...item,

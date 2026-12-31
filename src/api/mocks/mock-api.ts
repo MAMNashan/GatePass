@@ -11,6 +11,7 @@ import {
 } from '../../db';
 import { mapApiError } from '../api-error';
 import { useAuthStore } from '../../store/use-auth-store';
+import { SiteLeadAttendanceApiResponse } from '../../types/site-lead';
 import {
   ApiErrorResponse,
   AuthTokens,
@@ -245,6 +246,44 @@ mockApiAdapter.onGet('/workers/me').reply(async () => {
   }
 
   const response: WorkerResponse = toEmployeeProfile(profile);
+  return [200, response];
+});
+
+mockApiAdapter.onPost('/site-lead/attendance').reply(async config => {
+  const body = readRequestBody(config.data);
+  const entryId = typeof body?.entryId === 'string' ? body.entryId.trim() : '';
+  const workerId =
+    typeof body?.workerId === 'string' ? body.workerId.trim() : '';
+  const gateId = typeof body?.gateId === 'string' ? body.gateId.trim() : '';
+  const action = body?.action;
+  const timestamp =
+    typeof body?.timestamp === 'number' && Number.isFinite(body.timestamp)
+      ? body.timestamp
+      : Date.now();
+
+  if (
+    !entryId ||
+    !workerId ||
+    !gateId ||
+    (action !== 'CHECK_IN' && action !== 'CHECK_OUT')
+  ) {
+    return [
+      422,
+      createError(
+        'validation_error',
+        'Invalid Site Lead attendance submission payload.',
+      ),
+    ];
+  }
+
+  const response: SiteLeadAttendanceApiResponse = {
+    entryId,
+    workerId,
+    action,
+    gateId,
+    recordedAt: timestamp,
+    status: 'RECORDED',
+  };
   return [200, response];
 });
 

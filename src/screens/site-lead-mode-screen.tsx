@@ -1,49 +1,48 @@
 import React, { useCallback, useRef } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { AppButton } from '../components/app-button';
 import { AppTextInput } from '../components/app-text-input';
 import { CustomCard } from '../components/custom-card';
 import { Icon } from '../components/icon';
+import {
+  formatSiteLeadStatusLabel,
+  getSiteLeadStatusColor,
+  SiteLeadWorkerSummaryCard,
+} from '../components/site-lead-worker-summary-card';
 import { VisitorQrScannerCard } from '../components/visitor-qr-scanner-card';
 import { APP_CONFIG } from '../constants/config';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { useSiteLeadCheckIn } from '../hooks/use-site-lead-check-in';
+import { useTabletLandscapeLock } from '../hooks/use-tablet-landscape-lock';
 import { useTabletLayout } from '../hooks/use-tablet-layout';
 import {
-  SiteLeadAttendanceStatus,
   SiteLeadWorkerCandidate,
+  SiteLeadWorkerSearchAdapter,
 } from '../types/site-lead';
 import { formatTime } from '../utils/date-formatter';
 
 interface SiteLeadModeScreenProps {
   onBack?: () => void;
   gateId?: string;
-}
-
-function formatStatusLabel(status: SiteLeadAttendanceStatus): string {
-  if (status === 'IN') {
-    return 'In';
-  }
-  if (status === 'OUT') {
-    return 'Out';
-  }
-  return 'Unknown';
-}
-
-function getStatusColor(status: SiteLeadAttendanceStatus): string {
-  if (status === 'IN') {
-    return COLORS.successDark;
-  }
-  if (status === 'OUT') {
-    return COLORS.textSecondary;
-  }
-  return COLORS.textMuted;
+  pageSize?: number;
+  searchAdapter?: SiteLeadWorkerSearchAdapter;
 }
 
 export function SiteLeadModeScreen({
   onBack,
   gateId,
+  pageSize,
+  searchAdapter,
 }: SiteLeadModeScreenProps) {
+  useTabletLandscapeLock(true);
+
   const {
     isTablet,
     maxContentWidth,
@@ -57,10 +56,19 @@ export function SiteLeadModeScreen({
     gateId: activeGateId,
     isOnline,
     cameraPermission,
+    manualId,
+    setManualId,
+    submitManualLookup,
     query,
     setQuery,
     clearQuery,
     filteredCandidates,
+    totalMatches,
+    hasMore,
+    isSearching,
+    searchError,
+    loadMore,
+    retrySearch,
     selectedWorker,
     selectWorker,
     clearSelection,
@@ -73,13 +81,18 @@ export function SiteLeadModeScreen({
     feedback,
     clearFeedback,
     isSubmitting,
+    submittingAction,
     submitAction,
     queuedActions,
     lastSyncError,
     isRetryingSync,
     retryQueue,
     demoTriggers,
-  } = useSiteLeadCheckIn(gateId);
+  } = useSiteLeadCheckIn({
+    gateId,
+    pageSize,
+    searchAdapter,
+  });
 
   const handleManualFallback = useCallback(() => {
     clearScanError();
@@ -114,15 +127,15 @@ export function SiteLeadModeScreen({
 
   const renderCandidateRow = (worker: SiteLeadWorkerCandidate) => {
     const isSelected = selectedWorker?.workerId === worker.workerId;
-    const statusLabel = formatStatusLabel(worker.attendanceStatus);
-    const statusColor = getStatusColor(worker.attendanceStatus);
+    const statusLabel = formatSiteLeadStatusLabel(worker.attendanceStatus);
+    const statusColor = getSiteLeadStatusColor(worker.attendanceStatus);
 
     return (
       <Pressable
         key={worker.workerId}
         accessibilityRole="button"
         accessibilityState={{ selected: isSelected }}
-        accessibilityLabel={`Select ${worker.name}, ${worker.workerId}, status ${statusLabel}`}
+        accessibilityLabel={`Select ${worker.name}, ${worker.workerId}, ${worker.role}, status ${statusLabel}`}
         onPress={() => selectWorker(worker)}
         style={({ pressed }) => [
           styles.candidateRow,
@@ -136,7 +149,7 @@ export function SiteLeadModeScreen({
             {worker.name}
           </Text>
           <Text style={styles.candidateMeta} numberOfLines={1}>
-            {worker.workerId} · {worker.badgeId}
+            {worker.workerId} · {worker.badgeId} · {worker.role}
           </Text>
         </View>
         <View style={styles.candidateRight}>
@@ -150,25 +163,57 @@ export function SiteLeadModeScreen({
   };
 
   const scannerSection = (
-    <VisitorQrScannerCard
-      testID="site-lead-qr-scanner"
-      eyebrow="WORKER QR / BADGE SCANNER"
-      frameTitle="Position worker QR or badge in frame"
-      fallbackText="Scan a worker pass or badge, or use the roster search to locate a worker."
-      demoLabel="Dev / demo worker scans"
-      demoTriggers={demoTriggers}
-      permissionStatus={cameraPermission.status}
-      onRequestPermission={handleRequestPermission}
-      onOpenSettings={handleOpenSettings}
-      onManualFallback={handleManualFallback}
-      onScan={handleScanWorker}
-    />
+    <View style={[styles.columnStack, { gap: sectionGap }]}>
+      <VisitorQrScannerCard
+        testID="site-lead-qr-scanner"
+        eyebrow="WORKER QR / BADGE SCANNER"
+        frameTitle="Position worker QR or badge in frame"
+        fallbackText="Scan a worker pass or badge, or enter a worker ID manually below."
+        demoLabel="Dev / demo worker scans"
+        demoTriggers={demoTriggers}
+        permissionStatus={cameraPermission.status}
+        onRequestPermission={handleRequestPermission}
+        onOpenSettings={handleOpenSettings}
+        onManualFallback={handleManualFallback}
+        onScan={handleScanWorker}
+      />
+
+      <CustomCard style={styles.card} testID="site-lead-manual-id-card">
+        <Text style={styles.sectionEyebrow}>MANUAL ID FALLBACK</Text>
+        <View style={styles.manualLookupRow}>
+          <View style={styles.flexInput}>
+            <AppTextInput
+              label="Worker ID or badge"
+              placeholder="e.g. W001 or BADGE-W001"
+              value={manualId}
+              onChangeText={setManualId}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              returnKeyType="search"
+              onSubmitEditing={submitManualLookup}
+              testID="site-lead-manual-id-input"
+            />
+          </View>
+          <AppButton
+            label="Look Up"
+            accessibilityLabel="Look up worker by ID"
+            icon="search"
+            variant="secondary"
+            size="md"
+            onPress={submitManualLookup}
+            style={styles.lookupButton}
+          />
+        </View>
+      </CustomCard>
+    </View>
   );
 
   const searchSection = (
     <CustomCard style={styles.card} testID="site-lead-search-card">
       <View style={styles.cardHeaderRow}>
-        <Text style={styles.sectionEyebrow}>WORKER SEARCH</Text>
+        <Text style={styles.sectionEyebrow}>
+          WORKER SEARCH ({totalMatches})
+        </Text>
         {query.trim().length > 0 ? (
           <Pressable
             accessibilityRole="button"
@@ -186,7 +231,7 @@ export function SiteLeadModeScreen({
 
       <AppTextInput
         label="Search worker"
-        placeholder="Name, worker ID, or badge (e.g. W001)"
+        placeholder="Name, worker ID, badge, or role"
         value={query}
         onChangeText={setQuery}
         autoCapitalize="none"
@@ -194,16 +239,42 @@ export function SiteLeadModeScreen({
         testID="site-lead-search-input"
       />
 
-      {filteredCandidates.length > 0 ? (
+      {searchError ? (
+        <View style={styles.emptyState} testID="site-lead-search-error">
+          <Icon name="alertTriangle" size={24} color={COLORS.dangerDark} />
+          <Text style={styles.emptyTitle}>Search failed</Text>
+          <Text style={styles.emptySubtitle}>{searchError}</Text>
+          <AppButton
+            label="Retry Search"
+            variant="outline"
+            size="sm"
+            onPress={retrySearch}
+          />
+        </View>
+      ) : isSearching && filteredCandidates.length === 0 ? (
+        <View style={styles.emptyState} testID="site-lead-search-loading">
+          <ActivityIndicator color={COLORS.primary} />
+          <Text style={styles.emptySubtitle}>Searching workers…</Text>
+        </View>
+      ) : filteredCandidates.length > 0 ? (
         <View style={styles.candidateList}>
           {filteredCandidates.map(renderCandidateRow)}
+          {hasMore ? (
+            <AppButton
+              label="Load more workers"
+              variant="outline"
+              size="sm"
+              loading={isSearching}
+              onPress={loadMore}
+            />
+          ) : null}
         </View>
       ) : (
         <View style={styles.emptyState} testID="site-lead-search-empty">
           <Icon name="search" size={24} color={COLORS.textMuted} />
           <Text style={styles.emptyTitle}>No matching workers found</Text>
           <Text style={styles.emptySubtitle}>
-            Check the spelling, worker ID, or badge number and try again.
+            Check the spelling, worker ID, badge number, or role and try again.
           </Text>
           {query.trim().length > 0 ? (
             <AppButton
@@ -222,7 +293,7 @@ export function SiteLeadModeScreen({
     !isOnline || queuedActions.length > 0 || lastSyncError !== null;
 
   const statusAndActionsSection = (
-    <View style={[styles.rightStack, { gap: sectionGap }]}>
+    <View style={[styles.columnStack, { gap: sectionGap }]}>
       {showQueueBanner ? (
         <CustomCard style={styles.queueCard} testID="site-lead-queue-banner">
           <View style={styles.alertHeaderRow}>
@@ -262,7 +333,7 @@ export function SiteLeadModeScreen({
         <CustomCard style={styles.errorCard} testID="site-lead-scan-error">
           <View style={styles.alertHeaderRow}>
             <Icon name="alertTriangle" size={18} color={COLORS.dangerDark} />
-            <Text style={styles.errorTitle}>Scan not recognised</Text>
+            <Text style={styles.errorTitle}>Worker lookup failed</Text>
           </View>
           <Text style={styles.errorMessage}>{scanError}</Text>
           <View style={styles.inlineActionRow}>
@@ -284,102 +355,15 @@ export function SiteLeadModeScreen({
         </CustomCard>
       ) : null}
 
-      <CustomCard style={styles.card} testID="site-lead-selected-worker">
-        <View style={styles.cardHeaderRow}>
-          <Text style={styles.sectionEyebrow}>WORKER DETAILS & ACTION</Text>
-          {selectedWorker ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Clear selected worker"
-              onPress={clearSelection}
-              style={({ pressed }) => [
-                styles.inlineLink,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.inlineLinkText}>Clear</Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        {selectedWorker ? (
-          <View style={styles.selectedBody}>
-            <View style={styles.workerIdentityRow}>
-              <View style={styles.workerIdentityText}>
-                <Text style={styles.workerName}>{selectedWorker.name}</Text>
-                <Text style={styles.workerIds}>
-                  {selectedWorker.workerId} · {selectedWorker.badgeId}
-                </Text>
-              </View>
-              <View style={styles.statusColumn}>
-                <Text style={styles.detailLabel}>Status</Text>
-                <Text
-                  testID="site-lead-worker-status"
-                  style={[
-                    styles.statusValueLarge,
-                    { color: getStatusColor(selectedWorker.attendanceStatus) },
-                  ]}
-                >
-                  {formatStatusLabel(selectedWorker.attendanceStatus)}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.detailGrid}>
-              <View style={styles.detailCell}>
-                <Text style={styles.detailLabel}>Site</Text>
-                <Text style={styles.detailValue}>
-                  {selectedWorker.siteId || APP_CONFIG.CURRENT_SITE_ID}
-                </Text>
-              </View>
-              <View style={styles.detailCell}>
-                <Text style={styles.detailLabel}>Gate</Text>
-                <Text style={styles.detailValue}>{activeGateId}</Text>
-              </View>
-              <View style={styles.detailCell}>
-                <Text style={styles.detailLabel}>Last Activity</Text>
-                <Text style={styles.detailValue}>
-                  {selectedWorker.lastEventAt !== null
-                    ? formatTime(selectedWorker.lastEventAt)
-                    : 'No activity today'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.actionRow}>
-              <AppButton
-                label="Check In"
-                accessibilityLabel="Check In"
-                icon="checkIn"
-                variant="primary"
-                size="md"
-                loading={isSubmitting}
-                onPress={handleCheckIn}
-                style={styles.flexButton}
-              />
-              <AppButton
-                label="Check Out"
-                accessibilityLabel="Check Out"
-                icon="checkOut"
-                variant="outline"
-                size="md"
-                loading={isSubmitting}
-                onPress={handleCheckOut}
-                style={styles.flexButton}
-              />
-            </View>
-          </View>
-        ) : (
-          <View style={styles.emptySelection}>
-            <Icon name="user" size={26} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>Select or scan a worker</Text>
-            <Text style={styles.emptySubtitle}>
-              Scan a worker QR pass or badge, or choose a worker from search to
-              record an explicit check-in or check-out.
-            </Text>
-          </View>
-        )}
-      </CustomCard>
+      <SiteLeadWorkerSummaryCard
+        worker={selectedWorker}
+        gateId={activeGateId}
+        isSubmitting={isSubmitting}
+        submittingAction={submittingAction}
+        onCheckIn={handleCheckIn}
+        onCheckOut={handleCheckOut}
+        onClear={clearSelection}
+      />
 
       {conflict ? (
         <CustomCard
@@ -407,6 +391,7 @@ export function SiteLeadModeScreen({
               label="Confirm Override"
               variant="danger"
               size="sm"
+              disabled={isSubmitting}
               loading={isSubmitting}
               onPress={handleConfirmOverride}
               style={styles.flexButton}
@@ -521,7 +506,10 @@ export function SiteLeadModeScreen({
         </View>
 
         {isTablet ? (
-          <View style={[styles.tabletGrid, { gap: sectionGap }]}>
+          <View
+            style={[styles.tabletGrid, { gap: sectionGap }]}
+            testID="site-lead-tablet-grid"
+          >
             <View style={[styles.tabletColumn, { gap: sectionGap }]}>
               {scannerSection}
               {searchSection}
@@ -531,7 +519,10 @@ export function SiteLeadModeScreen({
             </View>
           </View>
         ) : (
-          <View style={[styles.phoneStack, { gap: sectionGap }]}>
+          <View
+            style={[styles.phoneStack, { gap: sectionGap }]}
+            testID="site-lead-phone-stack"
+          >
             {scannerSection}
             {statusAndActionsSection}
             {searchSection}
@@ -592,7 +583,7 @@ const styles = StyleSheet.create({
   phoneStack: {
     width: '100%',
   },
-  rightStack: {
+  columnStack: {
     width: '100%',
   },
   card: {
@@ -617,6 +608,18 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.caption,
     color: COLORS.primary,
     fontWeight: '700',
+  },
+  manualLookupRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: SPACING.sm,
+  },
+  flexInput: {
+    flex: 1,
+    minWidth: 0,
+  },
+  lookupButton: {
+    minHeight: 54,
   },
   candidateList: {
     gap: SPACING.xs + 2,
@@ -665,12 +668,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     gap: SPACING.sm,
   },
-  emptySelection: {
-    alignItems: 'center',
-    paddingVertical: SPACING.xl,
-    paddingHorizontal: SPACING.md,
-    gap: SPACING.sm,
-  },
   emptyTitle: {
     ...TYPOGRAPHY.subheading,
     color: COLORS.textPrimary,
@@ -680,63 +677,6 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.caption,
     color: COLORS.textSecondary,
     textAlign: 'center',
-  },
-  selectedBody: {
-    gap: SPACING.md,
-  },
-  workerIdentityRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: SPACING.md,
-  },
-  workerIdentityText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  workerName: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.textPrimary,
-  },
-  workerIds: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  statusColumn: {
-    alignItems: 'flex-end',
-    gap: 2,
-  },
-  statusValueLarge: {
-    ...TYPOGRAPHY.subheading,
-    fontWeight: '800',
-  },
-  detailGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.md,
-    paddingVertical: SPACING.sm,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: COLORS.border,
-  },
-  detailCell: {
-    minWidth: 96,
-    flex: 1,
-    gap: 2,
-  },
-  detailLabel: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textMuted,
-  },
-  detailValue: {
-    ...TYPOGRAPHY.label,
-    color: COLORS.textPrimary,
-    fontWeight: '700',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
   },
   inlineActionRow: {
     flexDirection: 'row',
