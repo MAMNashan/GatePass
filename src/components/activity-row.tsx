@@ -4,7 +4,11 @@ import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { ActivitySyncStatus } from '../types/activity';
 import { ActivityLogEntry } from '../types/gatepass';
 import { cleanWorkerName } from '../utils/attendance-summary';
-import { formatDate, formatTime } from '../utils/date-formatter';
+import {
+  formatLocalDateTime,
+  formatLocalTime,
+  toUtcIsoString,
+} from '../utils/date-time';
 import { Icon } from './icon';
 import { WorkerAvatar } from './worker-avatar';
 
@@ -91,8 +95,9 @@ export function ActivityRow({
           ) : null}
         </View>
         <Text style={styles.time}>
-          {showDate ? `${formatDate(entry.timestamp)} · ` : ''}
-          {formatTime(entry.timestamp)}
+          {showDate
+            ? formatLocalDateTime(toUtcIsoString(entry.timestamp) ?? '')
+            : formatLocalTime(toUtcIsoString(entry.timestamp) ?? '')}
         </Text>
       </View>
     </View>

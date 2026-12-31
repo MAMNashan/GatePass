@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { COLORS, RADIUS } from '../constants/theme';
+import { CARD_SHADOW, COLORS } from '../constants/theme';
 import { Icon } from './icon';
 
 interface NotificationBellButtonProps {
@@ -8,7 +8,7 @@ interface NotificationBellButtonProps {
   onPress: () => void;
 }
 
-/** Compact header button opening the W3-08 Notification Centre with unread badge count. */
+/** Modern circular header button opening the Notification Centre with unread badge. */
 export function NotificationBellButton({
   unreadCount,
   onPress,
@@ -26,7 +26,7 @@ export function NotificationBellButton({
       onPress={onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
-      <Icon name="bell" size={20} color={COLORS.textPrimary} />
+      <Icon name="bell" size={19} color={COLORS.textPrimary} />
       {unreadCount > 0 ? (
         <View style={styles.badge} testID="notification-unread-badge">
           <Text style={styles.badgeText}>{badgeLabel}</Text>
@@ -40,17 +40,18 @@ const styles = StyleSheet.create({
   button: {
     width: 40,
     height: 40,
-    borderRadius: RADIUS.md,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surface,
     alignItems: 'center',
     justifyContent: 'center',
+    ...CARD_SHADOW,
   },
   badge: {
     position: 'absolute',
-    top: -5,
-    right: -5,
+    top: -4,
+    right: -4,
     minWidth: 18,
     height: 18,
     paddingHorizontal: 4,

@@ -1,23 +1,29 @@
-export function formatDate(timestamp: number): string {
-  const date = new Date(timestamp);
-  return date.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-  });
+import {
+  formatLocalDate,
+  formatLocalDateTime,
+  formatLocalTime,
+  TimestampInput,
+} from './date-time';
+
+export function formatDate(
+  timestamp: TimestampInput,
+  timeZone?: string,
+): string {
+  return formatLocalDate(timestamp, timeZone);
 }
 
-export function formatTime(timestamp: number): string {
-  const date = new Date(timestamp);
-  return date.toLocaleTimeString(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+export function formatTime(
+  timestamp: TimestampInput,
+  timeZone?: string,
+): string {
+  return formatLocalTime(timestamp, timeZone);
 }
 
-export function formatDateTime(timestamp: number): string {
-  return `${formatDate(timestamp)} · ${formatTime(timestamp)}`;
+export function formatDateTime(
+  timestamp: TimestampInput,
+  timeZone?: string,
+): string {
+  return formatLocalDateTime(timestamp, timeZone);
 }
 
 export function getRemainingSeconds(

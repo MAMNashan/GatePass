@@ -37,7 +37,7 @@ import {
   SiteLeadWorkerCandidate,
   SiteLeadWorkerSearchAdapter,
 } from '../types/site-lead';
-import { formatTime } from '../utils/date-formatter';
+import { formatLocalTime, toUtcIsoString } from '../utils/date-time';
 
 export const SITE_LEAD_FLATLIST_TUNING = {
   initialNumToRender: 15,
@@ -480,7 +480,8 @@ export function SiteLeadModeScreen({
           </View>
           <Text style={styles.feedbackMessage}>{feedback.message}</Text>
           <Text style={styles.feedbackMeta}>
-            {feedback.gateId} · {formatTime(feedback.timestamp)}
+            {feedback.gateId} ·{' '}
+            {formatLocalTime(toUtcIsoString(feedback.timestamp) ?? '')}
           </Text>
         </CustomCard>
       ) : null}

@@ -1,4 +1,5 @@
 import React from 'react';
+import { PanResponder, PanResponderCallbacks } from 'react-native';
 import {
   act,
   fireEvent,
@@ -16,8 +17,15 @@ import {
 import {
   countUnreadNotifications,
   filterNotifications,
+  groupNotificationsByDay,
   refreshNotificationCentre,
 } from '../src/api/services/notification-centre-service';
+import {
+  NotificationRow,
+  resolveNotificationSwipeRelease,
+  SWIPE_CONFIRM_THRESHOLD,
+  SWIPE_OPEN_THRESHOLD,
+} from '../src/components/notification-row';
 import { APP_CONFIG } from '../src/constants/config';
 import { ActivityLogScreen } from '../src/screens/activity-log-screen';
 import { NotificationCentreScreen } from '../src/screens/notification-centre-screen';
@@ -278,45 +286,61 @@ describe('W3-08 NotificationCentreScreen & service (read/unread, mark all, pull-
     jest.restoreAllMocks();
   });
 
-  test('counts unread, marks individual notifications read, marks all as read, and shows empty states', () => {
+  test('groups notifications by day, shows segmented counts, toggles read state via unread dot, and updates detail pane', () => {
     const notifications = useNotificationStore.getState().notifications;
     expect(countUnreadNotifications(notifications)).toBe(3);
     expect(filterNotifications(notifications, 'UNREAD')).toHaveLength(3);
+
+    const grouped = groupNotificationsByDay(notifications);
+    expect(grouped.map(section => section.title)).toEqual([
+      'Today',
+      'Yesterday',
+    ]);
 
     const onBack = jest.fn();
     render(<NotificationCentreScreen onBack={onBack} />);
 
     expect(screen.getByTestId('notification-centre-tablet-grid')).toBeTruthy();
-    expect(
-      screen.getByTestId('notification-centre-unread-count'),
-    ).toBeTruthy();
+    expect(screen.getByTestId('notification-section-Today')).toBeTruthy();
+    expect(screen.getByTestId('notification-section-Yesterday')).toBeTruthy();
+    expect(screen.getByTestId('notification-centre-unread-count')).toBeTruthy();
     expect(screen.getByText('3 unread')).toBeTruthy();
+
+    // Segmented pill tabs display counts cleanly.
+    expect(screen.getByRole('tab', { name: 'All (4)' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Unread (3)' })).toBeTruthy();
 
     // Back action works cleanly.
     fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(onBack).toHaveBeenCalledTimes(1);
 
-    // Tapping an unread notification marks it as read.
+    // Tapping an unread notification marks it as read and removes the 8px unread dot.
     const firstUnread = notifications.find(item => !item.read)!;
     expect(
-      screen.getByTestId(`notification-state-${firstUnread.id}`).props.children,
-    ).toBe('Unread');
+      screen.getByTestId(`notification-unread-dot-${firstUnread.id}`),
+    ).toBeTruthy();
 
     fireEvent.press(screen.getByTestId(`notification-row-${firstUnread.id}`));
     expect(
-      screen.getByTestId(`notification-state-${firstUnread.id}`).props.children,
-    ).toBe('Read');
+      screen.queryByTestId(`notification-unread-dot-${firstUnread.id}`),
+    ).toBeNull();
     expect(screen.getByText('2 unread')).toBeTruthy();
+    expect(screen.getByTestId('notification-detail-already-read')).toBeTruthy();
 
-    // Mark all as read marks remaining items read and hides Mark all button.
-    fireEvent.press(screen.getByRole('button', { name: 'Mark all as read' }));
+    // Icon-only Mark all notifications as read marks remaining items read and disables cleanly.
+    expect(screen.queryByText('Mark all read')).toBeNull();
+    const markAllButton = screen.getByRole('button', {
+      name: 'Mark all notifications as read',
+    });
+    fireEvent.press(markAllButton);
     expect(screen.getByText('All read')).toBeTruthy();
     expect(
-      screen.queryByRole('button', { name: 'Mark all as read' }),
-    ).toBeNull();
+      screen.getByRole('button', { name: 'Mark all notifications as read' })
+        .props.accessibilityState.disabled,
+    ).toBe(true);
 
-    // Switching to Unread tab when all read shows caught-up empty state.
-    fireEvent.press(screen.getByRole('tab', { name: 'Unread, 0' }));
+    // Switching to Unread (0) tab when all read shows caught-up empty state.
+    fireEvent.press(screen.getByRole('tab', { name: 'Unread (0)' }));
     expect(screen.getByTestId('notifications-empty-state')).toBeTruthy();
     expect(screen.getByText('You’re all caught up')).toBeTruthy();
 
@@ -325,6 +349,138 @@ describe('W3-08 NotificationCentreScreen & service (read/unread, mark all, pull-
       useNotificationStore.getState().clearAllNotifications();
     });
     expect(screen.getByText('No notifications yet')).toBeTruthy();
+  });
+
+  test('supports Delete All confirmation modal (cancel keeps items, confirm empties list and resets badge)', () => {
+    render(<NotificationCentreScreen />);
+
+    const deleteAllButton = screen.getByRole('button', {
+      name: 'Delete all notifications',
+    });
+    expect(deleteAllButton.props.accessibilityState.disabled).toBe(false);
+
+    // Open Delete All modal and cancel -> notifications remain intact.
+    fireEvent.press(deleteAllButton);
+    expect(screen.getByTestId('delete-all-notifications-sheet')).toBeTruthy();
+    expect(screen.getByText('Delete all notifications?')).toBeTruthy();
+
+    fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    expect(useNotificationStore.getState().notifications).toHaveLength(4);
+
+    // Re-open Delete All modal and confirm -> clears all notifications & updates counts.
+    fireEvent.press(deleteAllButton);
+    fireEvent.press(
+      screen.getByRole('button', { name: 'Confirm delete all notifications' }),
+    );
+
+    expect(useNotificationStore.getState().notifications).toHaveLength(0);
+    expect(screen.getByText('All read')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'All (0)' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Unread (0)' })).toBeTruthy();
+    expect(screen.getByText('No notifications yet')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Delete all notifications' }).props
+        .accessibilityState.disabled,
+    ).toBe(true);
+  });
+
+  test('supports single-notification swipe-delete confirmation, cancel snap-back, and count updates', () => {
+    const notifications = useNotificationStore.getState().notifications;
+    const target = notifications[0]; // unread item
+
+    render(<NotificationCentreScreen />);
+    expect(screen.getByRole('tab', { name: 'All (4)' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Unread (3)' })).toBeTruthy();
+
+    // Tapping the revealed swipe Delete button opens single-delete confirmation modal.
+    fireEvent.press(screen.getByTestId(`notification-delete-action-${target.id}`));
+    expect(screen.getByTestId('delete-notification-sheet')).toBeTruthy();
+    expect(screen.getByText('Delete this notification?')).toBeTruthy();
+
+    // Cancel keeps the notification and snaps row back.
+    fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    expect(useNotificationStore.getState().notifications).toHaveLength(4);
+
+    // Confirm removes only that notification and updates All/Unread counts immediately.
+    fireEvent.press(screen.getByTestId(`notification-delete-action-${target.id}`));
+    fireEvent.press(
+      screen.getByRole('button', { name: 'Confirm delete notification' }),
+    );
+
+    expect(useNotificationStore.getState().notifications).toHaveLength(3);
+    expect(
+      useNotificationStore
+        .getState()
+        .notifications.some(item => item.id === target.id),
+    ).toBe(false);
+    expect(screen.getByRole('tab', { name: 'All (3)' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Unread (2)' })).toBeTruthy();
+    expect(screen.getByText('2 unread')).toBeTruthy();
+  });
+
+  test('NotificationRow triggers delete callback on right-to-left swipe past threshold and snaps back on cancel', () => {
+    expect(resolveNotificationSwipeRelease(-SWIPE_CONFIRM_THRESHOLD)).toBe(
+      'confirm-delete',
+    );
+    expect(resolveNotificationSwipeRelease(-SWIPE_OPEN_THRESHOLD)).toBe('open');
+    expect(resolveNotificationSwipeRelease(-20)).toBe('close');
+
+    let capturedConfig: PanResponderCallbacks | null = null;
+    const realCreate = PanResponder.create.bind(PanResponder);
+    jest.spyOn(PanResponder, 'create').mockImplementation(config => {
+      capturedConfig = config;
+      return realCreate(config);
+    });
+
+    const item = useNotificationStore.getState().notifications[0];
+    const onPress = jest.fn();
+    const onRequestDelete = jest.fn();
+
+    const { rerender } = render(
+      <NotificationRow
+        notification={item}
+        swipeResetToken={0}
+        onPress={onPress}
+        onRequestDelete={onRequestDelete}
+      />,
+    );
+
+    expect(capturedConfig).not.toBeNull();
+    const gesture = {
+      stateID: 1,
+      moveX: 180,
+      moveY: 100,
+      x0: 320,
+      y0: 100,
+      dx: -(SWIPE_CONFIRM_THRESHOLD + 12),
+      dy: 2,
+      vx: -0.6,
+      vy: 0,
+      numberActiveTouches: 1,
+      _accountsForMovesUpTo: 1000,
+    };
+
+    const dummyEvent = {} as Parameters<
+      NonNullable<PanResponderCallbacks['onPanResponderRelease']>
+    >[0];
+
+    act(() => {
+      capturedConfig?.onPanResponderMove?.(dummyEvent, gesture);
+      capturedConfig?.onPanResponderRelease?.(dummyEvent, gesture);
+    });
+
+    expect(onRequestDelete).toHaveBeenCalledWith(item);
+
+    // Incrementing swipeResetToken (cancel snap-back) keeps row cleanly mounted without triggering delete again.
+    rerender(
+      <NotificationRow
+        notification={item}
+        swipeResetToken={1}
+        onPress={onPress}
+        onRequestDelete={onRequestDelete}
+      />,
+    );
+    expect(onRequestDelete).toHaveBeenCalledTimes(1);
   });
 
   test('supports pull-to-refresh preserving locally-read flags and displays error retry on API failure', async () => {

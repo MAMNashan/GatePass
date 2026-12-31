@@ -2,17 +2,23 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { WorkerAttendanceSummary } from '../utils/attendance-summary';
+import { formatDuration } from '../utils/date-formatter';
 import {
-  formatDateTime,
-  formatDuration,
-  formatTime,
-} from '../utils/date-formatter';
+  formatLocalDateTime,
+  formatLocalTime,
+  toUtcIsoString,
+} from '../utils/date-time';
 
 /** Adds the date when a time falls before the summarized day (overnight). */
-export function formatDayTime(timestamp: number, dayStart: number): string {
+export function formatDayTime(
+  timestamp: number,
+  dayStart: number,
+  timeZone?: string,
+): string {
+  const iso = toUtcIsoString(timestamp) ?? '';
   return timestamp < dayStart
-    ? formatDateTime(timestamp)
-    : formatTime(timestamp);
+    ? formatLocalDateTime(iso, timeZone)
+    : formatLocalTime(iso, timeZone);
 }
 
 /** Check-in, check-out, trips and hours for one worker's day. */

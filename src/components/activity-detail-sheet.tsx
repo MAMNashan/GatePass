@@ -6,7 +6,11 @@ import {
   cleanWorkerName,
   WorkerAttendanceSummary,
 } from '../utils/attendance-summary';
-import { formatDate, formatTime } from '../utils/date-formatter';
+import {
+  formatLocalDate,
+  formatLocalTime,
+  toUtcIsoString,
+} from '../utils/date-time';
 import { AppButton } from './app-button';
 import { BottomSheet } from './bottom-sheet';
 import { ListRow } from './list-row';
@@ -64,8 +68,12 @@ export function ActivityDetailSheet({
               label={isCheckIn ? 'Checked in' : 'Checked out'}
               tone={isCheckIn ? 'success' : 'info'}
             />
-            <Text style={styles.time}>{formatTime(entry.timestamp)}</Text>
-            <Text style={styles.date}>{formatDate(entry.timestamp)}</Text>
+            <Text style={styles.time}>
+              {formatLocalTime(toUtcIsoString(entry.timestamp) ?? '')}
+            </Text>
+            <Text style={styles.date}>
+              {formatLocalDate(toUtcIsoString(entry.timestamp) ?? '')}
+            </Text>
           </View>
 
           <View style={styles.section}>

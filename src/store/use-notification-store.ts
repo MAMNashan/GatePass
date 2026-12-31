@@ -62,6 +62,7 @@ export interface NotificationStoreState {
   recordAttendanceNotification: (notification: AppNotification) => void;
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
+  deleteNotification: (id: string) => void;
   mergeNotifications: (
     incoming: readonly AppNotification[],
     refreshedAt?: number,
@@ -111,6 +112,13 @@ export const useNotificationStore = create<NotificationStoreState>()(
           notifications: state.notifications.map(item =>
             item.read ? item : { ...item, read: true },
           ),
+        })),
+
+      deleteNotification: (id: string) =>
+        set(state => ({
+          notifications: state.notifications.filter(item => item.id !== id),
+          foregroundBanner:
+            state.foregroundBanner?.id === id ? null : state.foregroundBanner,
         })),
 
       mergeNotifications: (

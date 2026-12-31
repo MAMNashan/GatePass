@@ -14,7 +14,7 @@ import {
   SiteLeadSyncStatus,
   SiteLeadWorkerCandidate,
 } from '../types/site-lead';
-import { formatDateTime } from '../utils/date-formatter';
+import { formatLocalDateTime, toUtcIsoString } from '../utils/date-time';
 import { getInitials } from '../utils/get-initials';
 import { AppButton } from './app-button';
 import { CustomCard } from './custom-card';
@@ -200,7 +200,9 @@ export function SiteLeadWorkerSummaryCard({
                 numberOfLines={1}
               >
                 {worker.lastEventAt !== null
-                  ? formatDateTime(worker.lastEventAt)
+                  ? formatLocalDateTime(
+                      toUtcIsoString(worker.lastEventAt) ?? '',
+                    )
                   : 'No activity recorded'}
               </Text>
             </View>

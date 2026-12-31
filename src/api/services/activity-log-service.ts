@@ -4,11 +4,14 @@ import {
   ActivitySyncStatus,
 } from '../../types/activity';
 import { ActivityLogEntry } from '../../types/gatepass';
-import { getDayStart } from '../../utils/attendance-summary';
-import { formatDate } from '../../utils/date-formatter';
-
-const DAY_MS = 86_400_000;
-const SEVEN_DAYS_MS = 7 * DAY_MS;
+import {
+  compareUtcTimestampsDesc,
+  formatDayGroupLabel,
+  getDayBucketKey,
+  isWithinRecentDayWindow,
+  TimestampInput,
+  toUtcIsoString,
+} from '../../utils/date-time';
 
 /** Returns whether an activity entry is still pending offline sync. */
 export function resolveActivitySyncStatus(
@@ -34,15 +37,17 @@ export function extractAvailableSites(
 
 /**
  * Filters check-in/out entries by event type (`ALL` / `CHECK_IN` / `CHECK_OUT`),
- * site ID (`ALL` or exact site), and quick date window (`ALL` / `TODAY` / `LAST_7_DAYS`).
+ * site ID (`ALL` or exact site), and timezone-safe date window
+ * (`ALL` / `TODAY` / `LAST_7_DAYS`).
  */
 export function filterActivityEntries(
   entries: readonly ActivityLogEntry[],
   criteria: ActivityFilterCriteria,
-  now: number = Date.now(),
+  now: TimestampInput = Date.now(),
+  timeZone?: string,
 ): ActivityLogEntry[] {
-  const todayStart = getDayStart(now);
-  const sevenDaysStart = todayStart - (SEVEN_DAYS_MS - DAY_MS);
+  const referenceIso = toUtcIsoString(now) ?? new Date().toISOString();
+  const todayBucket = getDayBucketKey(referenceIso, timeZone);
 
   return entries.filter(entry => {
     if (criteria.action !== 'ALL' && entry.action !== criteria.action) {
@@ -56,14 +61,17 @@ export function filterActivityEntries(
       return false;
     }
 
+    const entryIso = toUtcIsoString(entry.timestamp);
+    if (!entryIso) {
+      return criteria.dateRange === 'ALL';
+    }
+
     if (criteria.dateRange === 'TODAY') {
-      return (
-        entry.timestamp >= todayStart && entry.timestamp < todayStart + DAY_MS
-      );
+      return getDayBucketKey(entryIso, timeZone) === todayBucket;
     }
 
     if (criteria.dateRange === 'LAST_7_DAYS') {
-      return entry.timestamp >= sevenDaysStart;
+      return isWithinRecentDayWindow(entryIso, referenceIso, 7, timeZone);
     }
 
     return true;
@@ -71,31 +79,29 @@ export function filterActivityEntries(
 }
 
 /**
- * Groups activity log entries chronologically by local calendar day,
- * ordered newest day first and newest event first within each section.
+ * Groups activity log entries chronologically by local calendar day in `timeZone`
+ * (`Today`, `Yesterday`, or formatted date), ordered newest day and newest event first,
+ * without mutating source entries.
  */
 export function groupActivityEntriesByDay(
   entries: readonly ActivityLogEntry[],
-  now: number = Date.now(),
+  now: TimestampInput = Date.now(),
+  timeZone?: string,
 ): ActivityDaySection[] {
   if (entries.length === 0) {
     return [];
   }
 
-  const todayLabel = formatDate(now);
-  const yesterdayLabel = formatDate(now - DAY_MS);
-  const sorted = [...entries].sort((a, b) => b.timestamp - a.timestamp);
+  const referenceIso = toUtcIsoString(now) ?? new Date().toISOString();
+  const sorted = [...entries].sort((a, b) =>
+    compareUtcTimestampsDesc(a.timestamp, b.timestamp),
+  );
   const sections: ActivityDaySection[] = [];
 
   for (const entry of sorted) {
-    const dayLabel = formatDate(entry.timestamp);
-    const title =
-      dayLabel === todayLabel
-        ? 'Today'
-        : dayLabel === yesterdayLabel
-        ? 'Yesterday'
-        : dayLabel;
-    const dateKey = String(getDayStart(entry.timestamp));
+    const entryIso = toUtcIsoString(entry.timestamp) ?? '';
+    const dateKey = getDayBucketKey(entryIso, timeZone) || 'invalid';
+    const title = formatDayGroupLabel(entryIso, referenceIso, timeZone);
 
     const previous = sections[sections.length - 1];
     if (previous && previous.dateKey === dateKey) {

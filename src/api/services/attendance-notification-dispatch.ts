@@ -9,7 +9,11 @@ import {
   LocalNotificationBannerHandler,
   SimulatedAttendancePushPayload,
 } from '../../types/notification';
-import { formatTime } from '../../utils/date-formatter';
+import {
+  formatLocalTime,
+  TimestampInput,
+  toUtcIsoString,
+} from '../../utils/date-time';
 
 /** Window during which duplicate check-in/out dispatches for the same worker/action are suppressed. */
 export const ATTENDANCE_NOTIFICATION_DEDUPE_MS = 2_000;
@@ -36,13 +40,15 @@ export function formatAttendanceNotificationContent(params: {
   action: AttendanceAction;
   siteId: string;
   siteName?: string;
-  timestamp: number;
+  timestamp: TimestampInput;
+  timeZone?: string;
 }): { title: string; message: string; siteName: string } {
   const resolvedSiteName = resolveSiteDisplayName(
     params.siteId,
     params.siteName,
   );
-  const formattedTime = formatTime(params.timestamp);
+  const utcIso = toUtcIsoString(params.timestamp) ?? '';
+  const formattedTime = formatLocalTime(utcIso, params.timeZone);
 
   if (params.action === 'CHECK_IN') {
     return {

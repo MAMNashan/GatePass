@@ -40,7 +40,7 @@ import {
 import { useTabletLayout } from '../hooks/use-tablet-layout';
 import { ActivityLogEntry } from '../types/gatepass';
 import { WorkerAttendanceSummary } from '../utils/attendance-summary';
-import { formatDateTime } from '../utils/date-formatter';
+import { formatLocalDateTime, toUtcIsoString } from '../utils/date-time';
 
 const WORKER_EMPTY_MESSAGE =
   'No attendance history yet. Your check-ins and check-outs will appear here once scanned by a manager.';
@@ -423,11 +423,15 @@ function EvacuationActivitySection({
               />
             </View>
             <Text style={styles.evacTimestamp}>
-              {`Triggered: ${formatDateTime(item.receivedAt)}`}
+              {`Triggered: ${formatLocalDateTime(
+                toUtcIsoString(item.receivedAt) ?? '',
+              )}`}
             </Text>
             {item.clearedAt !== null ? (
               <Text style={styles.evacTimestamp}>
-                {`Ended: ${formatDateTime(item.clearedAt)}`}
+                {`Ended: ${formatLocalDateTime(
+                  toUtcIsoString(item.clearedAt) ?? '',
+                )}`}
               </Text>
             ) : null}
             {isManager ? (
@@ -438,7 +442,9 @@ function EvacuationActivitySection({
               <>
                 {item.safeConfirmedAt !== null ? (
                   <Text style={styles.evacTimestamp}>
-                    {`Marked safe: ${formatDateTime(item.safeConfirmedAt)}`}
+                    {`Marked safe: ${formatLocalDateTime(
+                      toUtcIsoString(item.safeConfirmedAt) ?? '',
+                    )}`}
                   </Text>
                 ) : null}
                 {item.qrTokenCode !== null ? (
@@ -447,9 +453,13 @@ function EvacuationActivitySection({
                       item.qrTokenStatus ?? 'active'
                     ).toUpperCase()}`}
                     {item.qrTokenConsumedAt !== null
-                      ? ` · Scanned ${formatDateTime(item.qrTokenConsumedAt)}`
+                      ? ` · Scanned ${formatLocalDateTime(
+                          toUtcIsoString(item.qrTokenConsumedAt) ?? '',
+                        )}`
                       : item.qrTokenIssuedAt !== null
-                      ? ` · Issued ${formatDateTime(item.qrTokenIssuedAt)}`
+                      ? ` · Issued ${formatLocalDateTime(
+                          toUtcIsoString(item.qrTokenIssuedAt) ?? '',
+                        )}`
                       : ''}
                   </Text>
                 ) : null}

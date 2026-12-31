@@ -65,6 +65,12 @@ export type LocalNotificationBannerHandler = (
   pushPayload: SimulatedAttendancePushPayload,
 ) => void;
 
+export interface NotificationDaySection {
+  title: string;
+  dateKey: string;
+  data: AppNotification[];
+}
+
 export interface NotificationsApiResponse {
   notifications: AppNotification[];
   fetchedAt: number;
