@@ -22,6 +22,7 @@ import { BottomTabNavigator } from './src/navigation/bottom-tab-navigator';
 import { ActivityLogScreen } from './src/screens/activity-log-screen';
 import { EmergencyScreen } from './src/screens/emergency-screen';
 import { GateScannerScreen } from './src/screens/gate-scanner-screen';
+import { NotificationCentreScreen } from './src/screens/notification-centre-screen';
 import { ProfileScreen } from './src/screens/profile-screen';
 import { SiteLeadModeScreen } from './src/screens/site-lead-mode-screen';
 import { VisitorKioskScreen } from './src/screens/visitor-kiosk-screen';
@@ -51,6 +52,7 @@ import {
   listenForSafeConfirmation,
 } from './src/api/services/safe-confirmation-service';
 import { flushPendingMarkSafeQueue } from './src/api/services/mark-safe-queue-service';
+import { countUnreadNotifications } from './src/api/services/notification-centre-service';
 import {
   flushPendingPushNotifications,
   initializePushNotifications,
@@ -60,6 +62,7 @@ import { useAlarmStore } from './src/store/use-alarm-store';
 import { useAuthStore } from './src/store/use-auth-store';
 import { useGateStore } from './src/store/use-gate-store';
 import { useMarkSafeQueueStore } from './src/store/use-mark-safe-queue-store';
+import { useNotificationStore } from './src/store/use-notification-store';
 import { RootTab } from './src/types/gatepass';
 import { registerEvacuationDevMenu } from './src/utils/evacuation-dev-tools';
 import {
@@ -72,6 +75,8 @@ type AuthStep = 'onboarding' | 'email-login' | 'email-otp' | 'visitor-kiosk';
 export function App() {
   const [activeTab, setActiveTab] = useState<RootTab>('WorkerPass');
   const [isSiteLeadModeOpen, setIsSiteLeadModeOpen] = useState(false);
+  const [isNotificationCentreOpen, setIsNotificationCentreOpen] =
+    useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const [authStep, setAuthStep] = useState<AuthStep>('onboarding');
   const [pendingEmail, setPendingEmail] = useState('');
@@ -95,6 +100,9 @@ export function App() {
   const alarmHasHydrated = useAlarmStore(state => state.hasHydrated);
   const pendingMarkSafeCount = useMarkSafeQueueStore(
     state => state.items.filter(item => item.status === 'pending').length,
+  );
+  const unreadNotificationCount = useNotificationStore(state =>
+    countUnreadNotifications(state.notifications),
   );
   const isManagerEvacuationActive = useAlarmStore(
     state => state.isManagerEvacuationActive,
@@ -154,6 +162,7 @@ export function App() {
       setAuthStep('onboarding');
       setActiveTab('WorkerPass');
       setIsSiteLeadModeOpen(false);
+      setIsNotificationCentreOpen(false);
     }
     wasAuthenticated.current = isAuthenticated;
   }, [isAuthenticated]);
@@ -162,7 +171,14 @@ export function App() {
     if (isEvacuationLockedForManager && isSiteLeadModeOpen) {
       setIsSiteLeadModeOpen(false);
     }
-  }, [isEvacuationLockedForManager, isSiteLeadModeOpen]);
+    if (isEvacuationLockedForManager && isNotificationCentreOpen) {
+      setIsNotificationCentreOpen(false);
+    }
+  }, [
+    isEvacuationLockedForManager,
+    isNotificationCentreOpen,
+    isSiteLeadModeOpen,
+  ]);
 
   useEffect(() => {
     if (isAuthenticated && !isManager && activeTab === 'GateScanner') {
@@ -367,6 +383,7 @@ export function App() {
         return;
       }
       setActiveTab(tab);
+      setIsNotificationCentreOpen(false);
       if (tab !== 'GateScanner') {
         setIsSiteLeadModeOpen(false);
       }
@@ -441,31 +458,50 @@ export function App() {
                 onRetry={reconnectMQTT}
               />
               <View style={styles.screenContainer}>
-                {effectiveTab === 'WorkerPass' ? (
-                  <WorkerPassScreen
-                    isManager={isManager}
-                    onTriggerEvacuation={handleManagerTriggerEvacuation}
+                {isNotificationCentreOpen && !isEvacuationLockedForManager ? (
+                  <NotificationCentreScreen
+                    onBack={() => setIsNotificationCentreOpen(false)}
                   />
-                ) : null}
-                {isManager && effectiveTab === 'GateScanner' ? (
-                  isSiteLeadModeOpen && !isEvacuationLockedForManager ? (
-                    <SiteLeadModeScreen
-                      onBack={() => setIsSiteLeadModeOpen(false)}
-                    />
-                  ) : (
-                    <GateScannerScreen
-                      isActiveTab
-                      onOpenActivityLog={() => handleSelectTab('Activity')}
-                      onOpenSiteLeadMode={() => setIsSiteLeadModeOpen(true)}
-                      isEvacuationActive={isEvacuationLockedForManager}
-                      onEndEvacuation={() => endSiteEvacuation()}
-                    />
-                  )
-                ) : null}
-                {effectiveTab === 'Activity' ? <ActivityLogScreen /> : null}
-                {/* Alerts tab is hidden for Demo 1; screen kept for the alarm milestones. */}
-                {effectiveTab === 'Emergency' ? <EmergencyScreen /> : null}
-                {effectiveTab === 'Profile' ? <ProfileScreen /> : null}
+                ) : (
+                  <>
+                    {effectiveTab === 'WorkerPass' ? (
+                      <WorkerPassScreen
+                        isManager={isManager}
+                        onTriggerEvacuation={handleManagerTriggerEvacuation}
+                        onOpenNotifications={() =>
+                          setIsNotificationCentreOpen(true)
+                        }
+                        unreadNotificationCount={unreadNotificationCount}
+                      />
+                    ) : null}
+                    {isManager && effectiveTab === 'GateScanner' ? (
+                      isSiteLeadModeOpen && !isEvacuationLockedForManager ? (
+                        <SiteLeadModeScreen
+                          onBack={() => setIsSiteLeadModeOpen(false)}
+                        />
+                      ) : (
+                        <GateScannerScreen
+                          isActiveTab
+                          onOpenActivityLog={() => handleSelectTab('Activity')}
+                          onOpenSiteLeadMode={() => setIsSiteLeadModeOpen(true)}
+                          isEvacuationActive={isEvacuationLockedForManager}
+                          onEndEvacuation={() => endSiteEvacuation()}
+                        />
+                      )
+                    ) : null}
+                    {effectiveTab === 'Activity' ? (
+                      <ActivityLogScreen
+                        onOpenNotifications={() =>
+                          setIsNotificationCentreOpen(true)
+                        }
+                        unreadNotificationCount={unreadNotificationCount}
+                      />
+                    ) : null}
+                    {/* Alerts tab is hidden for Demo 1; screen kept for the alarm milestones. */}
+                    {effectiveTab === 'Emergency' ? <EmergencyScreen /> : null}
+                    {effectiveTab === 'Profile' ? <ProfileScreen /> : null}
+                  </>
+                )}
               </View>
 
               {!isEvacuationLockedForManager ? (

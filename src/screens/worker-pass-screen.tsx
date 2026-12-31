@@ -16,6 +16,7 @@ import { GatePassWordmark } from '../components/gate-pass-logo';
 import { Icon } from '../components/icon';
 import { MockProfileAvatar } from '../components/mock-profile-avatar';
 import { MqttStatusIndicator } from '../components/mqtt-status-indicator';
+import { NotificationBellButton } from '../components/notification-bell-button';
 import { QrPassSheet } from '../components/qr-pass-sheet';
 import { ScreenHeader } from '../components/screen-header';
 import {
@@ -37,11 +38,15 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 interface WorkerPassScreenProps {
   isManager?: boolean;
   onTriggerEvacuation?: () => Promise<void> | void;
+  onOpenNotifications?: () => void;
+  unreadNotificationCount?: number;
 }
 
 export function WorkerPassScreen({
   isManager,
   onTriggerEvacuation,
+  onOpenNotifications,
+  unreadNotificationCount = 0,
 }: WorkerPassScreenProps = {}) {
   const { width } = useWindowDimensions();
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
@@ -88,7 +93,17 @@ export function WorkerPassScreen({
         <ScreenHeader
           title="My Pass"
           subtitle="Show this at the site gate"
-          right={<MqttStatusIndicator />}
+          right={
+            <View style={styles.headerRight}>
+              <MqttStatusIndicator />
+              {onOpenNotifications ? (
+                <NotificationBellButton
+                  unreadCount={unreadNotificationCount}
+                  onPress={onOpenNotifications}
+                />
+              ) : null}
+            </View>
+          }
         />
 
         <View style={styles.passCard}>
@@ -303,6 +318,11 @@ const styles = StyleSheet.create({
     padding: SPACING.lg,
     gap: SPACING.lg,
     paddingBottom: SPACING.xxl,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
   },
   passCard: {
     borderRadius: RADIUS.xl,

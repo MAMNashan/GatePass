@@ -7,7 +7,9 @@ import {
   Text,
   View,
 } from 'react-native';
+import { resolveActivitySyncStatus } from '../api/services/activity-log-service';
 import { ActivityDetailSheet } from '../components/activity-detail-sheet';
+import { ActivityFilterChips } from '../components/activity-filter-chips';
 import { ActivityRow } from '../components/activity-row';
 import { AppButton } from '../components/app-button';
 import { ConfirmSheet } from '../components/confirm-sheet';
@@ -15,6 +17,7 @@ import { CustomCard } from '../components/custom-card';
 import { Icon, IconName } from '../components/icon';
 import { LoadingIndicator } from '../components/loading-indicator';
 import { ManagerActivityControls } from '../components/manager-activity-controls';
+import { NotificationBellButton } from '../components/notification-bell-button';
 import { ScreenHeader } from '../components/screen-header';
 import { SegmentedTabs } from '../components/segmented-tabs';
 import { ShiftSummaryCard } from '../components/shift-summary-card';
@@ -34,6 +37,7 @@ import {
   ManagerView,
   useActivityLog,
 } from '../hooks/use-activity-log';
+import { useTabletLayout } from '../hooks/use-tablet-layout';
 import { ActivityLogEntry } from '../types/gatepass';
 import { WorkerAttendanceSummary } from '../utils/attendance-summary';
 import { formatDateTime } from '../utils/date-formatter';
@@ -62,7 +66,18 @@ function isActivityEntry(item: ActivityListItem): item is ActivityLogEntry {
   return 'action' in item;
 }
 
-export function ActivityLogScreen() {
+interface ActivityLogScreenProps {
+  onOpenNotifications?: () => void;
+  unreadNotificationCount?: number;
+}
+
+const EMPTY_PENDING_IDS: ReadonlySet<string> = new Set();
+
+export function ActivityLogScreen({
+  onOpenNotifications,
+  unreadNotificationCount = 0,
+}: ActivityLogScreenProps = {}) {
+  const { isTablet, maxContentWidth } = useTabletLayout();
   const {
     role,
     canClearHistory,
@@ -77,6 +92,14 @@ export function ActivityLogScreen() {
     handleRefresh,
     filter,
     setFilter,
+    siteFilter = 'ALL',
+    setSiteFilter,
+    dateRangeFilter = 'ALL',
+    setDateRangeFilter,
+    availableSites = [],
+    hasActiveFilters = false,
+    resetFilters,
+    pendingEntryIds = EMPTY_PENDING_IDS,
     checkInCount,
     checkOutCount,
     isClearSheetVisible,
@@ -122,13 +145,20 @@ export function ActivityLogScreen() {
     ? [{ title: WORKER_LIST_TITLES[managerView], data: workerList }]
     : [];
 
+  const hasDateOrSiteFilter = dateRangeFilter !== 'ALL' || siteFilter !== 'ALL';
+
   return (
     <SectionList
+      testID="activity-section-list"
       sections={listSections}
       keyExtractor={item => (isActivityEntry(item) ? item.id : item.workerId)}
       keyboardShouldPersistTaps="handled"
       style={styles.list}
-      contentContainerStyle={styles.listContent}
+      contentContainerStyle={[
+        styles.listContent,
+        isTablet && styles.listContentTablet,
+        isTablet && { maxWidth: maxContentWidth },
+      ]}
       stickySectionHeadersEnabled={false}
       showsVerticalScrollIndicator={false}
       refreshControl={
@@ -154,6 +184,7 @@ export function ActivityLogScreen() {
               entry={item}
               showDate
               showAvatar={isManager}
+              syncStatus={resolveActivitySyncStatus(item.id, pendingEntryIds)}
               isFirst={index === 0}
               onPress={() => selectEntry(item)}
             />
@@ -176,19 +207,30 @@ export function ActivityLogScreen() {
                 : 'Your attendance · Saved on this device'
             }
             right={
-              canClearHistory && activityLog.length > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear activity log"
-                  hitSlop={8}
-                  onPress={openClearSheet}
-                  style={({ pressed }) => [
-                    styles.iconButton,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Icon name="trash" size={20} color={COLORS.danger} />
-                </Pressable>
+              onOpenNotifications ||
+              (canClearHistory && activityLog.length > 0) ? (
+                <View style={styles.headerActions}>
+                  {onOpenNotifications ? (
+                    <NotificationBellButton
+                      unreadCount={unreadNotificationCount}
+                      onPress={onOpenNotifications}
+                    />
+                  ) : null}
+                  {canClearHistory && activityLog.length > 0 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear activity log"
+                      hitSlop={8}
+                      onPress={openClearSheet}
+                      style={({ pressed }) => [
+                        styles.iconButton,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Icon name="trash" size={20} color={COLORS.danger} />
+                    </Pressable>
+                  ) : null}
+                </View>
               ) : null
             }
           />
@@ -239,14 +281,25 @@ export function ActivityLogScreen() {
           ) : null}
 
           {isEventFeed && activityLog.length > 0 ? (
-            <SegmentedTabs
-              tabs={FILTERS.map(tab => ({
-                ...tab,
-                count: filterCounts[tab.key],
-              }))}
-              value={filter}
-              onChange={setFilter}
-            />
+            <>
+              <SegmentedTabs
+                tabs={FILTERS.map(tab => ({
+                  ...tab,
+                  count: filterCounts[tab.key],
+                }))}
+                value={filter}
+                onChange={setFilter}
+              />
+              <ActivityFilterChips
+                dateRange={dateRangeFilter}
+                onSelectDateRange={setDateRangeFilter}
+                siteFilter={siteFilter}
+                availableSites={availableSites}
+                onSelectSite={setSiteFilter}
+                hasActiveFilters={hasActiveFilters}
+                onResetFilters={resetFilters}
+              />
+            </>
           ) : null}
 
           {storageError ? (
@@ -266,6 +319,8 @@ export function ActivityLogScreen() {
                 ? 'No matches'
                 : !isEventFeed
                 ? 'No workers to show'
+                : hasDateOrSiteFilter
+                ? 'No events match your filters'
                 : filter === 'CHECK_IN'
                 ? 'No check-ins yet'
                 : 'No check-outs yet'}
@@ -286,6 +341,14 @@ export function ActivityLogScreen() {
                 size="sm"
                 icon="x"
                 onPress={() => setSearchQuery('')}
+              />
+            ) : hasDateOrSiteFilter ? (
+              <AppButton
+                label="Reset filters"
+                variant="outline"
+                size="sm"
+                icon="x"
+                onPress={resetFilters}
               />
             ) : null}
           </CustomCard>
@@ -476,6 +539,15 @@ const styles = StyleSheet.create({
   listContent: {
     padding: SPACING.lg,
     paddingBottom: SPACING.xxl,
+  },
+  listContentTablet: {
+    width: '100%',
+    alignSelf: 'center',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
   },
   centered: {
     flex: 1,

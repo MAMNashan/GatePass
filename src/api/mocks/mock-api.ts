@@ -11,6 +11,8 @@ import {
 } from '../../db';
 import { mapApiError } from '../api-error';
 import { useAuthStore } from '../../store/use-auth-store';
+import { createSeedNotifications } from '../../store/use-notification-store';
+import { NotificationsApiResponse } from '../../types/notification';
 import { SiteLeadAttendanceApiResponse } from '../../types/site-lead';
 import {
   ApiErrorResponse,
@@ -283,6 +285,15 @@ mockApiAdapter.onPost('/site-lead/attendance').reply(async config => {
     gateId,
     recordedAt: timestamp,
     status: 'RECORDED',
+  };
+  return [200, response];
+});
+
+mockApiAdapter.onGet('/notifications').reply(async () => {
+  const now = Date.now();
+  const response: NotificationsApiResponse = {
+    notifications: createSeedNotifications(now),
+    fetchedAt: now,
   };
   return [200, response];
 });

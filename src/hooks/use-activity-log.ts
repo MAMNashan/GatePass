@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  extractAvailableSites,
+  filterActivityEntries,
+  groupActivityEntriesByDay,
+} from '../api/services/activity-log-service';
+import {
   evacuationHistoryRepository,
   evacuationQrTokenRepository,
   EvacuationHistoryRecord,
@@ -9,13 +14,14 @@ import {
 import { useAlarmStore } from '../store/use-alarm-store';
 import { useAuthStore } from '../store/use-auth-store';
 import { useGateStore } from '../store/use-gate-store';
+import { useSiteLeadStore } from '../store/use-site-lead-store';
 import { useSiteOccupancyStore } from '../store/use-site-occupancy-store';
-import { UserRole } from '../types/auth';
 import {
-  ActivityLogEntry,
-  AttendanceAction,
-  EvacuationEventStatus,
-} from '../types/gatepass';
+  ActivityActionFilter,
+  ActivityDateRangeFilter,
+} from '../types/activity';
+import { UserRole } from '../types/auth';
+import { ActivityLogEntry, EvacuationEventStatus } from '../types/gatepass';
 import {
   countOccupancy,
   getDayStart,
@@ -23,13 +29,12 @@ import {
   summarizeWorkerDay,
   WorkerAttendanceSummary,
 } from '../utils/attendance-summary';
-import { formatDate } from '../utils/date-formatter';
 import { useNow } from './use-now';
 import { useSelection } from './use-selection';
 import { useSiteAttendance } from './use-site-attendance';
 import { useSignedInWorkerId } from './use-signed-in-worker-id';
 
-export type ActivityFilter = 'ALL' | AttendanceAction;
+export type ActivityFilter = ActivityActionFilter;
 
 /** Manager worker lists; `today` is reached from the Today card. */
 export type WorkerListFilter =
@@ -61,11 +66,6 @@ function matchesWorkerFilter(
   }
 }
 
-interface DaySection {
-  title: string;
-  data: ActivityLogEntry[];
-}
-
 export interface ActivityEvacuationItem {
   id: string;
   alarmId: string;
@@ -79,25 +79,6 @@ export interface ActivityEvacuationItem {
   qrTokenStatus: QrTokenStatus | null;
   qrTokenIssuedAt: number | null;
   qrTokenConsumedAt: number | null;
-}
-
-function groupByDay(entries: ActivityLogEntry[]): DaySection[] {
-  const today = formatDate(Date.now());
-  const yesterday = formatDate(Date.now() - 86_400_000);
-  const sections: DaySection[] = [];
-
-  for (const entry of entries) {
-    const day = formatDate(entry.timestamp);
-    const title =
-      day === today ? 'Today' : day === yesterday ? 'Yesterday' : day;
-    const last = sections[sections.length - 1];
-    if (last && last.title === title) {
-      last.data.push(entry);
-    } else {
-      sections.push({ title, data: [entry] });
-    }
-  }
-  return sections;
 }
 
 function buildEvacuationItems(params: {
@@ -200,6 +181,7 @@ export function useActivityLog() {
   );
   const isManager = role === 'manager';
   const occupancy = useSiteOccupancyStore(state => state.occupancy);
+  const queuedSiteLeadActions = useSiteLeadStore(state => state.queuedActions);
 
   const activeAlarmId = useAlarmStore(state => state.activeAlarm?.alarmId);
   const safeReportCount = useAlarmStore(
@@ -209,6 +191,9 @@ export function useActivityLog() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<ActivityFilter>('ALL');
+  const [siteFilter, setSiteFilter] = useState<string>('ALL');
+  const [dateRangeFilter, setDateRangeFilter] =
+    useState<ActivityDateRangeFilter>('ALL');
   const [managerView, setManagerView] = useState<ManagerView>('events');
   const [searchQuery, setSearchQuery] = useState('');
   const [isClearSheetVisible, setIsClearSheetVisible] = useState(false);
@@ -317,6 +302,23 @@ export function useActivityLog() {
         : activityLog,
     [activityLog, isManager, searchQuery],
   );
+  const availableSites = useMemo(
+    () => extractAvailableSites(activityLog),
+    [activityLog],
+  );
+  const scopedLog = useMemo(
+    () =>
+      filterActivityEntries(
+        searchedLog,
+        {
+          action: 'ALL',
+          siteId: siteFilter,
+          dateRange: dateRangeFilter,
+        },
+        now,
+      ),
+    [dateRangeFilter, now, searchedLog, siteFilter],
+  );
   const searchedWorkers = useMemo(
     () =>
       listedWorkers.filter(summary =>
@@ -328,14 +330,21 @@ export function useActivityLog() {
   const searchSuggestions =
     searchQuery.trim().length >= MIN_SUGGESTION_CHARS ? searchedWorkers : [];
 
-  const sections = useMemo(
+  const filteredLog = useMemo(
     () =>
-      groupByDay(
-        filter === 'ALL'
-          ? searchedLog
-          : searchedLog.filter(entry => entry.action === filter),
-      ),
-    [filter, searchedLog],
+      filter === 'ALL'
+        ? scopedLog
+        : scopedLog.filter(entry => entry.action === filter),
+    [filter, scopedLog],
+  );
+
+  const sections = useMemo(
+    () => groupActivityEntriesByDay(filteredLog, now),
+    [filteredLog, now],
+  );
+  const pendingEntryIds = useMemo(
+    () => new Set(queuedSiteLeadActions.map(item => item.entry.id)),
+    [queuedSiteLeadActions],
   );
   const workerList = useMemo(
     () =>
@@ -373,8 +382,8 @@ export function useActivityLog() {
   );
 
   const checkInCount = useMemo(
-    () => searchedLog.filter(entry => entry.action === 'CHECK_IN').length,
-    [searchedLog],
+    () => scopedLog.filter(entry => entry.action === 'CHECK_IN').length,
+    [scopedLog],
   );
 
   // Both roles show the same site-wide totals. Workers only ever get the
@@ -398,11 +407,26 @@ export function useActivityLog() {
   const selectedWorker =
     knownWorkers.find(summary => summary.workerId === selectedWorkerId) ?? null;
 
+  const resetFilters = useCallback(() => {
+    setFilter('ALL');
+    setSiteFilter('ALL');
+    setDateRangeFilter('ALL');
+    setSearchQuery('');
+  }, []);
+
+  const hasActiveFilters =
+    filter !== 'ALL' ||
+    siteFilter !== 'ALL' ||
+    dateRangeFilter !== 'ALL' ||
+    searchQuery.trim().length > 0;
+
   /** Summary cards open their full list, so drop any leftover narrowing. */
   const openDrillDown = useCallback((view: ManagerView) => {
     setManagerView(view);
     setSearchQuery('');
     setFilter('ALL');
+    setSiteFilter('ALL');
+    setDateRangeFilter('ALL');
   }, []);
 
   const closeDetails = useCallback(() => {
@@ -453,8 +477,16 @@ export function useActivityLog() {
     handleRefresh,
     filter,
     setFilter,
+    siteFilter,
+    setSiteFilter,
+    dateRangeFilter,
+    setDateRangeFilter,
+    availableSites,
+    hasActiveFilters,
+    resetFilters,
+    pendingEntryIds,
     checkInCount,
-    checkOutCount: searchedLog.length - checkInCount,
+    checkOutCount: scopedLog.length - checkInCount,
     isClearSheetVisible,
     openClearSheet,
     closeClearSheet,

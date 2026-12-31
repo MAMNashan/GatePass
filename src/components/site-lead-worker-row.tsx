@@ -32,11 +32,11 @@ export function getSiteLeadWorkerItemLayout(
 }
 
 /** Constant-height separator matching `SITE_LEAD_WORKER_ROW_GAP`. */
-export const SiteLeadWorkerRowSeparator = memo(
-  function SiteLeadWorkerRowSeparator() {
-    return <View style={styles.separator} />;
-  },
-);
+function SiteLeadWorkerRowSeparatorBase() {
+  return <View style={styles.separator} />;
+}
+
+export const SiteLeadWorkerRowSeparator = memo(SiteLeadWorkerRowSeparatorBase);
 
 function areRowPropsEqual(
   prev: Readonly<SiteLeadWorkerRowProps>,
@@ -58,7 +58,7 @@ function areRowPropsEqual(
  * Memoized fixed-height worker list row tuned for 1,000+ Site Lead records.
  * Re-renders only when selection state or this worker's fields change.
  */
-export const SiteLeadWorkerRow = memo(function SiteLeadWorkerRow({
+function SiteLeadWorkerRowBase({
   worker,
   isSelected,
   onSelect,
@@ -98,8 +98,9 @@ export const SiteLeadWorkerRow = memo(function SiteLeadWorkerRow({
       </View>
     </Pressable>
   );
-},
-areRowPropsEqual);
+}
+
+export const SiteLeadWorkerRow = memo(SiteLeadWorkerRowBase, areRowPropsEqual);
 
 const styles = StyleSheet.create({
   row: {

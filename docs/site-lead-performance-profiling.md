@@ -1,59 +1,31 @@
-# Site Lead Mode Performance Profiling (W3-05 & W3-06)
+# Site Lead Mode — Performance Notes
 
-This guide documents what was measured for the GatePass **Site Lead Mode** 1,000+ worker list, the exact optimizations applied, and how to re-verify performance using React Native profiling tools.
+Quick notes on why the 1,000+ worker list lagged before W3-05, what we changed, and how to re-check it on a device.
 
-## 1. Baseline Bottlenecks Identified (Pre-W3-05)
+## What was slow before
 
-| Area | Baseline Issue | Impact at 1,000+ Workers |
-| --- | --- | --- |
-| List Rendering | `filteredCandidates.map(...)` inside a `ScrollView` | All matched rows mounted eagerly; dropped frames and high memory overhead on tablet and phone. |
-| Row Re-renders | Inline row renderer & closure per worker (`() => selectWorker(worker)`) | Selecting one worker or typing a search character re-rendered every visible row. |
-| Search Input | Filtering triggered synchronously on every keystroke | JS thread spikes during fast typing across 1,000+ records (`search lag`). |
-| Directory Merge | Repeated allocations for unchanged mock records | Broke shallow equality checks inside memoized list items. |
-| Pagination | No scroll-triggered incremental loading | Large result sets had to be rendered in one batch or manually paged. |
+- Rendered the worker list with `.map()` inside a `ScrollView`, so everything mounted at once.
+- Inline arrow functions per row re-rendered all visible rows whenever you tapped one worker or typed in search.
+- Search filtered on every keystroke, causing noticeable lag across 1,000+ items.
+- Directory merge created new object references on every pass, which broke `React.memo`.
+- No `onEndReached` pagination for larger result sets.
 
-## 2. Optimizations Applied
+## What we changed
 
-1. **Deterministic 1,000+ Worker Dataset (`src/api/mocks/site-lead-workers-mock.ts`)**
-   - Generates `1,000` deterministic mock workers (`W1001`–`W2000`) cached once at module load, merged after seeded roster workers (`W001`–`W008`) for **1,008** total unique workers with zero ID collisions.
-   - `mergeSiteLeadWorkerDirectory` reuses immutable mock worker references when no live attendance override exists, preserving `React.memo` cache hits.
-   - Activity log timestamps are indexed once in `O(log)` using a `Map` rather than scanning per worker.
+- **Mock dataset (`site-lead-workers-mock.ts`)**: Added 1,000 deterministic mock workers (`W1001`–`W2000`) cached at module load alongside `W001`–`W008` (1,008 total, no duplicate IDs). Reused unchanged object references when there's no live override, and switched activity log timestamp lookups to a `Map`.
+- **Debounced search & pagination (`use-debounced-value.ts`, `use-site-lead-check-in.ts`)**: Added a 250 ms debounce on search input. Paged results in batches of 25 using `onEndReached` (`0.4` threshold) with a manual "Load more workers" button as fallback. Deduplicated merged pages by `workerId`.
+- **Memoized row & `FlatList` tuning (`site-lead-worker-row.tsx`, `site-lead-mode-screen.tsx`)**:
+  - Moved rows into `SiteLeadWorkerRow` with `React.memo` and a stable `useCallback` handler.
+  - Locked row height to `68px` (+ `8px` separator) so `getItemLayout` uses a fixed stride of `76px`.
+  - Set `initialNumToRender: 15`, `maxToRenderPerBatch: 15`, `windowSize: 7`, `updateCellsBatchingPeriod: 50`, and `removeClippedSubviews: true`.
+  - Removed nested `FlatList` inside `ScrollView` (tablet landscape keeps the list and summary pane scrolling separately; phone uses a single root `FlatList`).
+- **Dev profiler hook (`use-render-profiler.ts`)**: Tracks commit counts and average intervals for `SiteLeadModeScreen` in `__DEV__` only.
 
-2. **Debounced Search + Deduplicated Pagination (`src/hooks/use-debounced-value.ts`, `src/hooks/use-site-lead-check-in.ts`)**
-   - Search queries debounce by **250 ms** (`SITE_LEAD_SEARCH_DEBOUNCE_MS`) via `useDebouncedValue`, eliminating intermediate filter passes during rapid typing.
-   - Page-based pagination (`SITE_LEAD_DEFAULT_PAGE_SIZE = 25`) loads additional pages via `FlatList` `onEndReached` (`onEndReachedThreshold: 0.4`) with a manual **Load more workers** fallback button.
-   - `deduplicateSiteLeadWorkers` enforces unique `workerId` keys across both local and remote (`searchAdapter`) page merges.
+## How to verify (RN Tools)
 
-3. **Memoized Fixed-Height Row + Tuned `FlatList` (`src/components/site-lead-worker-row.tsx`, `src/screens/site-lead-mode-screen.tsx`)**
-   - Extracted `SiteLeadWorkerRow` wrapped in `React.memo` with an explicit field comparator and stable `useCallback` press handler so selecting a row only re-renders the previously selected row and the newly selected row.
-   - Fixed row height (`68px`) + separator (`8px`) enables exact `getSiteLeadWorkerItemLayout` calculations without dynamic layout measurement.
-   - Tuned `FlatList` props (`SITE_LEAD_FLATLIST_TUNING`):
-     - `keyExtractor`: stable `workerId`
-     - `getItemLayout`: constant-stride `76px` calculation
-     - `initialNumToRender: 15`
-     - `maxToRenderPerBatch: 15`
-     - `windowSize: 7`
-     - `updateCellsBatchingPeriod: 50`
-     - `removeClippedSubviews: true`
-   - Eliminated nested `FlatList`-inside-`ScrollView`: on tablet landscape, the left column is a dedicated `FlatList` while the right column (`Worker Summary & Actions`) scrolls independently; on phone, a single root `FlatList` hosts the header and virtualized worker rows.
+Run with JS Dev Mode off (or a Profile/Release build) when checking FPS:
 
-4. **Dev-Only Render Profiling Hook (`src/hooks/use-render-profiler.ts`)**
-   - `useRenderProfiler('SiteLeadModeScreen')` counts commits and tracks average inter-commit intervals in `__DEV__` with zero production overhead and optional rapid re-render burst logging (`logInDev: true`).
-
-## 3. Profiling Checklist (React Native Tools)
-
-Run the app in Release/Profile mode or Dev mode with JS Dev Mode disabled when measuring FPS:
-
-- **React DevTools Profiler (Render Count)**
-  - Record a trace while selecting worker `W001`, then `W002`, then `W1005`.
-  - Confirm `SiteLeadWorkerRow` only commits for the deselected and newly selected rows (2 row commits, not 25+).
-  - Confirm `SiteLeadModeScreen` commit duration stays `< 8 ms` per interaction.
-- **Search Lag Check**
-  - Type `"Field Engineer"` rapidly into `Search worker`.
-  - Confirm the search input stays responsive with zero dropped keystrokes and the list filters once after the 250 ms debounce window settles.
-- **React Native Perf Monitor / Flipper (Scroll Smoothness)**
-  - Enable **Show Perf Monitor** from the React Native Dev Menu.
-  - Fling-scroll through 10+ pages (`250+` loaded rows) on iPad landscape and iPhone portrait.
-  - Target: UI thread `60 FPS` (or `120 FPS` on ProMotion), JS thread `>= 55 FPS` with zero blank-frame stalls during `onEndReached` page appends.
-- **Duplicate Key & Memory Sanity**
-  - Scroll rapidly across page boundaries and toggle search queries; confirm zero `Encountered two children with the same key` warnings in Metro/LogBox.
+- **React DevTools Profiler**: Tap `W001` → `W002` → `W1005`. Only the deselected and newly selected rows should re-render (2 row commits, not 25+). Keep `SiteLeadModeScreen` commits under `8 ms`.
+- **Search lag**: Type `"Field Engineer"` quickly. Input shouldn't drop characters, and the list should filter once after the 250 ms debounce.
+- **Perf Monitor (scroll)**: Turn on **Show Perf Monitor** and fling-scroll past 10+ pages (250+ rows) on iPad landscape and iPhone portrait. Aim for `60 FPS` UI thread (`>= 55 FPS` JS thread) with no stalls on `onEndReached`.
+- **Keys & warnings**: Jump between search queries and scroll across page breaks—check Metro/LogBox for zero duplicate key warnings.

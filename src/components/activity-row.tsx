@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../constants/theme';
+import { ActivitySyncStatus } from '../types/activity';
 import { ActivityLogEntry } from '../types/gatepass';
 import { cleanWorkerName } from '../utils/attendance-summary';
 import { formatDate, formatTime } from '../utils/date-formatter';
@@ -13,6 +14,8 @@ interface ActivityRowProps {
   isFirst?: boolean;
   /** Shows who was scanned, for lists that mix workers. */
   showAvatar?: boolean;
+  /** Sync status for the activity entry (`Synced` / `Pending`). */
+  syncStatus?: ActivitySyncStatus;
   /** When set, the row becomes pressable (e.g. to open entry details). */
   onPress?: () => void;
 }
@@ -23,11 +26,13 @@ export function ActivityRow({
   showDate = false,
   isFirst = false,
   showAvatar = false,
+  syncStatus,
   onPress,
 }: ActivityRowProps) {
   const isCheckIn = entry.action === 'CHECK_IN';
   const tint = isCheckIn ? COLORS.success : COLORS.primary;
   const displayName = cleanWorkerName(entry.workerName ?? '') || entry.workerId;
+  const isPending = syncStatus === 'PENDING';
 
   const content = (
     <View style={[styles.row, !isFirst && styles.divider]}>
@@ -62,9 +67,29 @@ export function ActivityRow({
       </View>
 
       <View style={styles.right}>
-        <Text style={[styles.action, { color: tint }]}>
-          {isCheckIn ? 'Checked in' : 'Checked out'}
-        </Text>
+        <View style={styles.badgeRow}>
+          <View
+            style={[
+              styles.actionBadge,
+              isCheckIn ? styles.actionBadgeIn : styles.actionBadgeOut,
+            ]}
+          >
+            <Text style={[styles.action, { color: tint }]}>
+              {isCheckIn ? 'Checked in' : 'Checked out'}
+            </Text>
+          </View>
+          {syncStatus ? (
+            <Text
+              testID={`activity-sync-${entry.id}`}
+              style={[
+                styles.syncLabel,
+                isPending ? styles.syncPending : styles.syncSynced,
+              ]}
+            >
+              {isPending ? 'Pending' : 'Synced'}
+            </Text>
+          ) : null}
+        </View>
         <Text style={styles.time}>
           {showDate ? `${formatDate(entry.timestamp)} · ` : ''}
           {formatTime(entry.timestamp)}
@@ -120,11 +145,37 @@ const styles = StyleSheet.create({
   },
   right: {
     alignItems: 'flex-end',
-    gap: 2,
+    gap: 4,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs + 2,
+  },
+  actionBadge: {
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 2,
+    borderRadius: RADIUS.sm,
+  },
+  actionBadgeIn: {
+    backgroundColor: COLORS.successLight,
+  },
+  actionBadgeOut: {
+    backgroundColor: COLORS.primaryLight,
   },
   action: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
+  },
+  syncLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  syncSynced: {
+    color: COLORS.textMuted,
+  },
+  syncPending: {
+    color: COLORS.warning,
   },
   time: {
     ...TYPOGRAPHY.caption,
