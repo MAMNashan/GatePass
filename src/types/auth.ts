@@ -28,6 +28,8 @@ export interface AuthTokens {
   refreshToken: string;
   tokenType: 'Bearer';
   expiresIn: number;
+  /** Optional UTC epoch ms when the session expires (checked on restore). */
+  expiresAt?: number;
 }
 
 export interface VerifyOtpResponse {

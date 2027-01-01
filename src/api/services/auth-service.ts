@@ -8,6 +8,7 @@ import {
 import { useAlarmStore } from '../../store/use-alarm-store';
 import { useAuthStore } from '../../store/use-auth-store';
 import { useGateStore } from '../../store/use-gate-store';
+import { useNotificationStore } from '../../store/use-notification-store';
 import {
   RequestOtpRequest,
   RequestOtpResponse,
@@ -56,6 +57,7 @@ export async function logout(): Promise<void> {
   const signedInEmail = useAuthStore.getState().user?.email;
   useAuthStore.getState().clearSession();
   useAlarmStore.getState().resetAlarms();
+  useNotificationStore.getState().dismissForegroundBanner();
   if (signedInEmail) {
     await authenticationRepository
       .revokeByEmail(signedInEmail)
